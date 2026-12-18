@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: chat-rsa
+    runtime: docker
+    dockerfilePath: ./Containerfile
+    plan: free
+    healthCheckPath: /es
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: VALKEY_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_ORIGINS
+        sync: false
