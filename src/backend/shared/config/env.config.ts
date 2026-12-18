@@ -3,6 +3,11 @@ import type { BucketPolicy } from '../domain/token-bucket.ts';
 export type AppConfig = {
   /** Origins allowed on unsafe requests and on cookie-authenticated `/ws` upgrades (CSRF). */
   readonly appOrigins: readonly string[];
+  /** Optional Axiom ingest configuration for shipping structured production logs. */
+  readonly axiom?: {
+    readonly dataset: string;
+    readonly token: string;
+  };
   readonly cacheUrl: string;
   readonly databaseUrl: string;
   /** Direct (non-pooled) Postgres URL used for schema migrations when provided (e.g. Neon). */
@@ -40,9 +45,11 @@ export type ConnectionConfig = Pick<
 export function loadConfig(env: Env = Bun.env): AppConfig {
   const connection = loadConnectionConfig(env);
   const { port } = connection;
+  const axiom = axiomConfigOf(env);
   return {
     ...connection,
     appOrigins: list(env.APP_ORIGINS) ?? [`http://localhost:${port}`, `http://127.0.0.1:${port}`],
+    ...(axiom ? { axiom } : {}),
     jwtSecret: jwtSecretOf(env),
     rateLimit: {
       ip: {
@@ -71,6 +78,15 @@ export function loadConnectionConfig(env: Env = Bun.env): ConnectionConfig {
     ...(unpooled ? { databaseUrlUnpooled: unpooled } : {}),
     port: Number(env.PORT ?? 3000),
   };
+}
+
+function axiomConfigOf(env: Env): AppConfig['axiom'] {
+  const token = env.AXIOM_TOKEN?.trim();
+  const dataset = env.AXIOM_DATASET?.trim();
+  if (!token || !dataset) {
+    return undefined;
+  }
+  return { dataset, token };
 }
 
 /** There is no development default: a guessable secret lets anyone sign tokens. */
