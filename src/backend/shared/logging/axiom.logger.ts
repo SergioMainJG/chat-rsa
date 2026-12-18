@@ -1,4 +1,4 @@
-import type { Logger } from '../domain/logger.ts';
+import type { LogContext, Logger } from '../domain/logger.ts';
 
 export type AxiomConfig = {
   readonly dataset: string;
@@ -16,17 +16,20 @@ export type AxiomLoggerOptions = {
   readonly maxBufferSize?: number;
   readonly service?: string;
   readonly timeoutMs?: number;
-  readonly write?: (line: string) => void;
+  readonly write?: (line: string, level: LogLevel) => void;
 };
 
-export type FlushableLogger = Logger & {
+export type FlushableLogger = Required<Logger> & {
   readonly flush: () => Promise<void>;
 };
 
+export type LogLevel = 'error' | 'info' | 'warn';
+
 type LogEntry = {
   readonly _time: string;
+  readonly context?: LogContext;
   readonly error?: SerializedError;
-  readonly level: 'error';
+  readonly level: LogLevel;
   readonly message: string;
   readonly service: string;
 };
@@ -44,8 +47,9 @@ const DEFAULT_MAX_BUFFER_SIZE = 100;
 const DEFAULT_SERVICE = 'chat-rsa';
 const DEFAULT_TIMEOUT_MS = 3000;
 
-function defaultWrite(line: string): void {
-  process.stderr.write(`${line}\n`);
+function defaultWrite(line: string, level: LogLevel): void {
+  const stream = level === 'info' ? process.stdout : process.stderr;
+  stream.write(`${line}\n`);
 }
 
 function serializeError(error: unknown): {
@@ -66,8 +70,9 @@ function serializeError(error: unknown): {
 }
 
 /**
- * Structured JSON logger that always writes to stderr and optionally ships batches to Axiom's HTTP
- * Ingest API. Delivery failures are swallowed so observability outages never affect the app.
+ * Structured JSON logger that always writes to stdout/stderr and optionally ships batches to
+ * Axiom's HTTP Ingest API. Delivery failures are swallowed so observability outages never affect
+ * the app.
  */
 export function createAxiomLogger(options: AxiomLoggerOptions = {}): FlushableLogger {
   const {
@@ -102,7 +107,7 @@ export function createAxiomLogger(options: AxiomLoggerOptions = {}): FlushableLo
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
-      // Never throw from the logger: stderr already captured the structured event.
+      // Never throw from the logger: stdout/stderr already captured the structured event.
     }
   }
 
@@ -130,30 +135,52 @@ export function createAxiomLogger(options: AxiomLoggerOptions = {}): FlushableLo
     }
   }
 
+  function record(entry: LogEntry): void {
+    write(JSON.stringify(entry), entry.level);
+
+    if (!axiom) {
+      return;
+    }
+    if (buffer.length >= maxBufferSize) {
+      buffer.shift();
+    }
+    buffer.push(entry);
+    if (buffer.length >= batchSize) {
+      void flush();
+    } else {
+      scheduleFlush();
+    }
+  }
+
   return {
-    error: (raw) => {
+    error: (raw, context) => {
       const details = serializeError(raw);
-      const entry: LogEntry = {
+      record({
         _time: new Date().toISOString(),
+        ...(context ? { context } : {}),
         ...details,
         level: 'error',
         service,
-      };
-      write(JSON.stringify(entry));
-
-      if (!axiom) {
-        return;
-      }
-      if (buffer.length >= maxBufferSize) {
-        buffer.shift();
-      }
-      buffer.push(entry);
-      if (buffer.length >= batchSize) {
-        void flush();
-      } else {
-        scheduleFlush();
-      }
+      });
     },
     flush,
+    info: (message, context) => {
+      record({
+        _time: new Date().toISOString(),
+        ...(context ? { context } : {}),
+        level: 'info',
+        message,
+        service,
+      });
+    },
+    warn: (message, context) => {
+      record({
+        _time: new Date().toISOString(),
+        ...(context ? { context } : {}),
+        level: 'warn',
+        message,
+        service,
+      });
+    },
   };
 }
