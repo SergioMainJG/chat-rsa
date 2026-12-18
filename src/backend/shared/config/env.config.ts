@@ -5,6 +5,8 @@ export type AppConfig = {
   readonly appOrigins: readonly string[];
   readonly cacheUrl: string;
   readonly databaseUrl: string;
+  /** Direct (non-pooled) Postgres URL used for schema migrations when provided (e.g. Neon). */
+  readonly databaseUrlUnpooled?: string;
   readonly jwtSecret: string;
   readonly port: number;
   /**
@@ -30,7 +32,10 @@ const TEST_ONLY_JWT_SECRET = 'test-only-jwt-secret-never-use-it-outside-bun-test
 const SEVEN_DAYS_SECONDS = 604_800;
 
 /** Where the server listens and what it connects to; tools that sign no tokens need only this. */
-export type ConnectionConfig = Pick<AppConfig, 'cacheUrl' | 'databaseUrl' | 'port'>;
+export type ConnectionConfig = Pick<
+  AppConfig,
+  'cacheUrl' | 'databaseUrl' | 'databaseUrlUnpooled' | 'port'
+>;
 
 export function loadConfig(env: Env = Bun.env): AppConfig {
   const connection = loadConnectionConfig(env);
@@ -59,9 +64,11 @@ export function loadConfig(env: Env = Bun.env): AppConfig {
 }
 
 export function loadConnectionConfig(env: Env = Bun.env): ConnectionConfig {
+  const unpooled = env.DATABASE_URL_UNPOOLED?.trim();
   return {
     cacheUrl: env.VALKEY_URL ?? 'redis://localhost:6380',
     databaseUrl: env.DATABASE_URL ?? 'postgres://chat:chat@localhost:5433/chat',
+    ...(unpooled ? { databaseUrlUnpooled: unpooled } : {}),
     port: Number(env.PORT ?? 3000),
   };
 }

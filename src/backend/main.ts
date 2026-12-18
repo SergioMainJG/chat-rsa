@@ -14,7 +14,16 @@ import { JoseTokenIssuer } from './user/infrastructure/user.security.jose.ts';
 
 const config = loadConfig();
 const sql = createPostgresClient({ url: config.databaseUrl });
-await applyUserSchema(sql);
+if (config.databaseUrlUnpooled) {
+  const migrationSql = createPostgresClient({ max: 1, url: config.databaseUrlUnpooled });
+  try {
+    await applyUserSchema(migrationSql);
+  } finally {
+    await migrationSql.close();
+  }
+} else {
+  await applyUserSchema(sql);
+}
 const cache = new RedisClient(config.cacheUrl);
 
 const logger: Logger = {
