@@ -1,13 +1,12 @@
 import { RedisClient } from 'bun';
 
-import type { Logger } from './shared/domain/logger.ts';
-
 import { composeApp } from './app.composition.ts';
 import { loadConfig } from './shared/config/env.config.ts';
 import { createPostgresClient } from './shared/database/postgres.config.ts';
 import { createServer } from './shared/http/app.server.ts';
 import { buildPages } from './shared/http/static-pages.ts';
 import { installShutdown } from './shared/lifecycle/lifecycle.shutdown.ts';
+import { createAxiomLogger } from './shared/logging/axiom.logger.ts';
 import { applyUserSchema } from './user/infrastructure/user.schema.ts';
 import { Argon2PasswordHasher } from './user/infrastructure/user.security.argon2.ts';
 import { JoseTokenIssuer } from './user/infrastructure/user.security.jose.ts';
@@ -26,11 +25,7 @@ if (config.databaseUrlUnpooled) {
 }
 const cache = new RedisClient(config.cacheUrl);
 
-const logger: Logger = {
-  error: (error) => {
-    console.error(error);
-  },
-};
+const logger = createAxiomLogger(config.axiom ? { axiom: config.axiom } : {});
 
 const { auth, messaging } = composeApp({
   cache,
@@ -75,6 +70,7 @@ installShutdown({
         cache.close();
       },
     },
+    { name: 'logger.flush', run: async () => logger.flush() },
   ],
 });
 
