@@ -178,8 +178,8 @@ describe('shared visual system (odd/tasks/app-visual-system.md)', () => {
     async (path) => {
       // Bun serves the CSS minified, so compare without whitespace.
       const css = await stylesheetsOf(path).then((text) => text.replaceAll(/\s+/gu, ''));
-      expect(css).toContain('@view-transition{navigation:auto;}');
-      expect(css).toMatch(/@media\(prefers-reduced-motion:reduce\)\{[^@]*@view-transition\{navigation:none;\}/u);
+      expect(css).toMatch(/@view-transition\{navigation:auto;?\}/u);
+      expect(css).toMatch(/@media\(prefers-reduced-motion:reduce\)\{[^@]*@view-transition\{navigation:none;?\}/u);
       expect(css).toContain('view-transition-name:brand');
     },
   );
