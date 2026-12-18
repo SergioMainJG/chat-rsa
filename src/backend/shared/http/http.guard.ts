@@ -156,6 +156,11 @@ export function createGuards({
     const origin = originOf(request);
     const refused = origin === null ? credential?.via === 'cookie' : !origins.includes(origin);
     if (refused) {
+      logger.warn?.('guard.origin_refused', {
+        method: request.method,
+        origin,
+        path: new URL(request.url).pathname,
+      });
       throw new ForbiddenError('Origin not allowed');
     }
   }
@@ -163,6 +168,10 @@ export function createGuards({
   async function spend(key: string, policy: BucketPolicy): Promise<void> {
     const outcome = await limiter.take(key, policy);
     if (!outcome.allowed) {
+      logger.warn?.('guard.rate_limited', {
+        key,
+        retryAfterSeconds: outcome.retryAfterSeconds,
+      });
       throw new TooManyRequestsError('Too many requests', outcome.retryAfterSeconds);
     }
   }
@@ -171,9 +180,13 @@ export function createGuards({
     await spend(`ip:${clientIpOf(request, server, trusted)}`, policies.ip);
   }
 
-  async function actorOf(credential: Credential | null): Promise<UserId> {
+  async function actorOf(request: Request, credential: Credential | null): Promise<UserId> {
     const claims = credential === null ? null : await verifier.verify(credential.token);
     if (!claims) {
+      logger.warn?.('guard.invalid_token', {
+        method: request.method,
+        path: new URL(request.url).pathname,
+      });
       throw new UnauthorizedError('Missing or invalid token');
     }
     return claims.userId;
@@ -185,7 +198,7 @@ export function createGuards({
         await spendIp(request, server);
         const credential = credentialOf(request);
         checkOrigin(request, credential);
-        const actor = await actorOf(credential);
+        const actor = await actorOf(request, credential);
         await spend(`user:${actor}`, policies.user);
         return handler(request, actor);
       }),

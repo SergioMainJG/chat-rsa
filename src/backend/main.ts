@@ -12,6 +12,7 @@ import { Argon2PasswordHasher } from './user/infrastructure/user.security.argon2
 import { JoseTokenIssuer } from './user/infrastructure/user.security.jose.ts';
 
 const config = loadConfig();
+const logger = createAxiomLogger(config.axiom ? { axiom: config.axiom } : {});
 const sql = createPostgresClient({ url: config.databaseUrl });
 if (config.databaseUrlUnpooled) {
   const migrationSql = createPostgresClient({ max: 1, url: config.databaseUrlUnpooled });
@@ -23,9 +24,8 @@ if (config.databaseUrlUnpooled) {
 } else {
   await applyUserSchema(sql);
 }
+logger.info('Database schema applied', { unpooled: Boolean(config.databaseUrlUnpooled) });
 const cache = new RedisClient(config.cacheUrl);
-
-const logger = createAxiomLogger(config.axiom ? { axiom: config.axiom } : {});
 
 const { auth, messaging } = composeApp({
   cache,
@@ -74,4 +74,4 @@ installShutdown({
   ],
 });
 
-console.info(`chat-rsa listening on ${server.url}`);
+logger.info('Server listening', { port: config.port, url: String(server.url) });
