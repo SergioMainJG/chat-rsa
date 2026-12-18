@@ -55,7 +55,9 @@ describe('createAxiomLogger', () => {
       write: noop,
     });
 
-    logger.error(new Error('db timeout'));
+    logger.info('Server listening', { port: 3000 });
+    logger.warn('guard.rate_limited', { key: 'ip:1.2.3.4' });
+    logger.error(new Error('db timeout'), { path: '/api/rooms' });
     await logger.flush();
 
     expect(requests).toHaveLength(1);
@@ -64,8 +66,14 @@ describe('createAxiomLogger', () => {
     expect(requests[0]?.headers.get('content-type')).toBe('application/json');
 
     const payload = JSON.parse(requests[0]?.body ?? '[]');
-    expect(payload).toHaveLength(1);
-    expect(payload[0]?.message).toBe('db timeout');
+    expect(payload).toHaveLength(3);
+    expect(payload[0]?.level).toBe('info');
+    expect(payload[0]?.context).toEqual({ port: 3000 });
+    expect(payload[1]?.level).toBe('warn');
+    expect(payload[1]?.message).toBe('guard.rate_limited');
+    expect(payload[2]?.level).toBe('error');
+    expect(payload[2]?.message).toBe('db timeout');
+    expect(payload[2]?.context).toEqual({ path: '/api/rooms' });
   });
 
   test('swallows network errors on flush so the app never crashes', async () => {

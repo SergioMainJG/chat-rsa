@@ -18,3 +18,7 @@ services:
         generateValue: true
       - key: APP_ORIGINS
         sync: false
+      - key: AXIOM_TOKEN
+        sync: false
+      - key: AXIOM_DATASET
+        sync: false
