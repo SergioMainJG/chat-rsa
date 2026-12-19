@@ -53,7 +53,7 @@ describe('POST /api/auth/sign-up at the length boundaries', () => {
     const name = nameOfLength(MAX_NAME_LENGTH);
     await app.sql`DELETE FROM users WHERE name = ${name}`;
 
-    const response = await app.post('/api/auth/sign-up', { name, password: STRONG_PASSWORD });
+    const response = await app.post('/api/auth/sign-up', { acceptedTerms: true, name, password: STRONG_PASSWORD });
     await app.sql`DELETE FROM users WHERE name = ${name}`;
 
     expect(response.status).toBe(201);
@@ -62,7 +62,7 @@ describe('POST /api/auth/sign-up at the length boundaries', () => {
   test('rejects a name one character over the maximum and stores nothing', async () => {
     const name = nameOfLength(MAX_NAME_LENGTH + 1);
 
-    const response = await app.post('/api/auth/sign-up', { name, password: STRONG_PASSWORD });
+    const response = await app.post('/api/auth/sign-up', { acceptedTerms: true, name, password: STRONG_PASSWORD });
     const payload: ErrorResponse = await response.json();
 
     expect(response.status).toBe(400);
@@ -73,13 +73,18 @@ describe('POST /api/auth/sign-up at the length boundaries', () => {
   test('accepts a password of exactly the maximum length', async () => {
     const name = app.freshName('pw');
 
-    const response = await app.post('/api/auth/sign-up', { name, password: passwordOfLength(MAX_PASSWORD_LENGTH) });
+    const response = await app.post('/api/auth/sign-up', {
+      acceptedTerms: true,
+      name,
+      password: passwordOfLength(MAX_PASSWORD_LENGTH),
+    });
 
     expect(response.status).toBe(201);
   });
 
   test('rejects a password one character over the maximum', async () => {
     const response = await app.post('/api/auth/sign-up', {
+      acceptedTerms: true,
       name: app.freshName('pw'),
       password: passwordOfLength(MAX_PASSWORD_LENGTH + 1),
     });

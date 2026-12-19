@@ -9,6 +9,7 @@ import {
 } from '../../shared/domain/app.error.ts';
 import { InMemoryRateLimiter } from '../../shared/rate-limit/rate-limit.in-memory.ts';
 import { User } from '../domain/user.entity.ts';
+import { CURRENT_TERMS_VERSION } from '../domain/user.terms.ts';
 import { PasswordHash, UserName } from '../domain/user.value-objects.ts';
 import { UserRepositoryImpl } from '../infrastructure/user.repository.impl.ts';
 import { JoseTokenIssuer, JoseTokenVerifier } from '../infrastructure/user.security.jose.ts';
@@ -47,9 +48,9 @@ describe('SignUpUseCase', () => {
   test('returns ConflictError as a Result when another sign-up wins the race after the pre-check', async () => {
     const racing = new StaleReadUserDatasource();
     const racingSignUp = new SignUpUseCase(new UserRepositoryImpl(racing), hasher, new FakeTokenIssuer());
-    await racingSignUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await racingSignUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
-    const result = await racingSignUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    const result = await racingSignUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
     expect(result.ok).toBe(false);
     expect(result.ok ? undefined : result.error).toBeInstanceOf(ConflictError);
@@ -65,14 +66,14 @@ describe('SignUpUseCase', () => {
     const brokenSignUp = new SignUpUseCase(new UserRepositoryImpl(broken), hasher, new FakeTokenIssuer());
 
     const outcome = await brokenSignUp
-      .execute({ name: 'alice', password: STRONG_PASSWORD })
+      .execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD })
       .catch((error: unknown) => error);
 
     expect(outcome).toBe(failure);
   });
 
   test('creates the user with a hashed password and returns {user, token}', async () => {
-    const result = await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    const result = await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
     expect(result).toEqual({
       ok: true,
@@ -82,7 +83,7 @@ describe('SignUpUseCase', () => {
   });
 
   test('reports every invalid field at once', async () => {
-    const result = await signUp.execute({ name: 'alice smith', password: 'password' });
+    const result = await signUp.execute({ acceptedTerms: true, name: 'alice smith', password: 'password' });
 
     expect(result.ok).toBe(false);
     if (result.ok) {
@@ -96,9 +97,44 @@ describe('SignUpUseCase', () => {
     expect(datasource.users).toHaveLength(0);
   });
 
+  test('records the current terms version with the new user', async () => {
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
+
+    expect(datasource.acceptedTerms.get('alice')).toBe(CURRENT_TERMS_VERSION);
+  });
+
+  test.each([
+    ['missing', undefined],
+    ['false', false],
+    ['the string "true"', 'true'],
+    ['the number 1', 1],
+  ])('refuses a sign-up whose terms acceptance is %s and stores nothing', async (_, acceptedTerms) => {
+    const result = await signUp.execute({ acceptedTerms, name: 'alice', password: STRONG_PASSWORD });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+    expect(result.error).toBeInstanceOf(ValidationError);
+    expect(result.error.errors).toEqual([
+      { field: 'acceptedTerms', message: 'You must accept the terms and conditions' },
+    ]);
+    expect(datasource.users).toHaveLength(0);
+  });
+
+  test('reports the terms acceptance together with the other invalid fields', async () => {
+    const result = await signUp.execute({ name: 'alice smith', password: 'password' });
+
+    expect(result.ok ? [] : result.error.errors).toEqual([
+      { field: 'name', message: 'Name must contain only letters and numbers, without spaces' },
+      { field: 'password', message: 'Password is too weak' },
+      { field: 'acceptedTerms', message: 'You must accept the terms and conditions' },
+    ]);
+  });
+
   test('returns a ConflictError when the name is taken', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
-    const result = await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
+    const result = await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
     expect(result.ok).toBe(false);
     if (result.ok) {
@@ -112,7 +148,7 @@ describe('SignUpUseCase', () => {
 
 describe('SignInUseCase', () => {
   beforeEach(async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
   });
 
   // Sign-in only checks the password against the stored hash: strength is a sign-up rule, so an
@@ -122,6 +158,7 @@ describe('SignInUseCase', () => {
     await datasource.create({
       name: UserName.restore('legacy'),
       passwordHash: PasswordHash.restore('hashed:password'),
+      termsVersion: CURRENT_TERMS_VERSION,
     });
 
     const result = await signIn.execute({ name: 'legacy', password: 'password' });
@@ -154,7 +191,7 @@ describe('SignInUseCase', () => {
   });
 
   test('returns {user, token} for valid credentials', async () => {
-    expect(await signIn.execute({ name: 'alice', password: STRONG_PASSWORD })).toEqual({
+    expect(await signIn.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD })).toEqual({
       ok: true,
       value: { expiresAt: FAKE_EXPIRES_AT, token: 'token-for-1', user: { id: 1, name: 'alice' } },
     });
@@ -205,7 +242,7 @@ describe('SignInUseCase per-account throttle', () => {
     ['a known name', 'alice'],
     ['an unknown name', 'nobody'],
   ])('spends signin:<name> before checking the password, for %s, and answers 429', async (_case, name) => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const useCase = throttled();
     const input = { name, password: 'wrong-Password-1' };
 
@@ -223,13 +260,13 @@ describe('SignInUseCase per-account throttle', () => {
   });
 
   test('a throttled account refuses even the right password, while other names still sign in', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
-    await signUp.execute({ name: 'bob', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'bob', password: STRONG_PASSWORD });
     const useCase = throttled();
     await useCase.execute({ name: 'alice', password: 'wrong-Password-1' });
     await useCase.execute({ name: 'alice', password: 'wrong-Password-1' });
 
-    const alice = await useCase.execute({ name: 'alice', password: STRONG_PASSWORD });
+    const alice = await useCase.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const bob = await useCase.execute({ name: 'bob', password: STRONG_PASSWORD });
 
     expect(alice.ok ? undefined : alice.error).toBeInstanceOf(TooManyRequestsError);
@@ -268,7 +305,7 @@ async function tokenFor(name: string, expiresIn = '1h', session?: { id: string; 
 
 describe('RefreshUseCase', () => {
   test('issues a fresh token for the user of a valid token and reports it for the session', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const refreshed: Array<[string, Date]> = [];
 
     const result = await refreshUseCase({ refreshed }).execute(
@@ -305,7 +342,7 @@ describe('RefreshUseCase', () => {
       },
     ],
   ])('rejects %s with 401', async (_label, token) => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const refreshed: Array<[string, Date]> = [];
 
     const result = await refreshUseCase({ refreshed }).execute(await token());
@@ -316,7 +353,7 @@ describe('RefreshUseCase', () => {
   });
 
   test('keeps the session id and session start of the token it refreshes', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const startedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
 
     const result = await refreshUseCase().execute(await tokenFor('alice', '1h', { id: 'session-9', startedAt }));
@@ -330,7 +367,7 @@ describe('RefreshUseCase', () => {
   });
 
   test('answers 401 once now - sst > SESSION_MAX_AGE_SECONDS, and still refreshes at exactly the limit', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const startedAt = new Date('2026-11-01T00:00:00.000Z');
     const token = await tokenFor('alice', '1h', { id: 'old', startedAt });
     const refreshed: Array<[string, Date]> = [];
@@ -349,13 +386,13 @@ describe('RefreshUseCase', () => {
   });
 
   test('rejects the token of a deleted user, and of a user whose name now belongs to someone else', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
-    await signUp.execute({ name: 'bob', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'bob', password: STRONG_PASSWORD });
     const aliceToken = await tokenFor('alice');
     datasource.users.splice(0, 1);
 
     const deleted = await refreshUseCase().execute(aliceToken);
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
     const replaced = await refreshUseCase().execute(aliceToken);
 
     expect(deleted.ok ? undefined : deleted.error).toBeInstanceOf(UnauthorizedError);
@@ -365,7 +402,7 @@ describe('RefreshUseCase', () => {
 
 describe('LookupUserUseCase', () => {
   test('returns the public user for a known name', async () => {
-    await signUp.execute({ name: 'alice', password: STRONG_PASSWORD });
+    await signUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
     const result = await new LookupUserUseCase(new UserRepositoryImpl(datasource)).execute('alice');
 

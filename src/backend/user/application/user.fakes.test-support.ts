@@ -16,12 +16,15 @@ import {
 
 /** In-memory datasource for unit tests; honours the same name-uniqueness rule as Postgres. */
 export class InMemoryUserDatasource extends UserDatasource {
+  /** Name → the terms version accepted at sign-up. */
+  readonly acceptedTerms = new Map<string, string>();
   readonly users: User[] = [];
 
-  override async create({ name, passwordHash }: NewUser): Promise<User> {
+  override async create({ name, passwordHash, termsVersion }: NewUser): Promise<User> {
     if (this.users.some((existing) => existing.name.equals(name))) {
       throw new ConflictError('User already exists');
     }
+    this.acceptedTerms.set(name.value, termsVersion);
     const user = new User(UserId.restore(this.users.length + 1), name, passwordHash);
     this.users.push(user);
     return user;

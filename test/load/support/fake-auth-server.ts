@@ -216,7 +216,7 @@ export function startFakeAuthServer(sabotage: Sabotage): FakeAuthServer {
 
   async function credentials(
     request: Request,
-  ): Promise<Response | { name: string; password: string }> {
+  ): Promise<Response | { acceptedTerms: boolean; name: string; password: string }> {
     const limited = await rateLimited(request);
     if (limited) {
       return limited;
@@ -237,7 +237,11 @@ export function startFakeAuthServer(sabotage: Sabotage): FakeAuthServer {
         { field: 'name', message: 'Name must contain only letters and numbers, without spaces' },
       ]);
     }
-    return { name, password: typeof fields.password === 'string' ? fields.password : '' };
+    return {
+      acceptedTerms: fields.acceptedTerms === true,
+      name,
+      password: typeof fields.password === 'string' ? fields.password : '',
+    };
   }
 
   /** `SignInUseCase`'s throttle: spent before the password check, known and unknown names alike. */
@@ -334,6 +338,12 @@ export function startFakeAuthServer(sabotage: Sabotage): FakeAuthServer {
           const input = await credentials(request);
           if (input instanceof Response) {
             return input;
+          }
+          // Like the real server, sign-up refuses anything but `acceptedTerms: true`.
+          if (!input.acceptedTerms) {
+            return error(request, 400, 'Validation failed', [
+              { field: 'acceptedTerms', message: 'You must accept the terms and conditions' },
+            ]);
           }
           // `pool-exists`: the sign-in pool was left behind by an aborted earlier run;
           // `pool-wrong-password`: it was, but someone changed those users' password since.

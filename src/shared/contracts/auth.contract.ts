@@ -6,7 +6,9 @@ export type AuthResponse = {
   readonly user: PublicUser;
 };
 
+/** Body of sign-in and sign-up. Sign-up also needs `acceptedTerms: true`; sign-in ignores it. */
 export type Credentials = {
+  readonly acceptedTerms?: true;
   readonly name: string;
   readonly password: string;
 };

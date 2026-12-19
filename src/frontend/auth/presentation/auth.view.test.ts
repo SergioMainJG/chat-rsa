@@ -47,6 +47,14 @@ describe('credentialsFrom', () => {
   test('ignores fields other than name and password', () => {
     expect(credentialsFrom(form({ extra: 'x', name: 'a', password: 'b' }))).toEqual({ name: 'a', password: 'b' });
   });
+
+  test('sends acceptedTerms: true when the sign-up terms checkbox is checked', () => {
+    expect(credentialsFrom(form({ acceptedTerms: 'on', name: 'a', password: 'b' }))).toEqual({
+      acceptedTerms: true,
+      name: 'a',
+      password: 'b',
+    });
+  });
 });
 
 describe('outcomeOf', () => {

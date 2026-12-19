@@ -96,7 +96,10 @@ function freshName(prefix: string): string {
 
 async function signUp(prefix: string): Promise<{ id: number; name: string; token: string }> {
   const name = freshName(prefix);
-  const response = await call('/api/auth/sign-up', { body: { name, password: PASSWORD }, method: 'POST' });
+  const response = await call('/api/auth/sign-up', {
+    body: { acceptedTerms: true, name, password: PASSWORD },
+    method: 'POST',
+  });
   const body: { user: { id: number } } = await response.json();
   return { id: body.user.id, name, token: sessionTokenOf(response) };
 }

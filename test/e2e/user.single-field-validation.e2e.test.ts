@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
-import type { ErrorResponse } from '../../src/shared/contracts/error.contract.ts';
+import type { ErrorResponse, FieldError } from '../../src/shared/contracts/error.contract.ts';
 
 import { type AuthServer, startAuthServer, STRONG_PASSWORD } from '../support/auth-server.test-support.ts';
 
@@ -32,10 +32,17 @@ const signUpOnlyCases = [
   ['a valid name with a weak password', { name: 'validname', password: 'password' }, PASSWORD_WEAK],
 ] as const;
 
-describe.each([
-  ['/api/auth/sign-up', [...sharedCases, ...signUpOnlyCases]],
+type Case = readonly [label: string, body: Readonly<Record<string, unknown>>, error: FieldError];
+
+/** Sign-up also needs the terms accepted; with them, only the field under test fails. */
+function withTerms(cases: readonly Case[]): Case[] {
+  return cases.map(([label, body, error]) => [label, { ...body, acceptedTerms: true }, error]);
+}
+
+describe.each<[string, readonly Case[]]>([
+  ['/api/auth/sign-up', withTerms([...sharedCases, ...signUpOnlyCases])],
   ['/api/auth/sign-in', sharedCases],
-] as const)('POST %s with a single invalid field', (path, cases) => {
+])('POST %s with a single invalid field', (path, cases) => {
   test.each(cases)('rejects %s and reports only that field', async (_, body, fieldError) => {
     const response = await app.post(path, body);
     const payload: ErrorResponse = await response.json();
@@ -56,7 +63,7 @@ describe.each([
 test('a sign-up rejected for a single field stores nothing', async () => {
   const name = app.freshName('single');
 
-  const response = await app.post('/api/auth/sign-up', { name, password: 'password' });
+  const response = await app.post('/api/auth/sign-up', { acceptedTerms: true, name, password: 'password' });
   const [row] = await app.sql`SELECT count(*)::int AS count FROM users WHERE name = ${name}`;
 
   expect(response.status).toBe(400);

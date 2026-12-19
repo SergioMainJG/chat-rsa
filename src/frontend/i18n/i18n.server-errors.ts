@@ -25,6 +25,10 @@ const SPANISH: readonly Rule[] = [
   [/^Password is required$/u, () => 'La contraseña es obligatoria.'],
   [/^Password is too weak$/u, () => 'La contraseña es demasiado débil.'],
   [
+    /^You must accept the terms and conditions$/u,
+    () => 'Debes aceptar los Términos y Condiciones.',
+  ],
+  [
     /^Password must be at most (?<max>\d+) characters$/u,
     ({ max }) => `La contraseña puede tener como máximo ${max} caracteres.`,
   ],

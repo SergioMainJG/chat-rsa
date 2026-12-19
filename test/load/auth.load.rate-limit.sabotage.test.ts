@@ -84,7 +84,7 @@ describe('fake auth server per-account sign-in throttle (BUG-LOAD-RUN3-CRIT-01)'
       try {
         if (known) {
           const created = await fetch(`${fake.baseUrl}/api/auth/sign-up`, {
-            body: JSON.stringify({ name, password: 'correct-Horse-battery-st4ple' }),
+            body: JSON.stringify({ acceptedTerms: true, name, password: 'correct-Horse-battery-st4ple' }),
             headers: { 'content-type': 'application/json' },
             method: 'POST',
           });

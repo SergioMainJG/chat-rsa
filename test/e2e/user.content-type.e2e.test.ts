@@ -65,7 +65,7 @@ describe.each(PATHS)('POST %s', (path) => {
 test('a sign-up rejected for its media type stores nothing', async () => {
   const name = app.freshName('ctype');
 
-  await app.post('/api/auth/sign-up', { name, password: STRONG_PASSWORD }, 'text/plain');
+  await app.post('/api/auth/sign-up', { acceptedTerms: true, name, password: STRONG_PASSWORD }, 'text/plain');
   const [row] = await app.sql`SELECT count(*)::int AS count FROM users WHERE name = ${name}`;
 
   expect(row.count).toBe(0);

@@ -4,6 +4,8 @@ import type { PasswordHash, UserId, UserName } from './user.value-objects.ts';
 export type NewUser = {
   readonly name: UserName;
   readonly passwordHash: PasswordHash;
+  /** The terms version the user accepted at sign-up (`CURRENT_TERMS_VERSION`). */
+  readonly termsVersion: string;
 };
 
 export class User {

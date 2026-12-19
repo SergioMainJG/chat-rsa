@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { createServer } from '../../src/backend/shared/http/app.server.ts';
+import { CURRENT_TERMS_VERSION } from '../../src/backend/user/domain/user.terms.ts';
 
 // The privacy notice (LFPDPPP art. 15), its short form on sign-up, and the terms (odd/tasks/legal-notices.md).
 
@@ -73,6 +74,10 @@ describe('terms', () => {
     }
   });
 
+  test.each(['/es/terms', '/en/terms'])('%s carries the version that sign-up records', async (path) => {
+    expect(await page(path)).toContain(`data-terms-version="${CURRENT_TERMS_VERSION}"`);
+  });
+
   test('the Spanish terms warn that lost keys lose the history', async () => {
     expect(await page('/es/terms')).toContain('IndexedDB');
   });
@@ -87,7 +92,19 @@ describe('links to the legal pages', () => {
     const notice = /<p class="privacy-notice"[^>]*>[\s\S]*?<\/p>/u.exec(html)?.[0] ?? '';
     expect(notice).toContain(RESPONSIBLE);
     expect(notice).toContain(`href="/${locale}/privacy"`);
-    expect(notice).toContain(`href="/${locale}/terms"`);
+  });
+
+  test.each([
+    ['/es/sign-up', 'es'],
+    ['/en/sign-up', 'en'],
+  ])('%s requires accepting the terms with a checkbox that links both documents', async (path, locale) => {
+    const html = await page(path);
+    const checkbox = /<input[^>]*name="acceptedTerms"[^>]*>/u.exec(html)?.[0] ?? '';
+    const label = /<label for="accepted-terms"[^>]*>[\s\S]*?<\/label/u.exec(html)?.[0] ?? '';
+    expect(checkbox).toContain('type="checkbox"');
+    expect(checkbox).toContain('required');
+    expect(label).toContain(`href="/${locale}/terms"`);
+    expect(label).toContain(`href="/${locale}/privacy"`);
   });
 
   test.each([
