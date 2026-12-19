@@ -40,7 +40,7 @@ type SerializedError = {
   readonly stack?: string;
 };
 
-const DEFAULT_AXIOM_ENDPOINT = 'https://api.axiom.co';
+const DEFAULT_AXIOM_ENDPOINT = 'https://us-east-1.aws.edge.axiom.co';
 const DEFAULT_BATCH_SIZE = 20;
 const DEFAULT_FLUSH_INTERVAL_MS = 2000;
 const DEFAULT_MAX_BUFFER_SIZE = 100;
@@ -95,7 +95,7 @@ export function createAxiomLogger(options: AxiomLoggerOptions = {}): FlushableLo
       return;
     }
     const base = (axiom.endpoint ?? DEFAULT_AXIOM_ENDPOINT).replace(/\/+$/u, '');
-    const url = `${base}/v1/datasets/${encodeURIComponent(axiom.dataset)}/ingest`;
+    const url = `${base}/v1/ingest/${encodeURIComponent(axiom.dataset)}`;
     try {
       await fetchImpl(url, {
         body: JSON.stringify(batch),

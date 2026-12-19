@@ -39,10 +39,10 @@ describe('createAxiomLogger', () => {
     expect(second.error).toBeUndefined();
   });
 
-  test('flushes buffered events to Axiom ingest endpoint with Bearer auth', async () => {
+  test('flushes buffered events to Axiom edge ingest endpoint with Bearer auth', async () => {
     const requests: Array<{ readonly body: string; readonly headers: Headers; readonly url: string }> = [];
     const logger = createAxiomLogger({
-      axiom: { dataset: 'chat-rsa-prod', endpoint: 'https://api.axiom.co/', token: 'xaat-test-token' },
+      axiom: { dataset: 'chat-rsa-logs', token: 'xaat-test-token' },
       fetch: async (url, init) => {
         requests.push({
           body: typeof init.body === 'string' ? init.body : '',
@@ -61,7 +61,7 @@ describe('createAxiomLogger', () => {
     await logger.flush();
 
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe('https://api.axiom.co/v1/datasets/chat-rsa-prod/ingest');
+    expect(requests[0]?.url).toBe('https://us-east-1.aws.edge.axiom.co/v1/ingest/chat-rsa-logs');
     expect(requests[0]?.headers.get('authorization')).toBe('Bearer xaat-test-token');
     expect(requests[0]?.headers.get('content-type')).toBe('application/json');
 
@@ -74,6 +74,28 @@ describe('createAxiomLogger', () => {
     expect(payload[2]?.level).toBe('error');
     expect(payload[2]?.message).toBe('db timeout');
     expect(payload[2]?.context).toEqual({ path: '/api/rooms' });
+  });
+
+  test('supports custom Axiom edge endpoint with trailing slash normalized', async () => {
+    const urls: string[] = [];
+    const logger = createAxiomLogger({
+      axiom: {
+        dataset: 'chat-rsa-logs',
+        endpoint: 'https://eu-central-1.aws.edge.axiom.co/',
+        token: 'xaat-test-token',
+      },
+      fetch: async (url) => {
+        urls.push(url);
+        return new Response(null, { status: 200 });
+      },
+      flushIntervalMs: 60_000,
+      write: noop,
+    });
+
+    logger.info('ping');
+    await logger.flush();
+
+    expect(urls).toEqual(['https://eu-central-1.aws.edge.axiom.co/v1/ingest/chat-rsa-logs']);
   });
 
   test('swallows network errors on flush so the app never crashes', async () => {
