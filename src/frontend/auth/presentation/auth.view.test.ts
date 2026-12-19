@@ -55,6 +55,13 @@ describe('credentialsFrom', () => {
       password: 'b',
     });
   });
+
+  test.each(['true', ''])('omits acceptedTerms when its form value is %j instead of "on"', (value) => {
+    expect(credentialsFrom(form({ acceptedTerms: value, name: 'a', password: 'b' }))).toEqual({
+      name: 'a',
+      password: 'b',
+    });
+  });
 });
 
 describe('outcomeOf', () => {

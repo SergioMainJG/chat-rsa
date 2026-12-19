@@ -28,6 +28,8 @@ describe('POST /api/auth/sign-up without accepting the terms', () => {
     ['the number 1', 1],
     ['null', null],
     ['an array', [true]],
+    ['the checkbox raw value "on"', 'on'],
+    ['an object', {}],
   ])('refuses acceptedTerms %s with 400, no session and no stored user', async (_, acceptedTerms) => {
     const name = app.freshName('terms');
     const body =
@@ -51,6 +53,25 @@ describe('POST /api/auth/sign-up accepting the terms', () => {
     const name = app.freshName('terms');
 
     const response = await app.post('/api/auth/sign-up', { acceptedTerms: true, name, password: STRONG_PASSWORD });
+    const [row] = await app.sql`
+      SELECT terms_version, terms_accepted_at > now() - interval '1 minute' AS accepted_recently
+      FROM users WHERE name = ${name}
+    `;
+
+    expect(response.status).toBe(201);
+    expect(row).toEqual({ accepted_recently: true, terms_version: CURRENT_TERMS_VERSION });
+  });
+
+  test('ignores client-supplied termsVersion and termsAcceptedAt', async () => {
+    const name = app.freshName('termsspoof');
+
+    const response = await app.post('/api/auth/sign-up', {
+      acceptedTerms: true,
+      name,
+      password: STRONG_PASSWORD,
+      termsAcceptedAt: '1999-01-01T00:00:00.000Z',
+      termsVersion: '1999-01-01',
+    });
     const [row] = await app.sql`
       SELECT terms_version, terms_accepted_at > now() - interval '1 minute' AS accepted_recently
       FROM users WHERE name = ${name}
