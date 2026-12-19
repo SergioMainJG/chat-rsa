@@ -1,0 +1,259 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "chat-rsa — Arquitectura por Módulos",
+    "locale": "es",
+    "output": ".archify/architecture-arquitectura-modulos-20261218-014316/arquitectura-modulos.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@github.com:SergioMainJG/chat-rsa.git",
+      "revision": "9cf0dd99fa8fc23e2d8ded162b2d124a7a8b9352",
+      "link_mode": "local-only"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "fe_auth",
+      "type": "frontend",
+      "label": "Frontend Auth",
+      "sublabel": "auth.form.ts + page-guard",
+      "sources": [{ "path": "src/frontend/auth/auth.form.ts", "line": 68, "end_line": 91 }]
+    },
+    {
+      "id": "fe_chat",
+      "type": "frontend",
+      "label": "Frontend Chat UI",
+      "sublabel": "chat.page.ts + ChatController",
+      "sources": [{ "path": "src/frontend/messaging/chat.page.ts", "line": 1, "end_line": 28 }]
+    },
+    {
+      "id": "fe_crypto",
+      "type": "security",
+      "label": "Crypto E2EE",
+      "sublabel": "Identity & Sender Keys",
+      "sources": [{ "path": "src/frontend/messaging/crypto" }]
+    },
+    {
+      "id": "fe_conn",
+      "type": "frontend",
+      "label": "Socket y Outbox",
+      "sublabel": "SocketConnection + cola offline",
+      "sources": [{ "path": "src/frontend/messaging/connection" }]
+    },
+    {
+      "id": "fe_idb",
+      "type": "database",
+      "label": "IndexedDB Local",
+      "sublabel": "Claves, outbox y búsqueda",
+      "sources": [
+        { "path": "src/frontend/messaging/crypto/messaging.crypto.key-store.ts" },
+        { "path": "src/frontend/messaging/connection/messaging.outbox.indexed-db.ts" },
+        { "path": "src/frontend/messaging/search/messaging.search.ts" }
+      ]
+    },
+    {
+      "id": "shared_contracts",
+      "type": "cloud",
+      "label": "Shared Contracts & i18n",
+      "sublabel": "src/shared/ (REST, WS, es/en)",
+      "sources": [{ "path": "src/shared/contracts" }, { "path": "src/shared/i18n/i18n.locale.ts" }]
+    },
+    {
+      "id": "be_http",
+      "type": "backend",
+      "label": "HTTP & Guards",
+      "sublabel": "Bun.serve + static-pages + Guards",
+      "sources": [
+        { "path": "src/backend/shared/http/app.server.ts", "line": 69, "end_line": 120 },
+        { "path": "src/backend/main.ts", "line": 30, "end_line": 51 }
+      ]
+    },
+    {
+      "id": "be_user",
+      "type": "security",
+      "label": "Módulo User / Auth",
+      "sublabel": "UseCases + Argon2 + Jose JWT",
+      "sources": [
+        { "path": "src/backend/app.composition.ts", "line": 86, "end_line": 125 },
+        { "path": "src/backend/user" }
+      ]
+    },
+    {
+      "id": "be_messaging",
+      "type": "backend",
+      "label": "Módulo Messaging",
+      "sublabel": "REST Controller + SocketGateway",
+      "sources": [
+        { "path": "src/backend/app.composition.ts", "line": 94, "end_line": 144 },
+        { "path": "src/backend/messaging" }
+      ]
+    },
+    {
+      "id": "db_postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "Users, rooms, msgs, keys, receipts",
+      "sources": [
+        { "path": "src/backend/main.ts", "line": 16, "end_line": 27 },
+        { "path": "src/backend/shared/database/postgres.config.ts" }
+      ]
+    },
+    {
+      "id": "cache_valkey",
+      "type": "database",
+      "label": "Valkey / Redis",
+      "sublabel": "Rate limit y revocación JWT",
+      "sources": [
+        { "path": "src/backend/main.ts", "line": 28, "end_line": 28 },
+        { "path": "src/backend/app.composition.ts", "line": 89, "end_line": 100 }
+      ]
+    },
+    {
+      "id": "obs_axiom",
+      "type": "external",
+      "label": "Axiom Logger",
+      "sublabel": "Logs estructurados (opcional)",
+      "sources": [
+        { "path": "src/backend/main.ts", "line": 15, "end_line": 15 },
+        { "path": "src/backend/shared/logging/axiom.logger.ts" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Navegador (src/frontend)",
+      "wraps": ["fe_auth", "fe_chat", "fe_crypto", "fe_conn", "fe_idb"]
+    },
+    {
+      "kind": "region",
+      "label": "Servidor Bun (src/backend)",
+      "wraps": ["be_http", "be_user", "be_messaging"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "fe_auth_to_http",
+      "from": "fe_auth",
+      "to": "be_http",
+      "label": "POST /api/auth/*",
+      "variant": "security"
+    },
+    {
+      "id": "fe_chat_to_crypto",
+      "from": "fe_chat",
+      "to": "fe_crypto",
+      "label": "cifrar / descifrar"
+    },
+    {
+      "id": "fe_chat_to_conn",
+      "from": "fe_chat",
+      "to": "fe_conn",
+      "label": "envío y estado",
+      "variant": "emphasis"
+    },
+    { "id": "fe_chat_to_http", "from": "fe_chat", "to": "be_http", "label": "REST /api/rooms/*" },
+    { "id": "fe_crypto_to_idb", "from": "fe_crypto", "to": "fe_idb", "label": "claves E2EE" },
+    {
+      "id": "fe_conn_to_idb",
+      "from": "fe_conn",
+      "to": "fe_idb",
+      "label": "outbox offline",
+      "variant": "dashed"
+    },
+    {
+      "id": "fe_chat_to_idb",
+      "from": "fe_chat",
+      "to": "fe_idb",
+      "label": "índice búsqueda",
+      "variant": "dashed"
+    },
+    {
+      "id": "fe_conn_to_http",
+      "from": "fe_conn",
+      "to": "be_http",
+      "label": "WebSocket /ws",
+      "variant": "emphasis"
+    },
+    {
+      "id": "shared_to_fe",
+      "from": "shared_contracts",
+      "to": "fe_chat",
+      "label": "contratos + i18n",
+      "variant": "dashed"
+    },
+    {
+      "id": "shared_to_be",
+      "from": "shared_contracts",
+      "to": "be_http",
+      "label": "contratos + i18n",
+      "variant": "dashed"
+    },
+    {
+      "id": "http_to_user",
+      "from": "be_http",
+      "to": "be_user",
+      "label": "auth y verificación JWT",
+      "variant": "security"
+    },
+    {
+      "id": "http_to_msg",
+      "from": "be_http",
+      "to": "be_messaging",
+      "label": "REST + upgrade /ws",
+      "variant": "emphasis"
+    },
+    { "id": "http_to_valkey", "from": "be_http", "to": "cache_valkey", "label": "rate limit" },
+    { "id": "user_to_pg", "from": "be_user", "to": "db_postgres", "label": "SQL usuarios" },
+    {
+      "id": "user_to_valkey",
+      "from": "be_user",
+      "to": "cache_valkey",
+      "label": "revocación sesión",
+      "variant": "security"
+    },
+    {
+      "id": "msg_to_pg",
+      "from": "be_messaging",
+      "to": "db_postgres",
+      "label": "SQL salas/msgs/keys"
+    },
+    {
+      "id": "http_to_axiom",
+      "from": "be_http",
+      "to": "obs_axiom",
+      "label": "logs",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Frontend (E2EE)",
+      "items": [
+        "Cifrado de extremo a extremo y búsqueda local ocurren en el navegador",
+        "IndexedDB guarda claves E2EE, cola outbox offline e índice de mensajes"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Backend Modular",
+      "items": [
+        "app.composition.ts cablea Clean Architecture (domain/application/infrastructure/presentation)",
+        "User y Messaging comparten contratos y rutas i18n desde src/shared/"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Persistencia y Estado",
+      "items": [
+        "PostgreSQL persiste usuarios, salas, mensajes cifrados, recibos y claves",
+        "Valkey / Redis gestiona rate limiting y revocación de sesiones JWT"
+      ]
+    }
+  ]
+}
