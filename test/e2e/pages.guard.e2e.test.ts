@@ -45,4 +45,11 @@ describe('guarded pages', () => {
     expect(await page('/es')).not.toMatch(GUARD_ATTRIBUTE);
     expect(await page('/en')).not.toMatch(GUARD_ATTRIBUTE);
   });
+
+  test.each(['/es/privacy', '/en/privacy', '/es/terms', '/en/terms'])(
+    'the legal page %s is not guarded',
+    async (path) => {
+      expect(await page(path)).not.toMatch(GUARD_ATTRIBUTE);
+    },
+  );
 });

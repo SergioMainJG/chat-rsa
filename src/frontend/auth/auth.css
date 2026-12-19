@@ -102,6 +102,19 @@
   line-height: 1.45;
 }
 
+/* The short privacy notice (LFPDPPP) above the sign-up button; the full one is linked. */
+.privacy-notice {
+  color: var(--color-on-surface-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.privacy-notice a {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
 .field-hint {
   color: var(--color-on-surface-muted);
 }

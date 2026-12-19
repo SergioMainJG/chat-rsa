@@ -18,6 +18,10 @@ import signUpEn from '../../../frontend/auth/sign-up.en.html';
 import signUpEs from '../../../frontend/auth/sign-up.es.html';
 import indexEn from '../../../frontend/index.en.html';
 import indexEs from '../../../frontend/index.es.html';
+import privacyEn from '../../../frontend/legal/privacy.en.html';
+import privacyEs from '../../../frontend/legal/privacy.es.html';
+import termsEn from '../../../frontend/legal/terms.en.html';
+import termsEs from '../../../frontend/legal/terms.es.html';
 import chatEn from '../../../frontend/messaging/chat.en.html';
 import chatEs from '../../../frontend/messaging/chat.es.html';
 import { SOCKET_PATH } from '../../../shared/contracts/messaging.socket.contract.ts';
@@ -139,8 +143,22 @@ function messagingRoutes({
 /** The HTML imports, served as they are (hot reload in development), one route per locale page. */
 function htmlImportPages(): Record<string, Bun.HTMLBundle> {
   const bundles: Record<Locale, Record<Page, Bun.HTMLBundle>> = {
-    en: { chat: chatEn, home: indexEn, 'sign-in': signInEn, 'sign-up': signUpEn },
-    es: { chat: chatEs, home: indexEs, 'sign-in': signInEs, 'sign-up': signUpEs },
+    en: {
+      chat: chatEn,
+      home: indexEn,
+      privacy: privacyEn,
+      'sign-in': signInEn,
+      'sign-up': signUpEn,
+      terms: termsEn,
+    },
+    es: {
+      chat: chatEs,
+      home: indexEs,
+      privacy: privacyEs,
+      'sign-in': signInEs,
+      'sign-up': signUpEs,
+      terms: termsEs,
+    },
   };
   return Object.fromEntries(
     LOCALES.flatMap((locale) =>

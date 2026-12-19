@@ -56,17 +56,27 @@ function policy(hash: string): string {
 }
 
 describe('Content-Security-Policy', () => {
-  test.each(['/es', '/en', '/es/chat', '/en/chat', '/es/sign-in', '/en/sign-in', '/es/sign-up', '/en/sign-up'])(
-    '%s carries the policy in a <meta>',
-    async (path) => {
-      const html = await page(path);
-      const meta = CSP_META.exec(html);
+  test.each([
+    '/es',
+    '/en',
+    '/es/chat',
+    '/en/chat',
+    '/es/sign-in',
+    '/en/sign-in',
+    '/es/sign-up',
+    '/en/sign-up',
+    '/es/privacy',
+    '/en/privacy',
+    '/es/terms',
+    '/en/terms',
+  ])('%s carries the policy in a <meta>', async (path) => {
+    const html = await page(path);
+    const meta = CSP_META.exec(html);
 
-      expect(meta?.groups?.policy).toBe(policy(await guardStyleHash()));
-      // Before anything it governs: stylesheets, scripts and the inline style.
-      expect(html.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(html.indexOf('<link'));
-    },
-  );
+    expect(meta?.groups?.policy).toBe(policy(await guardStyleHash()));
+    // Before anything it governs: stylesheets, scripts and the inline style.
+    expect(html.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(html.indexOf('<link'));
+  });
 
   test.each(['/es/chat', '/en/chat', '/es/sign-in', '/en/sign-in', '/es/sign-up', '/en/sign-up'])(
     'the hash matches the inline style %s serves',

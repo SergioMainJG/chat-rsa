@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- CSP as a meta tag: Bun route handlers cannot return HTML imports, so it cannot be a header.
+         The hash is the route guard's inline style (the same on every guarded page), byte for
+         byte; change one, update the other (test/e2e/pages.csp.e2e.test.ts checks it). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'sha256-6gww4zzHl2TKVqiqTG1nIjYMh2+YyAKZjnuhGVHl30M='; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <title>Privacy Notice · Komwasai</title>
+    <meta
+      name="description"
+      content="Komwasai's full privacy notice: which personal data we process, why, with whom, and how to exercise your ARCO rights."
+    />
+    <link rel="icon" href="../../../public/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="../../../public/favicon-32x32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="../../../public/favicon-16x16.png" type="image/png" sizes="16x16" />
+    <link rel="apple-touch-icon" href="../../../public/apple-touch-icon.png" sizes="180x180" />
+    <link rel="manifest" href="../../../public/site.webmanifest" />
+    <meta name="theme-color" content="#150E60" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="./legal.css" />
+    <link rel="expect" href="#legal-title" blocking="render" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell site-header-inner">
+        <a class="brand" href="/en">
+          <img class="brand-mark" src="../assets/isotipo-96.webp" alt="" width="32" height="32" />
+          <span class="brand-name">Komwasai</span>
+        </a>
+        <nav class="header-nav" aria-label="Account">
+          <a
+            class="link-quiet lang-switch"
+            href="/privacy?lang=es"
+            hreflang="es"
+            lang="es"
+            data-lang-switch
+            >Español</a
+          >
+          <a class="link-quiet" href="/en/sign-in">Sign in</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="legal shell" id="main">
+      <header class="legal-header">
+        <h1 id="legal-title">Full Privacy Notice</h1>
+        <p class="legal-updated">Last updated: December 18, 2026.</p>
+        <p class="legal-lead">
+          This notice explains which personal data Komwasai processes, why, and how you can exercise
+          your rights, under Mexico's Federal Law on the Protection of Personal Data Held by Private
+          Parties (LFPDPPP). The Spanish version prevails.
+        </p>
+      </header>
+
+      <nav class="legal-toc" aria-labelledby="toc-title">
+        <h2 id="toc-title">Contents</h2>
+        <ol>
+          <li><a href="#responsible">Data controller</a></li>
+          <li><a href="#data">Personal data we process</a></li>
+          <li><a href="#purposes">Purposes</a></li>
+          <li><a href="#processors">Processors and transfers</a></li>
+          <li><a href="#limit">How to limit use or disclosure</a></li>
+          <li><a href="#arco">ARCO rights and withdrawing consent</a></li>
+          <li><a href="#cookies">Cookies and local storage</a></li>
+          <li><a href="#changes">Changes to this notice</a></li>
+        </ol>
+      </nav>
+
+      <section class="legal-section" id="responsible" aria-labelledby="responsible-title">
+        <h2 id="responsible-title">1. Data controller</h2>
+        <p>
+          The party responsible for processing your personal data is
+          <strong>Sergio Elias Arce Roldan</strong>, located at
+          <strong>Boleo 50, Felipe Pescador, Cuauhtémoc, Mexico City, Mexico</strong>, who runs the
+          Komwasai service at <code>komwasai.sergio-arce.me</code>.
+        </p>
+        <p>
+          For any matter about your personal data, write to
+          <a href="mailto:privacy@komwasai.sergio-arce.me">privacy@komwasai.sergio-arce.me</a>.
+        </p>
+      </section>
+
+      <section class="legal-section" id="data" aria-labelledby="data-title">
+        <h2 id="data-title">2. Personal data we process</h2>
+        <p>
+          Komwasai encrypts your messages end to end on your device. Our server
+          <strong>cannot read the content of your messages</strong> and never knows your private
+          keys. Even so, the service needs to process this data to work:
+        </p>
+        <ul>
+          <li>
+            <strong>Account data:</strong> your user name and your password, which we store only as
+            an argon2id hash (never in plain text).
+          </li>
+          <li>
+            <strong>Public keys:</strong> your device's public identity key, which your contacts use
+            to encrypt messages for you.
+          </li>
+          <li>
+            <strong>Rooms:</strong> each room's name, who created it, who its members are, and when
+            they joined.
+          </li>
+          <li>
+            <strong>Messages:</strong> each message's ciphertext and its metadata: id, room, sender,
+            the date and time it was sent, and technical encryption data. We also store the room
+            keys encrypted for each recipient.
+          </li>
+          <li>
+            <strong>Receipts:</strong> up to which message each room member has received and read.
+            Typing and presence signals are sent in real time and not stored.
+          </li>
+          <li>
+            <strong>Technical data:</strong> your IP address and your session id, used to limit
+            abuse and revoke sessions, and technical error logs (the request's method and path and
+            the error), which never include the content of your messages.
+          </li>
+        </ul>
+        <p>
+          We do not ask for your email, phone number, real name or any sensitive personal data. Your
+          private keys, your decrypted messages and the search index stay in your browser's local
+          storage (IndexedDB) and never reach us.
+        </p>
+      </section>
+
+      <section class="legal-section" id="purposes" aria-labelledby="purposes-title">
+        <h2 id="purposes-title">3. Purposes</h2>
+        <p>
+          We process your data only for these purposes, all of them necessary to provide the
+          service:
+        </p>
+        <ol>
+          <li>Creating and managing your account.</li>
+          <li>Authenticating you and keeping and ending your session securely.</li>
+          <li>Delivering your encrypted messages and the keys that decrypt them.</li>
+          <li>Creating and managing rooms and their member lists.</li>
+          <li>Showing delivery and read status, typing signals and presence.</li>
+          <li>
+            Protecting the service: rate limiting requests, preventing unauthorized access and
+            revoking sessions.
+          </li>
+          <li>Detecting and fixing technical failures of the service.</li>
+        </ol>
+        <p>
+          We do not use your data for advertising, marketing or profiling, and we do not sell it.
+        </p>
+        <h3>Retention</h3>
+        <p>
+          We keep account, room and message data for as long as your account exists. IP addresses
+          used to limit abuse are kept for seconds or minutes only; ids of revoked sessions, for the
+          session's lifetime; and technical logs, for our logging provider's retention period.
+        </p>
+      </section>
+
+      <section class="legal-section" id="processors" aria-labelledby="processors-title">
+        <h2 id="processors-title">4. Processors and transfers</h2>
+        <p>
+          To run Komwasai we use cloud service providers that process data on our behalf, as
+          processors, only to provide their service to us:
+        </p>
+        <ul>
+          <li><strong>Render:</strong> hosting for the application server.</li>
+          <li><strong>Neon:</strong> the PostgreSQL database holding the data described above.</li>
+          <li>
+            <strong>Upstash:</strong> cache storage (Valkey) for rate limits and session revocation.
+          </li>
+          <li><strong>Axiom:</strong> storage for technical logs.</li>
+        </ul>
+        <p>
+          These providers may host the data outside Mexico, for example in the United States. We do
+          not transfer your personal data to third parties, except when the law or a competent
+          authority requires it in the cases where the law allows it without your consent.
+        </p>
+      </section>
+
+      <section class="legal-section" id="limit" aria-labelledby="limit-title">
+        <h2 id="limit-title">5. How to limit use or disclosure</h2>
+        <p>
+          Because we process your data only to provide the service, there are no secondary purposes
+          to opt out of. You can limit the use of your data by:
+        </p>
+        <ul>
+          <li>Leaving a room, which stops sharing its new messages with you.</li>
+          <li>
+            Asking us to cancel your account by writing to
+            <a href="mailto:privacy@komwasai.sergio-arce.me">privacy@komwasai.sergio-arce.me</a>.
+          </li>
+          <li>
+            Clearing the site's data in your browser, which deletes your private keys and your
+            decrypted messages from that device.
+          </li>
+        </ul>
+      </section>
+
+      <section class="legal-section" id="arco" aria-labelledby="arco-title">
+        <h2 id="arco-title">6. ARCO rights and withdrawing consent</h2>
+        <p>
+          You have the right to access, rectify and cancel your personal data, or to object to its
+          processing (ARCO rights), and to withdraw your consent. To exercise them, send a free
+          request to
+          <a href="mailto:privacy@komwasai.sergio-arce.me">privacy@komwasai.sergio-arce.me</a>
+          with:
+        </p>
+        <ul>
+          <li>Your Komwasai user name and a way to reach you.</li>
+          <li>
+            Information that proves your identity or your representative's, and that you hold the
+            account.
+          </li>
+          <li>The right you want to exercise and a clear description of the data involved.</li>
+        </ul>
+        <p>
+          We will answer within 20 business days of receiving your request. If it is granted, we
+          will carry it out within 15 business days after our answer.
+        </p>
+        <p>
+          If you believe your right to personal data protection was violated, you can turn to the
+          supervisory authority, the
+          <a href="https://www.gob.mx/buengobierno" rel="noopener noreferrer"
+            >Secretaría Anticorrupción y Buen Gobierno</a
+          >
+          (Ministry of Anti-Corruption and Good Governance).
+        </p>
+      </section>
+
+      <section class="legal-section" id="cookies" aria-labelledby="cookies-title">
+        <h2 id="cookies-title">7. Cookies and local storage</h2>
+        <p>We use only the cookies strictly necessary for the service:</p>
+        <ul>
+          <li><code>chat_rsa_session</code>: your signed-in session. JavaScript cannot read it.</li>
+          <li><code>chat_rsa_session_hint</code>: when your session expires, for navigation.</li>
+          <li><code>lang</code>: the language you picked, for one year.</li>
+        </ul>
+        <p>
+          We use no analytics, advertising or third-party cookies. Your keys and your decrypted
+          messages are stored in IndexedDB, in your browser.
+        </p>
+      </section>
+
+      <section class="legal-section" id="changes" aria-labelledby="changes-title">
+        <h2 id="changes-title">8. Changes to this notice</h2>
+        <p>
+          If we change this notice, we will publish the new version on this page with its
+          last-updated date. If a change affects the purposes or the processors, we will say so
+          visibly on the site before it takes effect.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
