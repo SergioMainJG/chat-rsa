@@ -31,3 +31,6 @@ Thumbs.db
 .claude/
 reports/
 .neon
+
+# JUnit report written by `bun run test:load:probes`
+test-load-auth.xml
