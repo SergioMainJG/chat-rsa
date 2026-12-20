@@ -3,7 +3,13 @@ import { describe, expect, test } from 'bun:test';
 import type { MessageView, SenderKeyEnvelopeView } from '../../../shared/contracts/messaging.contract.ts';
 
 import { InMemoryKeyStore } from './messaging.crypto.key-store.ts';
-import { decryptMessage, unwrapChainKey } from './messaging.crypto.sender-keys.ts';
+import {
+  createChainKey,
+  decryptMessage,
+  encryptMessage,
+  unwrapChainKey,
+  wrapChainKey,
+} from './messaging.crypto.sender-keys.ts';
 import { type EnvelopeLoader, type SenderKeyEnvelopeUpload, SenderKeySession } from './messaging.crypto.session.ts';
 
 const ROOM = '019a0000-0000-7000-8000-000000000001';
@@ -203,11 +209,25 @@ describe('SenderKeySession.decrypt', () => {
     });
     const message = view(frame, { idempotencyKey: 'k-1', senderId: ALICE });
 
-    expect(await bob.session.decrypt(message, server.loaderFor(BOB))).toBe('hola Bob');
-    expect(await bob.session.decrypt(message, async () => null)).toBe('hola Bob');
+    expect(await bob.session.decrypt(message, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'hola Bob',
+    });
+    let envelopeLoads = 0;
+    expect(
+      await bob.session.decrypt(
+        message,
+        async () => {
+          envelopeLoads += 1;
+          return null;
+        },
+        BOB,
+      ),
+    ).toEqual({ kind: 'ok', text: 'hola Bob' });
+    expect(envelopeLoads).toBe(0);
   });
 
-  test('the sender reads its own messages after a reload through its self envelope', async () => {
+  test('the sender reads its own messages after a reload through its self envelope without caching it', async () => {
     const server = new FakeServer();
     const alice = await member(ALICE);
     server.upload(
@@ -230,12 +250,269 @@ describe('SenderKeySession.decrypt', () => {
     const plain = await new SenderKeySession(reloaded).decrypt(
       view(frame, { idempotencyKey: 'k', senderId: ALICE }),
       server.loaderFor(ALICE),
+      ALICE,
     );
 
-    expect(plain).toBe('mine');
+    expect(plain).toEqual({ kind: 'ok', text: 'mine' });
+    expect(await reloaded.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBeNull();
   });
 
-  test('returns null, without throwing, when no key is available or the message was tampered', async () => {
+  test('a forged self-envelope reports conflict and never replaces the cached own chain key (F-01)', async () => {
+    const server = new FakeServer();
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    server.upload(
+      ALICE,
+      await alice.session.prepareEpoch({ keyEpoch: 1, members: roster(alice, bob), roomId: ROOM, selfId: ALICE }),
+    );
+
+    const forgedChain = await createChainKey();
+    const forgedEnvelope: SenderKeyEnvelopeView = {
+      ...(await wrapChainKey(forgedChain.raw, Uint8Array.fromBase64(alice.publicKeyBase64), {
+        keyEpoch: 1,
+        recipientId: ALICE,
+        roomId: ROOM,
+        senderId: ALICE,
+      })),
+      keyEpoch: 1,
+      recipientId: ALICE,
+      roomId: ROOM,
+      senderId: ALICE,
+    };
+    const forgedPayload = await encryptMessage(
+      forgedChain.key,
+      { chainIndex: 99, idempotencyKey: 'forged-1', keyEpoch: 1, roomId: ROOM, senderId: ALICE },
+      'evil',
+    );
+    const forgedMessage = view(
+      { ...forgedPayload, chainIndex: 99, keyEpoch: 1 },
+      { idempotencyKey: 'forged-1', senderId: ALICE },
+    );
+
+    expect(await alice.session.decrypt(forgedMessage, async () => forgedEnvelope, ALICE)).toEqual({
+      keyEpoch: 1,
+      kind: 'key-conflict',
+      roomId: ROOM,
+      senderId: ALICE,
+    });
+
+    const nextFrame = await alice.session.encrypt({
+      idempotencyKey: 'legit-after-attack',
+      keyEpoch: 1,
+      roomId: ROOM,
+      selfId: ALICE,
+      text: 'still protected',
+    });
+    const nextMessage = view(nextFrame, { idempotencyKey: 'legit-after-attack', senderId: ALICE });
+    expect(await bob.session.decrypt(nextMessage, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'still protected',
+    });
+    expect(
+      await decryptMessage(
+        forgedChain.key,
+        {
+          chainIndex: nextFrame.chainIndex,
+          idempotencyKey: 'legit-after-attack',
+          keyEpoch: 1,
+          roomId: ROOM,
+          senderId: ALICE,
+        },
+        nextFrame,
+      ),
+    ).toBeNull();
+  });
+
+  test('a forged key cached first reports conflict when the genuine envelope arrives, without replacing cache (F-01)', async () => {
+    const server = new FakeServer();
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    server.upload(
+      ALICE,
+      await alice.session.prepareEpoch({ keyEpoch: 1, members: roster(alice, bob), roomId: ROOM, selfId: ALICE }),
+    );
+    const genuineFrame = await alice.session.encrypt({
+      idempotencyKey: 'genuine-1',
+      keyEpoch: 1,
+      roomId: ROOM,
+      selfId: ALICE,
+      text: 'real message',
+    });
+    const genuineMessage = view(genuineFrame, { idempotencyKey: 'genuine-1', senderId: ALICE });
+
+    const forgedChain = await createChainKey();
+    const forgedEnvelope: SenderKeyEnvelopeView = {
+      ...(await wrapChainKey(forgedChain.raw, Uint8Array.fromBase64(bob.publicKeyBase64), {
+        keyEpoch: 1,
+        recipientId: BOB,
+        roomId: ROOM,
+        senderId: ALICE,
+      })),
+      keyEpoch: 1,
+      recipientId: BOB,
+      roomId: ROOM,
+      senderId: ALICE,
+    };
+    const forgedPayload = await encryptMessage(
+      forgedChain.key,
+      { chainIndex: 0, idempotencyKey: 'forged-first', keyEpoch: 1, roomId: ROOM, senderId: ALICE },
+      'spoofed',
+    );
+    const forgedMessage = view(
+      { ...forgedPayload, chainIndex: 0, keyEpoch: 1 },
+      { idempotencyKey: 'forged-first', senderId: ALICE },
+    );
+
+    expect(await bob.session.decrypt(forgedMessage, async () => forgedEnvelope, BOB)).toEqual({
+      kind: 'ok',
+      text: 'spoofed',
+    });
+    const cachedBefore = await bob.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE });
+
+    expect(await bob.session.decrypt(genuineMessage, server.loaderFor(BOB), BOB)).toEqual({
+      keyEpoch: 1,
+      kind: 'key-conflict',
+      roomId: ROOM,
+      senderId: ALICE,
+    });
+    expect(await bob.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBe(cachedBefore);
+
+    await bob.session.resetSenderChainKey({ keyEpoch: 1, roomId: ROOM, selfId: BOB, senderId: ALICE });
+    expect(await bob.session.decrypt(genuineMessage, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'real message',
+    });
+
+    const ownBefore = await alice.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE });
+    await alice.session.resetSenderChainKey({ keyEpoch: 1, roomId: ROOM, selfId: ALICE, senderId: ALICE });
+    expect(await alice.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBe(ownBefore);
+  });
+
+  test('two concurrent decrypt calls with different envelopes report key-conflict for the loser (F-01)', async () => {
+    const server = new FakeServer();
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    server.upload(
+      ALICE,
+      await alice.session.prepareEpoch({ keyEpoch: 1, members: roster(alice, bob), roomId: ROOM, selfId: ALICE }),
+    );
+    const genuineFrame = await alice.session.encrypt({
+      idempotencyKey: 'conc-genuine',
+      keyEpoch: 1,
+      roomId: ROOM,
+      selfId: ALICE,
+      text: 'genuine',
+    });
+    const genuineMessage = view(genuineFrame, { idempotencyKey: 'conc-genuine', senderId: ALICE });
+
+    const forgedChain = await createChainKey();
+    const forgedEnvelope: SenderKeyEnvelopeView = {
+      ...(await wrapChainKey(forgedChain.raw, Uint8Array.fromBase64(bob.publicKeyBase64), {
+        keyEpoch: 1,
+        recipientId: BOB,
+        roomId: ROOM,
+        senderId: ALICE,
+      })),
+      keyEpoch: 1,
+      recipientId: BOB,
+      roomId: ROOM,
+      senderId: ALICE,
+    };
+    const forgedPayload = await encryptMessage(
+      forgedChain.key,
+      { chainIndex: 0, idempotencyKey: 'conc-forged', keyEpoch: 1, roomId: ROOM, senderId: ALICE },
+      'forged',
+    );
+    const forgedMessage = view(
+      { ...forgedPayload, chainIndex: 0, keyEpoch: 1 },
+      { idempotencyKey: 'conc-forged', senderId: ALICE },
+    );
+
+    const outcomes = await Promise.all([
+      bob.session.decrypt(genuineMessage, server.loaderFor(BOB), BOB),
+      bob.session.decrypt(forgedMessage, async () => forgedEnvelope, BOB),
+    ]);
+
+    expect(outcomes.map((outcome) => outcome.kind).toSorted()).toEqual(['key-conflict', 'ok']);
+  });
+
+  test('a failed decrypt never saves or overwrites a cached chain key for another sender (F-01)', async () => {
+    const server = new FakeServer();
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    const carol = await member(3);
+    server.upload(
+      ALICE,
+      await alice.session.prepareEpoch({ keyEpoch: 1, members: roster(alice, bob), roomId: ROOM, selfId: ALICE }),
+    );
+    const frame = await alice.session.encrypt({
+      idempotencyKey: 'k-1',
+      keyEpoch: 1,
+      roomId: ROOM,
+      selfId: ALICE,
+      text: 'hola Bob',
+    });
+    const message = view(frame, { idempotencyKey: 'k-1', senderId: ALICE });
+
+    expect(await bob.session.decrypt(message, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'hola Bob',
+    });
+    const cachedBefore = await bob.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE });
+
+    const forgedChain = await createChainKey();
+    const forgedEnvelopeForBob: SenderKeyEnvelopeView = {
+      ...(await wrapChainKey(forgedChain.raw, Uint8Array.fromBase64(bob.publicKeyBase64), {
+        keyEpoch: 1,
+        recipientId: BOB,
+        roomId: ROOM,
+        senderId: ALICE,
+      })),
+      keyEpoch: 1,
+      recipientId: BOB,
+      roomId: ROOM,
+      senderId: ALICE,
+    };
+    const forgedPayload = await encryptMessage(
+      forgedChain.key,
+      { chainIndex: 5, idempotencyKey: 'forged-bob', keyEpoch: 1, roomId: ROOM, senderId: ALICE },
+      'spoofed',
+    );
+    const forgedMessage = view(
+      { ...forgedPayload, chainIndex: 5, keyEpoch: 1 },
+      { idempotencyKey: 'forged-bob', senderId: ALICE },
+    );
+    expect(await bob.session.decrypt(forgedMessage, async () => forgedEnvelopeForBob, BOB)).toEqual({
+      keyEpoch: 1,
+      kind: 'key-conflict',
+      roomId: ROOM,
+      senderId: ALICE,
+    });
+    expect(await bob.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBe(cachedBefore);
+    expect(await bob.session.decrypt(message, async () => null, BOB)).toEqual({
+      kind: 'ok',
+      text: 'hola Bob',
+    });
+
+    const forgedEnvelopeForCarol: SenderKeyEnvelopeView = {
+      ...(await wrapChainKey(forgedChain.raw, Uint8Array.fromBase64(carol.publicKeyBase64), {
+        keyEpoch: 1,
+        recipientId: 3,
+        roomId: ROOM,
+        senderId: ALICE,
+      })),
+      keyEpoch: 1,
+      recipientId: 3,
+      roomId: ROOM,
+      senderId: ALICE,
+    };
+    expect(await carol.session.decrypt(message, async () => forgedEnvelopeForCarol, 3)).toEqual({
+      kind: 'undecryptable',
+    });
+    expect(await carol.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBeNull();
+  });
+
+  test('returns undecryptable, without throwing, when no key is available or the message was tampered', async () => {
     const server = new FakeServer();
     const alice = await member(ALICE);
     const bob = await member(BOB);
@@ -253,18 +530,30 @@ describe('SenderKeySession.decrypt', () => {
     });
     const message = view(frame, { idempotencyKey: 'k', senderId: ALICE });
 
-    expect(await carol.session.decrypt(message, server.loaderFor(3))).toBeNull();
-    expect(await carol.session.decrypt(message, server.loaderFor(BOB))).toBeNull();
-    expect(await bob.session.decrypt({ ...message, chainIndex: 9 }, server.loaderFor(BOB))).toBeNull();
+    expect(await carol.session.decrypt(message, server.loaderFor(3), 3)).toEqual({ kind: 'undecryptable' });
+    expect(await carol.session.decrypt(message, server.loaderFor(BOB), 3)).toEqual({ kind: 'undecryptable' });
+    expect(await bob.session.decrypt({ ...message, chainIndex: 9 }, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'undecryptable',
+    });
     expect(
-      await bob.session.decrypt({ ...message, roomId: '019a0000-0000-7000-8000-000000000002' }, server.loaderFor(BOB)),
-    ).toBeNull();
-    expect(await bob.session.decrypt({ ...message, ciphertext: '%%%' }, server.loaderFor(BOB))).toBeNull();
+      await bob.session.decrypt(
+        { ...message, roomId: '019a0000-0000-7000-8000-000000000002' },
+        server.loaderFor(BOB),
+        BOB,
+      ),
+    ).toEqual({ kind: 'undecryptable' });
+    expect(await bob.session.decrypt({ ...message, ciphertext: '%%%' }, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'undecryptable',
+    });
     expect(
-      await carol.session.decrypt(message, async () => {
-        throw new Error('network down');
-      }),
-    ).toBeNull();
+      await carol.session.decrypt(
+        message,
+        async () => {
+          throw new Error('network down');
+        },
+        3,
+      ),
+    ).toEqual({ kind: 'undecryptable' });
   });
 });
 
@@ -273,56 +562,108 @@ function pinMembers(keys: Record<number, string>): Array<{ publicKeyBase64: stri
 }
 
 describe('SenderKeySession identity key pinning (S5)', () => {
-  test('first sight pins every other member and reports no change', async () => {
-    const store = new InMemoryKeyStore();
-    const session = new SenderKeySession(store);
+  test('first sight pins every other member and reports no change when own key matches local identity', async () => {
+    const alice = await member(ALICE);
 
     expect(
-      await session.verifyIdentityKeys({ members: pinMembers({ 1: 'own', 2: 'pk2', 3: 'pk3' }), selfId: ALICE }),
-    ).toEqual([]);
+      await alice.session.verifyIdentityKeys({
+        members: pinMembers({ 1: alice.publicKeyBase64, 2: 'pk2', 3: 'pk3' }),
+        selfId: ALICE,
+      }),
+    ).toEqual({ changed: [], ownKeyMismatch: false, ownKeyReady: true });
 
-    expect(await store.getPinnedKey(BOB)).toBe('pk2');
-    expect(await store.getPinnedKey(3)).toBe('pk3');
+    expect(await alice.store.getPinnedKey(BOB)).toBe('pk2');
+    expect(await alice.store.getPinnedKey(3)).toBe('pk3');
+    expect(await alice.store.getPinnedKey(ALICE)).toBeNull();
   });
 
   test('the same key passes and a different key is reported without replacing the pin', async () => {
-    const store = new InMemoryKeyStore();
-    const session = new SenderKeySession(store);
-    await session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2', 3: 'pk3' }), selfId: ALICE });
+    const alice = await member(ALICE);
+    await alice.session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2', 3: 'pk3' }), selfId: ALICE });
 
-    expect(await session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2', 3: 'pk3' }), selfId: ALICE })).toEqual(
-      [],
-    );
-    expect(await session.verifyIdentityKeys({ members: pinMembers({ 2: 'evil', 3: 'pk3' }), selfId: ALICE })).toEqual([
-      BOB,
-    ]);
-    expect(await store.getPinnedKey(BOB)).toBe('pk2');
+    expect(
+      await alice.session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2', 3: 'pk3' }), selfId: ALICE }),
+    ).toEqual({ changed: [], ownKeyMismatch: false, ownKeyReady: true });
+    expect(
+      await alice.session.verifyIdentityKeys({ members: pinMembers({ 2: 'evil', 3: 'pk3' }), selfId: ALICE }),
+    ).toEqual({ changed: [BOB], ownKeyMismatch: false, ownKeyReady: true });
+    expect(await alice.store.getPinnedKey(BOB)).toBe('pk2');
   });
 
-  test('the own key is never pinned nor compared', async () => {
-    const store = new InMemoryKeyStore();
-    const session = new SenderKeySession(store);
-    await store.savePinnedKey(ALICE, 'something else');
+  test('own key mismatch is reported separately from changed members and missing local identity is not a mismatch (F-10)', async () => {
+    const alice = await member(ALICE);
+    await alice.store.savePinnedKey(ALICE, 'something else');
 
-    expect(await session.verifyIdentityKeys({ members: pinMembers({ 1: 'own' }), selfId: ALICE })).toEqual([]);
-    expect(await store.getPinnedKey(ALICE)).toBe('something else');
+    expect(
+      await alice.session.verifyIdentityKeys({
+        members: pinMembers({ 1: alice.publicKeyBase64 }),
+        selfId: ALICE,
+      }),
+    ).toEqual({ changed: [], ownKeyMismatch: false, ownKeyReady: true });
+    expect(await alice.store.getPinnedKey(ALICE)).toBe('something else');
+
+    expect(
+      await alice.session.verifyIdentityKeys({
+        members: pinMembers({ 1: 'substituted-key' }),
+        selfId: ALICE,
+      }),
+    ).toEqual({ changed: [], ownKeyMismatch: true, ownKeyReady: true });
+
     expect(
       await new SenderKeySession(new InMemoryKeyStore()).verifyIdentityKeys({
         members: pinMembers({ 1: 'own' }),
         selfId: ALICE,
       }),
-    ).toEqual([]);
+    ).toEqual({ changed: [], ownKeyMismatch: false, ownKeyReady: false });
+  });
+
+  test('prepareEpoch fails closed when the roster self key mismatches or omits selfId (F-10)', async () => {
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+
+    const substituted = await alice.session
+      .prepareEpoch({
+        keyEpoch: 1,
+        members: [
+          { publicKeyBase64: bob.publicKeyBase64, userId: ALICE },
+          { publicKeyBase64: bob.publicKeyBase64, userId: BOB },
+        ],
+        roomId: ROOM,
+        selfId: ALICE,
+      })
+      .then(
+        () => 'resolved',
+        () => 'rejected',
+      );
+    expect(substituted).toBe('rejected');
+
+    const missingSelf = await alice.session
+      .prepareEpoch({
+        keyEpoch: 1,
+        members: [{ publicKeyBase64: bob.publicKeyBase64, userId: BOB }],
+        roomId: ROOM,
+        selfId: ALICE,
+      })
+      .then(
+        () => 'resolved',
+        () => 'rejected',
+      );
+    expect(missingSelf).toBe('rejected');
+    expect(await alice.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBeNull();
   });
 
   test('trusting re-pins the new keys of other members only', async () => {
-    const store = new InMemoryKeyStore();
-    const session = new SenderKeySession(store);
-    await session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2' }), selfId: ALICE });
+    const alice = await member(ALICE);
+    await alice.session.verifyIdentityKeys({ members: pinMembers({ 2: 'pk2' }), selfId: ALICE });
 
-    await session.trustIdentityKeys({ members: pinMembers({ 1: 'own', 2: 'new2' }), selfId: ALICE });
+    await alice.session.trustIdentityKeys({ members: pinMembers({ 1: 'own', 2: 'new2' }), selfId: ALICE });
 
-    expect(await store.getPinnedKey(BOB)).toBe('new2');
-    expect(await store.getPinnedKey(ALICE)).toBeNull();
-    expect(await session.verifyIdentityKeys({ members: pinMembers({ 2: 'new2' }), selfId: ALICE })).toEqual([]);
+    expect(await alice.store.getPinnedKey(BOB)).toBe('new2');
+    expect(await alice.store.getPinnedKey(ALICE)).toBeNull();
+    expect(await alice.session.verifyIdentityKeys({ members: pinMembers({ 2: 'new2' }), selfId: ALICE })).toEqual({
+      changed: [],
+      ownKeyMismatch: false,
+      ownKeyReady: true,
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { settle } from '../connection/messaging.connection.test-support.ts';
-import { controllerHarness, storedMessage } from './chat.controller.test-support.ts';
+import { controllerHarness, SELF_PUBLIC_KEY, storedMessage } from './chat.controller.test-support.ts';
 
 // Verifier blocker B2 on S4: a room whose epoch cannot be prepared yet (a member never published an
 // identity key) must hold back only its own messages, never the outbox of every other room.
@@ -28,10 +28,10 @@ async function runTimers(harness: ReturnType<typeof controllerHarness>, rounds: 
 async function started(): Promise<ReturnType<typeof controllerHarness>> {
   const harness = controllerHarness({ rooms: [R1, R2] });
   // User 2 never opened /chat, so the server has no identity key for them.
-  harness.routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: 'pk1', userId: 1 }]);
+  harness.routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: SELF_PUBLIC_KEY, userId: 1 }]);
   harness.routes['GET /api/rooms/r2/keys'] = () =>
     Response.json([
-      { publicKey: 'pk1', userId: 1 },
+      { publicKey: SELF_PUBLIC_KEY, userId: 1 },
       { publicKey: 'pk3', userId: 3 },
     ]);
   await harness.controller.start('r1');
@@ -76,7 +76,7 @@ describe('a room that is not ready to encrypt', () => {
 
     harness.routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: 'pk1', userId: 1 },
+        { publicKey: SELF_PUBLIC_KEY, userId: 1 },
         { publicKey: 'pk2', userId: 2 },
       ]);
     await runTimers(harness, 1);

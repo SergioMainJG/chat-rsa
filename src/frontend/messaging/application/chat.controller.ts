@@ -40,9 +40,11 @@ import {
 import {
   displayName,
   keyChangeNotice,
+  keyConflictNotice,
   type MessageEntry,
   type MessageItem,
   messageKey,
+  ownKeyMismatchNotice,
   parseMemberNames,
   type RoomHeader,
   type RoomItem,
@@ -59,10 +61,11 @@ export type ChatControllerDeps = {
     readonly onFrame: (frame: ServerFrame) => void;
     readonly onState: (state: ConnectionState) => void;
   }) => ConnectionPort;
-  readonly crypto: Pick<
-    SenderKeySession,
-    'decrypt' | 'encrypt' | 'prepareEpoch' | 'trustIdentityKeys' | 'verifyIdentityKeys'
-  >;
+  readonly crypto: Partial<Pick<SenderKeySession, 'resetSenderChainKey'>> &
+    Pick<
+      SenderKeySession,
+      'decrypt' | 'encrypt' | 'prepareEpoch' | 'trustIdentityKeys' | 'verifyIdentityKeys'
+    >;
   readonly formatTime: (iso: string) => string;
   /** `document.visibilityState === 'visible'`: read receipts wait while the tab is hidden. */
   readonly isDocumentVisible: () => boolean;
@@ -88,6 +91,12 @@ export type ChatView = {
   readonly renderRoom: (header: null | RoomHeader) => void;
   readonly renderRooms: (rooms: readonly RoomItem[]) => void;
   readonly renderSearch: (results: readonly SearchResult[], query: string) => void;
+  /**
+   * The open room's persistent security notices without a "Trust new key" action: own-key mismatch
+   * (F-10) and sender chain-key conflicts (F-01), deduplicated per room/(epoch, sender); [] clears
+   * them.
+   */
+  readonly renderSecurityNotices?: (notices: readonly string[]) => void;
   readonly renderTyping: (text: string) => void;
 };
 
@@ -141,6 +150,11 @@ export class ChatController {
   /** Rooms whose first history page was requested since the page loaded. */
   readonly #historyRequested = new Set<string>();
   readonly #keeper: EpochKeeper;
+  /** Deduplicated chain-key conflicts per room, keyed by `${keyEpoch}:${senderId}` (F-01). */
+  readonly #keyConflicts = new Map<
+    string,
+    Map<string, { readonly keyEpoch: number; readonly senderId: number }>
+  >();
   /** Plaintext of messages this browser decrypted before, by room, from the local store. */
   readonly #localTexts = new Map<string, Promise<ReadonlyMap<string, string>>>();
   readonly #names = new Map<number, string>();
@@ -375,6 +389,47 @@ export class ChatController {
   }
 
   /**
+   * Clears cached chain keys for other senders that hit a `key-conflict` in the room (the open one
+   * by default), drops those conflict notices and re-decrypts waiting messages so a genuine sender
+   * can recover after a forged key was cached first (F-01). Never resets `selfId`'s own chain key.
+   */
+  async resolveKeyConflicts(roomId: null | string = this.#activeRoomId): Promise<void> {
+    if (roomId === null) {
+      return;
+    }
+    const conflicts = this.#keyConflicts.get(roomId);
+    if (!conflicts || conflicts.size === 0) {
+      return;
+    }
+    const epochs = new Set<number>();
+    const entries = [...conflicts.entries()].filter(
+      ([, { senderId }]) => senderId !== this.#selfId,
+    );
+    for (const [key, { keyEpoch, senderId }] of entries) {
+      // Sequential on purpose: key-store resets serialize per sender.
+      // eslint-disable-next-line no-await-in-loop
+      await this.#deps.crypto.resetSenderChainKey?.({
+        keyEpoch,
+        roomId,
+        selfId: this.#selfId,
+        senderId,
+      });
+      conflicts.delete(key);
+      epochs.add(keyEpoch);
+    }
+    if (conflicts.size === 0) {
+      this.#keyConflicts.delete(roomId);
+    }
+    if (roomId === this.#activeRoomId) {
+      this.#renderKeyWarnings();
+    }
+    for (const keyEpoch of epochs) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.#onSenderKeys(roomId, keyEpoch);
+    }
+  }
+
+  /**
    * "Trust new key" (S5): re-pins the changed identity keys of the room (the open one by default),
    * clears its warning and resumes: the epoch is prepared and the paused messages are flushed.
    */
@@ -487,9 +542,22 @@ export class ChatController {
   }
 
   async #decrypt(message: MessageView): Promise<null | string> {
-    const text = await this.#deps.crypto.decrypt(message, this.#envelopes.load);
-    if (text !== null) {
-      return text;
+    const outcome = await this.#deps.crypto.decrypt(message, this.#envelopes.load, this.#selfId);
+    if (outcome.kind === 'ok') {
+      return outcome.text;
+    }
+    if (outcome.kind === 'key-conflict') {
+      const conflicts =
+        this.#keyConflicts.get(outcome.roomId) ??
+        new Map<string, { readonly keyEpoch: number; readonly senderId: number }>();
+      const conflictKey = `${outcome.keyEpoch}:${outcome.senderId}`;
+      const added = !conflicts.has(conflictKey);
+      conflicts.set(conflictKey, { keyEpoch: outcome.keyEpoch, senderId: outcome.senderId });
+      this.#keyConflicts.set(outcome.roomId, conflicts);
+      if (added && outcome.roomId === this.#activeRoomId) {
+        this.#renderKeyWarnings();
+      }
+      return null;
     }
     const local = await this.#localTextsOf(message.roomId);
     return local.get(message.id) ?? null;
@@ -551,6 +619,7 @@ export class ChatController {
     this.#entries.delete(roomId);
     this.#cursors.delete(roomId);
     this.#historyRequested.delete(roomId);
+    this.#keyConflicts.delete(roomId);
     this.#localTexts.delete(roomId);
     this.#online.delete(roomId);
     this.#readers.delete(roomId);
@@ -802,6 +871,17 @@ export class ChatController {
     if (room && keyEpoch > room.keyEpoch) {
       this.#rooms.set(roomId, { ...room, keyEpoch });
     }
+    const conflicts = this.#keyConflicts.get(roomId);
+    if (conflicts) {
+      for (const [key, conflict] of conflicts) {
+        if (conflict.keyEpoch < keyEpoch) {
+          conflicts.delete(key);
+        }
+      }
+      if (conflicts.size === 0) {
+        this.#keyConflicts.delete(roomId);
+      }
+    }
     // Membership changed: refresh the member lists, then distribute a chain key for the new epoch.
     await this.#reloadRooms();
     await this.#ensureEpoch(roomId, keyEpoch, this.#rooms.get(roomId)?.memberIds);
@@ -917,6 +997,17 @@ export class ChatController {
     this.#deps.view.renderKeyWarnings?.(
       changed.map((userId) => keyChangeNotice(displayName(userId, this.#selfId, this.#names))),
     );
+    const securityNotices: string[] = [];
+    if (roomId !== null && this.#keeper.hasOwnKeyMismatch(roomId)) {
+      securityNotices.push(ownKeyMismatchNotice());
+    }
+    const conflicts = roomId === null ? undefined : this.#keyConflicts.get(roomId);
+    if (conflicts) {
+      for (const { senderId } of conflicts.values()) {
+        securityNotices.push(keyConflictNotice(displayName(senderId, this.#selfId, this.#names)));
+      }
+    }
+    this.#deps.view.renderSecurityNotices?.(securityNotices);
   }
 
   #renderMessages(roomId: string): void {

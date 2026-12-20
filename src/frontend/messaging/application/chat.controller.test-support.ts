@@ -11,6 +11,7 @@ import type { MessageItem, RoomHeader } from '../presentation/chat.view-model.ts
 import { FakeTimers } from '../connection/messaging.connection.test-support.ts';
 import { InMemoryOutbox } from '../connection/messaging.outbox.ts';
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
+import { exportPublicKey, generateIdentityKeyPair } from '../crypto/messaging.crypto.primitives.ts';
 import { SenderKeySession } from '../crypto/messaging.crypto.session.ts';
 import { InMemoryLocalMessageStore } from '../search/messaging.search.ts';
 import { ChatApi } from './chat.api.ts';
@@ -23,12 +24,17 @@ import {
 
 export const SELF = { id: 1, name: 'alice' };
 
+const SELF_IDENTITY = await generateIdentityKeyPair();
+const SELF_PUBLIC_KEY_BYTES = await exportPublicKey(SELF_IDENTITY.publicKey);
+export const SELF_PUBLIC_KEY = SELF_PUBLIC_KEY_BYTES.toBase64();
+
 export class RecordingView implements ChatView {
   header: null | RoomHeader = null;
   keyWarnings: readonly string[] = [];
   messages: readonly MessageItem[] = [];
   readonly notices: string[] = [];
   search: readonly SearchResult[] = [];
+  securityNotices: readonly string[] = [];
   readonly states: ConnectionState[] = [];
   typing = '';
 
@@ -58,6 +64,10 @@ export class RecordingView implements ChatView {
 
   renderSearch = (results: readonly SearchResult[]): void => {
     this.search = results;
+  };
+
+  renderSecurityNotices = (notices: readonly string[]): void => {
+    this.securityNotices = notices;
   };
 
   renderTyping = (text: string): void => {
@@ -172,7 +182,12 @@ export function controllerHarness(
   };
   for (const room of rooms) {
     routes[`GET /api/rooms/${room.id}/keys`] = () =>
-      Response.json(room.memberIds.map((userId) => ({ publicKey: `pk${userId}`, userId })));
+      Response.json(
+        room.memberIds.map((userId) => ({
+          publicKey: userId === SELF.id ? SELF_PUBLIC_KEY : `pk${userId}`,
+          userId,
+        })),
+      );
     routes[`GET /api/rooms/${room.id}/messages?limit=50`] = () =>
       Response.json({ messages: [], nextBefore: null });
     routes[`GET /api/rooms/${room.id}/receipts`] = () => Response.json([]);
@@ -194,7 +209,7 @@ export function controllerHarness(
   const store = new InMemoryLocalMessageStore();
   const timers = new FakeTimers();
   const view = new RecordingView();
-  const keys = new InMemoryKeyStore();
+  const keys = new InMemoryKeyStore(SELF_IDENTITY);
   // Real pinning over the in-memory store; the doubles above stand in for wrapping and encrypting.
   const pinning = new SenderKeySession(keys);
   let uuid = 0;
@@ -206,7 +221,9 @@ export function controllerHarness(
     },
     crypto: {
       decrypt: async (stored) =>
-        stored.ciphertext === 'bad' ? null : `plain:${stored.ciphertext}`,
+        stored.ciphertext === 'bad'
+          ? { kind: 'undecryptable' }
+          : { kind: 'ok', text: `plain:${stored.ciphertext}` },
       encrypt: async ({ keyEpoch, text }) => ({
         authTag: 't',
         chainIndex: 0,
@@ -215,6 +232,7 @@ export function controllerHarness(
         keyEpoch,
       }),
       prepareEpoch: async () => [],
+      resetSenderChainKey: async (input) => pinning.resetSenderChainKey(input),
       trustIdentityKeys: async (input) => pinning.trustIdentityKeys(input),
       verifyIdentityKeys: async (input) => pinning.verifyIdentityKeys(input),
       ...options.crypto,

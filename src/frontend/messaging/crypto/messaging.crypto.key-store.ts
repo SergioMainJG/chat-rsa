@@ -12,6 +12,7 @@ export type ChainKeyId = {
 };
 
 export type KeyStore = {
+  deleteChainKey: (id: ChainKeyId) => Promise<void>;
   getChainKey: (id: ChainKeyId) => Promise<CryptoKey | null>;
   getIdentity: () => Promise<IdentityKeyPair | null>;
   /** The chain index this user's next message in the epoch must use, or null before the first one. */
@@ -60,8 +61,16 @@ export function upgradeKeyDatabase(database: {
 export class InMemoryKeyStore implements KeyStore {
   private readonly chainIndexes = new Map<string, number>();
   private readonly chainKeys = new Map<string, CryptoKey>();
-  private identity: IdentityKeyPair | null = null;
+  private identity: IdentityKeyPair | null;
   private readonly pinnedKeys = new Map<number, string>();
+
+  constructor(identity: IdentityKeyPair | null = null) {
+    this.identity = identity;
+  }
+
+  async deleteChainKey(id: ChainKeyId): Promise<void> {
+    this.chainKeys.delete(chainKeyIdOf(id));
+  }
 
   async getChainKey(id: ChainKeyId): Promise<CryptoKey | null> {
     return this.chainKeys.get(chainKeyIdOf(id)) ?? null;
@@ -105,6 +114,13 @@ export class IndexedDbKeyStore implements KeyStore {
     private readonly userId: number,
     private readonly factory: IDBFactory = indexedDB,
   ) {}
+
+  async deleteChainKey(id: ChainKeyId): Promise<void> {
+    const database = await this.open();
+    const transaction = database.transaction(CHAIN_KEYS, 'readwrite');
+    transaction.objectStore(CHAIN_KEYS).delete(chainKeyIdOf(id));
+    await transactionDone(transaction);
+  }
 
   async getChainKey(id: ChainKeyId): Promise<CryptoKey | null> {
     const value = await this.get(CHAIN_KEYS, chainKeyIdOf(id));

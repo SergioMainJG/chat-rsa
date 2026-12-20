@@ -140,9 +140,11 @@ function setup(options: { visible?: boolean } = {}): {
       // "bad" ciphertext stands for a message whose sender key has not arrived yet.
       decrypt: async (stored, loadEnvelope) => {
         if (stored.ciphertext !== 'bad') {
-          return `plain:${stored.ciphertext}`;
+          return { kind: 'ok', text: `plain:${stored.ciphertext}` };
         }
-        return (await loadEnvelope(stored.roomId, stored.keyEpoch, stored.senderId)) === null ? null : 'late';
+        return (await loadEnvelope(stored.roomId, stored.keyEpoch, stored.senderId)) === null
+          ? { kind: 'undecryptable' }
+          : { kind: 'ok', text: 'late' };
       },
       encrypt: async ({ keyEpoch, text }) => ({ authTag: 't', chainIndex: 0, ciphertext: text, iv: 'i', keyEpoch }),
       prepareEpoch: async () => [],
@@ -150,7 +152,7 @@ function setup(options: { visible?: boolean } = {}): {
       trustIdentityKeys: async () => {
         // Nothing is pinned by this double.
       },
-      verifyIdentityKeys: async () => [],
+      verifyIdentityKeys: async () => ({ changed: [], ownKeyMismatch: false, ownKeyReady: true }),
     },
     formatTime: (iso) => iso,
     isDocumentVisible: () => options.visible ?? true,

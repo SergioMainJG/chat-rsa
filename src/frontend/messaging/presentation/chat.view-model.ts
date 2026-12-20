@@ -81,6 +81,16 @@ export function keyChangeNotice(name: string): string {
   return messages().keyChanged(name);
 }
 
+/** The notice shown when a sender's server envelope conflicts with the cached chain key (F-01). */
+export function keyConflictNotice(name: string): string {
+  return messages().keyConflict(name);
+}
+
+/** The notice shown when the roster's own identity key differs from this device's key (F-10). */
+export function ownKeyMismatchNotice(): string {
+  return messages().ownKeyMismatch;
+}
+
 /** Member names typed in a form: separated by commas or spaces, without duplicates. */
 export function parseMemberNames(input: string): string[] {
   return [...new Set(input.split(MEMBER_SEPARATOR).filter((name) => name !== ''))];

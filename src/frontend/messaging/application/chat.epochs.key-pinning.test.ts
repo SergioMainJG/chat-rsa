@@ -27,8 +27,14 @@ async function setup(): Promise<{
   readonly store: InMemoryKeyStore;
   readonly uploads: Array<{ envelopes: readonly SenderKeyEnvelopeUpload[]; keyEpoch: number; roomId: string }>;
 }> {
+  const store = new InMemoryKeyStore();
+  const session = new SenderKeySession(store);
+  let aliceKey = '';
+  await session.ensureIdentity(async (published) => {
+    aliceKey = published;
+  });
   const keys = {
-    alice: await publicKey(),
+    alice: aliceKey,
     bob: await publicKey(),
     carol: await publicKey(),
     mallory: await publicKey(),
@@ -50,7 +56,6 @@ async function setup(): Promise<{
     ],
   ]);
   const uploads: Array<{ envelopes: readonly SenderKeyEnvelopeUpload[]; keyEpoch: number; roomId: string }> = [];
-  const store = new InMemoryKeyStore();
   const keeper = new EpochKeeper({
     api: {
       roomKeys: async (roomId): Promise<ApiOutcome<IdentityKeyView[]>> => ({
@@ -62,7 +67,7 @@ async function setup(): Promise<{
         return { kind: 'ok', value: null };
       },
     },
-    crypto: new SenderKeySession(store),
+    crypto: session,
     queue: new EnvelopeRetryQueue(),
     selfId: ALICE,
   });
@@ -138,5 +143,54 @@ describe('EpochKeeper identity key pinning', () => {
     expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(true);
     expect(await store.getPinnedKey(BOB)).toBe(keys.bob);
     expect(keeper.changedMembers('r1')).toEqual([]);
+  });
+
+  test('a substituted or second-device self identity key refuses to prepare the epoch without adding selfId to changedMembers (F-10)', async () => {
+    const { identities, keeper, keys, store, uploads } = await setup();
+    identities.set('r1', [
+      { publicKey: keys.mallory, userId: ALICE },
+      { publicKey: keys.bob, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
+
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(true);
+    expect(uploads).toEqual([]);
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: 'r1', senderId: ALICE })).toBeNull();
+
+    await keeper.trustChangedKeys('r1');
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(true);
+    expect(uploads).toEqual([]);
+  });
+
+  test('a missing local identity holds the epoch back without warning or mismatch (F-10)', async () => {
+    const keys = { alice: await publicKey(), bob: await publicKey() };
+    const uploads: Array<{ envelopes: readonly SenderKeyEnvelopeUpload[]; keyEpoch: number; roomId: string }> = [];
+    const store = new InMemoryKeyStore();
+    const keeper = new EpochKeeper({
+      api: {
+        roomKeys: async (): Promise<ApiOutcome<IdentityKeyView[]>> => ({
+          kind: 'ok',
+          value: [
+            { publicKey: keys.alice, userId: ALICE },
+            { publicKey: keys.bob, userId: BOB },
+          ],
+        }),
+        uploadSenderKeys: async (roomId, keyEpoch, envelopes) => {
+          uploads.push({ envelopes, keyEpoch, roomId });
+          return { kind: 'ok', value: null };
+        },
+      },
+      crypto: new SenderKeySession(store),
+      queue: new EnvelopeRetryQueue(),
+      selfId: ALICE,
+    });
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(false);
+    expect(uploads).toEqual([]);
   });
 });
