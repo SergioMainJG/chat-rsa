@@ -666,4 +666,109 @@ describe('SenderKeySession identity key pinning (S5)', () => {
       ownKeyReady: true,
     });
   });
+
+  test('two SenderKeySession instances sharing a store reserve distinct chainIndexes concurrently (F-03)', async () => {
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    const secondTab = new SenderKeySession(alice.store);
+    const aliceEntry = { publicKeyBase64: alice.publicKeyBase64, userId: ALICE };
+    const bobEntry = { publicKeyBase64: bob.publicKeyBase64, userId: BOB };
+    await alice.session.prepareEpoch({
+      keyEpoch: 1,
+      members: [aliceEntry, bobEntry],
+      roomId: ROOM,
+      selfId: ALICE,
+    });
+
+    const encrypted = await Promise.all([
+      alice.session.encrypt({ idempotencyKey: 't1', keyEpoch: 1, roomId: ROOM, selfId: ALICE, text: 'a' }),
+      secondTab.encrypt({ idempotencyKey: 't2', keyEpoch: 1, roomId: ROOM, selfId: ALICE, text: 'b' }),
+      alice.session.encrypt({ idempotencyKey: 't3', keyEpoch: 1, roomId: ROOM, selfId: ALICE, text: 'c' }),
+      secondTab.encrypt({ idempotencyKey: 't4', keyEpoch: 1, roomId: ROOM, selfId: ALICE, text: 'd' }),
+    ]);
+
+    expect(encrypted.map((item) => item.chainIndex).toSorted((a, b) => a - b)).toEqual([0, 1, 2, 3]);
+  });
+
+  test('decrypt binds envelope AAD to local selfId instead of server-supplied envelope.recipientId (F-04)', async () => {
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    const IMPOSTOR_RECIPIENT_ID = 99;
+    // Wrap Alice's chain key to Bob's public key, but bind AAD to recipientId = 99 (server mismatch).
+    const envelopes = await alice.session.prepareEpoch({
+      keyEpoch: 1,
+      members: [
+        { publicKeyBase64: alice.publicKeyBase64, userId: ALICE },
+        { publicKeyBase64: bob.publicKeyBase64, userId: IMPOSTOR_RECIPIENT_ID },
+      ],
+      roomId: ROOM,
+      selfId: ALICE,
+    });
+    const forgedEnvelope = envelopes.find((env) => env.recipientId === IMPOSTOR_RECIPIENT_ID);
+    if (!forgedEnvelope) {
+      throw new Error('Expected envelope for impostor recipient id');
+    }
+    const encrypted = await alice.session.encrypt({
+      idempotencyKey: 'k-f04',
+      keyEpoch: 1,
+      roomId: ROOM,
+      selfId: ALICE,
+      text: 'secret',
+    });
+
+    const outcome = await bob.session.decrypt(
+      {
+        ...encrypted,
+        createdAt: '2026-11-12T10:00:00.000Z',
+        id: '019a0000-0000-7000-8000-000000000099',
+        idempotencyKey: 'k-f04',
+        roomId: ROOM,
+        senderId: ALICE,
+      },
+      async () => ({ ...forgedEnvelope, senderId: ALICE }),
+      BOB,
+    );
+
+    expect(outcome).toEqual({ kind: 'undecryptable' });
+    expect(await bob.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBeNull();
+  });
+
+  test('pruneEpochKeys and deleteRoomKeys purge stale room keys while keeping identity and other rooms (F-05)', async () => {
+    const alice = await member(ALICE);
+    const bob = await member(BOB);
+    const OTHER_ROOM = '019a0000-0000-7000-8000-000000000002';
+    const aliceEntry = { publicKeyBase64: alice.publicKeyBase64, userId: ALICE };
+    const bobEntry = { publicKeyBase64: bob.publicKeyBase64, userId: BOB };
+
+    await alice.session.prepareEpoch({
+      keyEpoch: 1,
+      members: [aliceEntry, bobEntry],
+      roomId: ROOM,
+      selfId: ALICE,
+    });
+    await alice.session.prepareEpoch({
+      keyEpoch: 2,
+      members: [aliceEntry, bobEntry],
+      roomId: ROOM,
+      selfId: ALICE,
+    });
+    await alice.session.prepareEpoch({
+      keyEpoch: 1,
+      members: [aliceEntry, bobEntry],
+      roomId: OTHER_ROOM,
+      selfId: ALICE,
+    });
+
+    await alice.session.pruneEpochKeys(ROOM, 2);
+    expect(await alice.store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: ALICE })).toBeNull();
+    expect(await alice.store.getNextChainIndex(ROOM, 1)).toBeNull();
+    expect(await alice.store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: ALICE })).not.toBeNull();
+    expect(await alice.store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: ALICE })).not.toBeNull();
+
+    await alice.session.deleteRoomKeys(ROOM);
+    expect(await alice.store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: ALICE })).toBeNull();
+    expect(await alice.store.getNextChainIndex(ROOM, 2)).toBeNull();
+    expect(await alice.store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: ALICE })).not.toBeNull();
+    expect(await alice.store.getIdentity()).not.toBeNull();
+  });
 });

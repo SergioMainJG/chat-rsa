@@ -13,12 +13,18 @@ export type ChainKeyId = {
 
 export type KeyStore = {
   deleteChainKey: (id: ChainKeyId) => Promise<void>;
+  /** Removes every chain key and chain index stored for `roomId` (F-05). */
+  deleteRoomKeys: (roomId: string) => Promise<void>;
   getChainKey: (id: ChainKeyId) => Promise<CryptoKey | null>;
   getIdentity: () => Promise<IdentityKeyPair | null>;
   /** The chain index this user's next message in the epoch must use, or null before the first one. */
   getNextChainIndex: (roomId: string, keyEpoch: number) => Promise<null | number>;
   /** The identity public key (base64) pinned for another user on first sight (S5), or null. */
   getPinnedKey: (userId: number) => Promise<null | string>;
+  /** Removes chain keys and chain indexes for `roomId` with `keyEpoch < keepEpoch` (F-05). */
+  pruneEpochKeys: (roomId: string, keepEpoch: number) => Promise<void>;
+  /** Atomically reads the next chain index for `(roomId, keyEpoch)` and increments it (F-03). */
+  reserveNextChainIndex: (roomId: string, keyEpoch: number) => Promise<number>;
   saveChainKey: (id: ChainKeyId, key: CryptoKey) => Promise<void>;
   saveIdentity: (identity: IdentityKeyPair) => Promise<void>;
   saveNextChainIndex: (roomId: string, keyEpoch: number, index: number) => Promise<void>;
@@ -72,6 +78,19 @@ export class InMemoryKeyStore implements KeyStore {
     this.chainKeys.delete(chainKeyIdOf(id));
   }
 
+  async deleteRoomKeys(roomId: string): Promise<void> {
+    for (const key of this.chainKeys.keys()) {
+      if (parseRoomEpochKey(key)?.roomId === roomId) {
+        this.chainKeys.delete(key);
+      }
+    }
+    for (const key of this.chainIndexes.keys()) {
+      if (parseRoomEpochKey(key)?.roomId === roomId) {
+        this.chainIndexes.delete(key);
+      }
+    }
+  }
+
   async getChainKey(id: ChainKeyId): Promise<CryptoKey | null> {
     return this.chainKeys.get(chainKeyIdOf(id)) ?? null;
   }
@@ -86,6 +105,28 @@ export class InMemoryKeyStore implements KeyStore {
 
   async getPinnedKey(userId: number): Promise<null | string> {
     return this.pinnedKeys.get(userId) ?? null;
+  }
+
+  async pruneEpochKeys(roomId: string, keepEpoch: number): Promise<void> {
+    for (const key of this.chainKeys.keys()) {
+      const parsed = parseRoomEpochKey(key);
+      if (parsed !== null && parsed.roomId === roomId && parsed.keyEpoch < keepEpoch) {
+        this.chainKeys.delete(key);
+      }
+    }
+    for (const key of this.chainIndexes.keys()) {
+      const parsed = parseRoomEpochKey(key);
+      if (parsed !== null && parsed.roomId === roomId && parsed.keyEpoch < keepEpoch) {
+        this.chainIndexes.delete(key);
+      }
+    }
+  }
+
+  async reserveNextChainIndex(roomId: string, keyEpoch: number): Promise<number> {
+    const key = epochIdOf(roomId, keyEpoch);
+    const next = this.chainIndexes.get(key) ?? 0;
+    this.chainIndexes.set(key, next + 1);
+    return next;
   }
 
   async saveChainKey(id: ChainKeyId, key: CryptoKey): Promise<void> {
@@ -122,6 +163,10 @@ export class IndexedDbKeyStore implements KeyStore {
     await transactionDone(transaction);
   }
 
+  async deleteRoomKeys(roomId: string): Promise<void> {
+    await this.deleteMatchingKeys((parsed) => parsed.roomId === roomId);
+  }
+
   async getChainKey(id: ChainKeyId): Promise<CryptoKey | null> {
     const value = await this.get(CHAIN_KEYS, chainKeyIdOf(id));
     return value instanceof CryptoKey ? value : null;
@@ -142,6 +187,24 @@ export class IndexedDbKeyStore implements KeyStore {
     return typeof value === 'string' ? value : null;
   }
 
+  async pruneEpochKeys(roomId: string, keepEpoch: number): Promise<void> {
+    await this.deleteMatchingKeys(
+      (parsed) => parsed.roomId === roomId && parsed.keyEpoch < keepEpoch,
+    );
+  }
+
+  async reserveNextChainIndex(roomId: string, keyEpoch: number): Promise<number> {
+    const database = await this.open();
+    const key = epochIdOf(roomId, keyEpoch);
+    const transaction = database.transaction(CHAIN_INDEXES, 'readwrite');
+    const store = transaction.objectStore(CHAIN_INDEXES);
+    const current = await requestResult<unknown>(store.get(key));
+    const next = typeof current === 'number' ? current : 0;
+    store.put(next + 1, key);
+    await transactionDone(transaction);
+    return next;
+  }
+
   async saveChainKey(id: ChainKeyId, key: CryptoKey): Promise<void> {
     await this.put(CHAIN_KEYS, chainKeyIdOf(id), key);
   }
@@ -159,6 +222,32 @@ export class IndexedDbKeyStore implements KeyStore {
 
   async savePinnedKey(userId: number, publicKeyBase64: string): Promise<void> {
     await this.put(PINNED_KEYS, String(userId), publicKeyBase64);
+  }
+
+  private async deleteMatchingKeys(
+    predicate: (parsed: { readonly keyEpoch: number; readonly roomId: string }) => boolean,
+  ): Promise<void> {
+    const database = await this.open();
+    const transaction = database.transaction([CHAIN_KEYS, CHAIN_INDEXES], 'readwrite');
+    const chainKeysStore = transaction.objectStore(CHAIN_KEYS);
+    const chainIndexesStore = transaction.objectStore(CHAIN_INDEXES);
+    const [chainKeyIds, chainIndexIds] = await Promise.all([
+      requestResult(chainKeysStore.getAllKeys()),
+      requestResult(chainIndexesStore.getAllKeys()),
+    ]);
+    for (const key of chainKeyIds) {
+      const parsed = parseRoomEpochKey(key);
+      if (parsed !== null && predicate(parsed)) {
+        chainKeysStore.delete(key);
+      }
+    }
+    for (const key of chainIndexIds) {
+      const parsed = parseRoomEpochKey(key);
+      if (parsed !== null && predicate(parsed)) {
+        chainIndexesStore.delete(key);
+      }
+    }
+    await transactionDone(transaction);
   }
 
   private async get(store: string, key: string): Promise<unknown> {
@@ -204,6 +293,28 @@ async function openDatabase(factory: IDBFactory, name: string): Promise<IDBDatab
     upgradeKeyDatabase(request.result);
   });
   return requestResult(request);
+}
+
+function parseRoomEpochKey(
+  key: unknown,
+): null | { readonly keyEpoch: number; readonly roomId: string } {
+  if (typeof key !== 'string') {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length >= 2 &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'number'
+    ) {
+      return { keyEpoch: parsed[1], roomId: parsed[0] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function requestResult<T>(request: IDBRequest<T>): Promise<T> {

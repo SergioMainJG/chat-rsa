@@ -95,7 +95,7 @@ export class SenderKeySession {
         if (fromCache !== null) {
           return { kind: 'ok', text: fromCache };
         }
-        const fresh = await this.unwrapFor(message, loadEnvelope);
+        const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
         if (fresh !== null && (await decryptMessage(fresh, binding, message)) !== null) {
           return {
             keyEpoch: message.keyEpoch,
@@ -106,7 +106,7 @@ export class SenderKeySession {
         }
         return { kind: 'undecryptable' };
       }
-      const fresh = await this.unwrapFor(message, loadEnvelope);
+      const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
       if (fresh === null) {
         return { kind: 'undecryptable' };
       }
@@ -139,9 +139,16 @@ export class SenderKeySession {
     }
   }
 
+  /** Removes every chain key and chain index stored for `roomId` (F-05). */
+  async deleteRoomKeys(roomId: string): Promise<void> {
+    await this.exclusive(async () => {
+      await this.store.deleteRoomKeys(roomId);
+    });
+  }
+
   /**
    * Encrypts one message with this user's chain key for the epoch. The chain index is reserved and
-   * persisted before encrypting, so an index is never used twice.
+   * persisted atomically before encrypting (F-03), so an index is never used twice across tabs.
    */
   async encrypt({
     idempotencyKey,
@@ -163,8 +170,7 @@ export class SenderKeySession {
           `No own chain key for room ${roomId} epoch ${keyEpoch}; call prepareEpoch first`,
         );
       }
-      const next = (await this.store.getNextChainIndex(roomId, keyEpoch)) ?? 0;
-      await this.store.saveNextChainIndex(roomId, keyEpoch, next + 1);
+      const next = await this.store.reserveNextChainIndex(roomId, keyEpoch);
       return { chainIndex: next, chainKey: key };
     });
     const payload = await encryptMessage(
@@ -185,6 +191,13 @@ export class SenderKeySession {
       const publicKey = await exportPublicKey(identity.publicKey);
       await publish(publicKey.toBase64());
       await this.store.saveIdentity(identity);
+    });
+  }
+
+  /** Removes chain keys and chain indexes for epochs older than `keepEpoch` in `roomId` (F-05). */
+  async pruneEpochKeys(roomId: string, keepEpoch: number): Promise<void> {
+    await this.exclusive(async () => {
+      await this.store.pruneEpochKeys(roomId, keepEpoch);
     });
   }
 
@@ -336,6 +349,7 @@ export class SenderKeySession {
   private async unwrapFor(
     message: MessageView,
     loadEnvelope: EnvelopeLoader,
+    selfId: number,
   ): Promise<CryptoKey | null> {
     const identity = await this.store.getIdentity();
     if (identity === null) {
@@ -347,7 +361,7 @@ export class SenderKeySession {
     }
     return unwrapChainKey(envelope, identity, {
       keyEpoch: message.keyEpoch,
-      recipientId: envelope.recipientId,
+      recipientId: selfId,
       roomId: message.roomId,
       senderId: message.senderId,
     });

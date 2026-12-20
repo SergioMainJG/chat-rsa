@@ -18,9 +18,9 @@ The NestJS + Angular migration does not start until every item below is checked.
   - Add an Ed25519 signing identity keypair alongside X25519 (non-extractable in IndexedDB).
   - Sign wrapped `chainKey` envelopes (and/or per-message ciphertexts) with the sender's pinned signing key.
   - Reject envelopes that fail signature verification and remove blind cache-overwrite fallback on decrypt failure.
-- [ ] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
+- [x] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
   - Combine `getNextChainIndex` + increment into a single `readwrite` IndexedDB transaction (or coordinate via `navigator.locks`) so concurrent tabs cannot collide on `chainIndex`.
-- [ ] **Envelope binding & key hygiene (`F-04`, `F-05`)**
+- [x] **Envelope binding & key hygiene (`F-04`, `F-05`)**
   - Pass local `selfId` (never server-supplied `envelope.recipientId`) into `unwrapChainKey` AAD.
   - Add `deleteRoomKeys` / `pruneEpochKeys` to `KeyStore` and invoke them on room leave and epoch rotation.
 - [x] **Own-key notice when the roster omits `selfId` (`F-20`)**

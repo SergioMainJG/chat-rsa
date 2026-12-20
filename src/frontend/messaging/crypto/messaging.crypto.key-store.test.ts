@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { InMemoryKeyStore, KEY_STORES, upgradeKeyDatabase } from './messaging.crypto.key-store.ts';
+import { IndexedDbKeyStore, InMemoryKeyStore, KEY_STORES, upgradeKeyDatabase } from './messaging.crypto.key-store.ts';
 import { generateIdentityKeyPair } from './messaging.crypto.primitives.ts';
 import { createChainKey } from './messaging.crypto.sender-keys.ts';
 
+const OTHER_ROOM = '019a0000-0000-7000-8000-000000000002';
 const ROOM = '019a0000-0000-7000-8000-000000000001';
 
 describe('InMemoryKeyStore', () => {
@@ -42,6 +43,193 @@ describe('InMemoryKeyStore', () => {
 
     expect(await store.getNextChainIndex(ROOM, 1)).toBe(5);
     expect(await store.getNextChainIndex(ROOM, 2)).toBeNull();
+  });
+
+  test('reserveNextChainIndex atomically allocates sequential indexes (F-03)', async () => {
+    const store = new InMemoryKeyStore();
+
+    const allocated = await Promise.all([
+      store.reserveNextChainIndex(ROOM, 1),
+      store.reserveNextChainIndex(ROOM, 1),
+      store.reserveNextChainIndex(ROOM, 1),
+    ]);
+
+    expect(allocated).toEqual([0, 1, 2]);
+    expect(await store.getNextChainIndex(ROOM, 1)).toBe(3);
+  });
+
+  test('deleteRoomKeys and pruneEpochKeys remove stale chain keys and indexes only (F-05)', async () => {
+    const store = new InMemoryKeyStore();
+    const identity = await generateIdentityKeyPair();
+    const { key: k1 } = await createChainKey();
+    const { key: k2 } = await createChainKey();
+    const { key: otherKey } = await createChainKey();
+
+    await store.saveIdentity(identity);
+    await store.savePinnedKey(2, 'pk2');
+    await store.saveChainKey({ keyEpoch: 1, roomId: ROOM, senderId: 1 }, k1);
+    await store.saveChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 }, k2);
+    await store.saveChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 }, otherKey);
+    await store.saveNextChainIndex(ROOM, 1, 4);
+    await store.saveNextChainIndex(ROOM, 2, 1);
+    await store.saveNextChainIndex(OTHER_ROOM, 1, 7);
+
+    await store.pruneEpochKeys(ROOM, 2);
+
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: 1 })).toBeNull();
+    expect(await store.getNextChainIndex(ROOM, 1)).toBeNull();
+    expect(await store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 })).toBe(k2);
+    expect(await store.getNextChainIndex(ROOM, 2)).toBe(1);
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 })).toBe(otherKey);
+    expect(await store.getNextChainIndex(OTHER_ROOM, 1)).toBe(7);
+
+    await store.deleteRoomKeys(ROOM);
+
+    expect(await store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 })).toBeNull();
+    expect(await store.getNextChainIndex(ROOM, 2)).toBeNull();
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 })).toBe(otherKey);
+    expect(await store.getNextChainIndex(OTHER_ROOM, 1)).toBe(7);
+    expect(await store.getIdentity()).toBe(identity);
+    expect(await store.getPinnedKey(2)).toBe('pk2');
+  });
+});
+
+function makeIdbRequest<T>(result: T): IDBRequest<T> {
+  const target = new EventTarget();
+  Object.defineProperty(target, 'result', { value: result });
+  queueMicrotask(() => {
+    target.dispatchEvent(new Event('success'));
+  });
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal fake IDBRequest double
+  return target as IDBRequest<T>;
+}
+
+/** Minimal synchronous-request fake IDBFactory to verify IndexedDbKeyStore transactions. */
+function fakeIdbFactory(): {
+  readonly factory: IDBFactory;
+  readonly transactions: Array<{ readonly mode: string; readonly stores: readonly string[] }>;
+} {
+  const stores = new Map<string, Map<string, unknown>>();
+  for (const name of KEY_STORES) {
+    stores.set(name, new Map());
+  }
+  const transactions: Array<{ readonly mode: string; readonly stores: readonly string[] }> = [];
+
+  const database = {
+    transaction(storeNames: readonly string[] | string, mode = 'readonly') {
+      const names = Array.isArray(storeNames) ? [...storeNames] : [storeNames];
+      transactions.push({ mode, stores: names });
+      const txTarget = new EventTarget();
+      let pending = 0;
+      let scheduled = false;
+      const finishIfIdle = (): void => {
+        if (!scheduled) {
+          scheduled = true;
+          queueMicrotask(() => {
+            if (pending === 0) {
+              txTarget.dispatchEvent(new Event('complete'));
+            }
+          });
+        }
+      };
+      const track = <T>(result: T): IDBRequest<T> => {
+        pending += 1;
+        const req = makeIdbRequest(result);
+        req.addEventListener('success', () => {
+          pending -= 1;
+          if (pending === 0) {
+            queueMicrotask(() => {
+              if (pending === 0) {
+                txTarget.dispatchEvent(new Event('complete'));
+              }
+            });
+          }
+        });
+        return req;
+      };
+      return Object.assign(txTarget, {
+        objectStore(name: string) {
+          const map = stores.get(name) ?? new Map<string, unknown>();
+          return {
+            delete(key: string) {
+              map.delete(key);
+              finishIfIdle();
+              return track(null);
+            },
+            get(key: string) {
+              return track(map.get(key));
+            },
+            getAllKeys() {
+              return track([...map.keys()]);
+            },
+            put(value: unknown, key: string) {
+              map.set(key, value);
+              finishIfIdle();
+              return track(key);
+            },
+          };
+        },
+      });
+    },
+  };
+
+  const factory: IDBFactory = {
+    cmp(): number {
+      throw new Error('not used');
+    },
+    async databases(): Promise<IDBDatabaseInfo[]> {
+      return [];
+    },
+    deleteDatabase(): IDBOpenDBRequest {
+      throw new Error('not used');
+    },
+    open(): IDBOpenDBRequest {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal fake IDBOpenDBRequest double
+      return makeIdbRequest(database) as unknown as IDBOpenDBRequest;
+    },
+  };
+
+  return { factory, transactions };
+}
+
+describe('IndexedDbKeyStore', () => {
+  test('reserveNextChainIndex uses a single readwrite transaction per reservation (F-03)', async () => {
+    const { factory, transactions } = fakeIdbFactory();
+    const store = new IndexedDbKeyStore(1, factory);
+
+    expect(await store.reserveNextChainIndex(ROOM, 1)).toBe(0);
+    expect(await store.reserveNextChainIndex(ROOM, 1)).toBe(1);
+    expect(transactions).toEqual([
+      { mode: 'readwrite', stores: ['chainIndexes'] },
+      { mode: 'readwrite', stores: ['chainIndexes'] },
+    ]);
+  });
+
+  test('pruneEpochKeys and deleteRoomKeys purge keys and indexes in one transaction (F-05)', async () => {
+    const { factory } = fakeIdbFactory();
+    const store = new IndexedDbKeyStore(1, factory);
+    const { key: k1 } = await createChainKey();
+    const { key: k2 } = await createChainKey();
+    const { key: otherKey } = await createChainKey();
+
+    await store.saveChainKey({ keyEpoch: 1, roomId: ROOM, senderId: 1 }, k1);
+    await store.saveChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 }, k2);
+    await store.saveChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 }, otherKey);
+    await store.saveNextChainIndex(ROOM, 1, 2);
+    await store.saveNextChainIndex(ROOM, 2, 1);
+    await store.saveNextChainIndex(OTHER_ROOM, 1, 5);
+
+    await store.pruneEpochKeys(ROOM, 2);
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: ROOM, senderId: 1 })).toBeNull();
+    expect(await store.getNextChainIndex(ROOM, 1)).toBeNull();
+    expect(await store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 })).toBe(k2);
+    expect(await store.getNextChainIndex(ROOM, 2)).toBe(1);
+
+    await store.deleteRoomKeys(ROOM);
+    expect(await store.getChainKey({ keyEpoch: 2, roomId: ROOM, senderId: 1 })).toBeNull();
+    expect(await store.getNextChainIndex(ROOM, 2)).toBeNull();
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 })).toBe(otherKey);
+    expect(await store.getNextChainIndex(OTHER_ROOM, 1)).toBe(5);
   });
 });
 

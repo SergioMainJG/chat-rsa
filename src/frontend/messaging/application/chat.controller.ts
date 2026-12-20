@@ -61,7 +61,9 @@ export type ChatControllerDeps = {
     readonly onFrame: (frame: ServerFrame) => void;
     readonly onState: (state: ConnectionState) => void;
   }) => ConnectionPort;
-  readonly crypto: Partial<Pick<SenderKeySession, 'resetSenderChainKey'>> &
+  readonly crypto: Partial<
+    Pick<SenderKeySession, 'deleteRoomKeys' | 'pruneEpochKeys' | 'resetSenderChainKey'>
+  > &
     Pick<
       SenderKeySession,
       'decrypt' | 'encrypt' | 'prepareEpoch' | 'trustIdentityKeys' | 'verifyIdentityKeys'
@@ -640,6 +642,7 @@ export class ChatController {
         .filter((item) => item.roomId === roomId)
         .map(async (item) => this.#deps.outbox.remove(item.idempotencyKey).catch(() => null)),
     );
+    await this.#deps.crypto.deleteRoomKeys?.(roomId).catch(() => null);
   }
 
   /**
@@ -882,6 +885,8 @@ export class ChatController {
         this.#keyConflicts.delete(roomId);
       }
     }
+    // Prune chain keys and chain indexes from epochs older than the rotated epoch (F-05).
+    await this.#deps.crypto.pruneEpochKeys?.(roomId, keyEpoch).catch(() => null);
     // Membership changed: refresh the member lists, then distribute a chain key for the new epoch.
     await this.#reloadRooms();
     await this.#ensureEpoch(roomId, keyEpoch, this.#rooms.get(roomId)?.memberIds);

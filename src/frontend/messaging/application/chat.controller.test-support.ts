@@ -224,6 +224,7 @@ export function controllerHarness(
         stored.ciphertext === 'bad'
           ? { kind: 'undecryptable' }
           : { kind: 'ok', text: `plain:${stored.ciphertext}` },
+      deleteRoomKeys: async (roomId) => pinning.deleteRoomKeys(roomId),
       encrypt: async ({ keyEpoch, text }) => ({
         authTag: 't',
         chainIndex: 0,
@@ -232,6 +233,7 @@ export function controllerHarness(
         keyEpoch,
       }),
       prepareEpoch: async () => [],
+      pruneEpochKeys: async (roomId, keepEpoch) => pinning.pruneEpochKeys(roomId, keepEpoch),
       resetSenderChainKey: async (input) => pinning.resetSenderChainKey(input),
       trustIdentityKeys: async (input) => pinning.trustIdentityKeys(input),
       verifyIdentityKeys: async (input) => pinning.verifyIdentityKeys(input),
