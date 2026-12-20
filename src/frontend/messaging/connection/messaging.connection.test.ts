@@ -189,6 +189,31 @@ describe('SocketConnection', () => {
     expect(connection.state).toBe('closed');
   });
 
+  test('start() after close() does nothing: a closed connection never opens another socket', () => {
+    const { connection, last, network, sockets, timers } = setup();
+    connection.start();
+    last().open();
+    connection.close();
+
+    connection.start();
+    network.set(false);
+    network.set(true);
+
+    expect(sockets).toHaveLength(1);
+    expect(timers.delays()).toEqual([]);
+    expect(connection.state).toBe('closed');
+  });
+
+  test('start() after close() before any start does nothing either', () => {
+    const { connection, sockets } = setup();
+    connection.close();
+
+    connection.start();
+
+    expect(sockets).toHaveLength(0);
+    expect(connection.state).toBe('closed');
+  });
+
   test('refreshes the session 60 s before expiry, sends no frame and waits for the pushed auth.refreshed', async () => {
     let refreshes = 0;
     const { connection, frames, last, timers } = setup({
