@@ -27,7 +27,7 @@ if (config.databaseUrlUnpooled) {
 logger.info('Database schema applied', { unpooled: Boolean(config.databaseUrlUnpooled) });
 const cache = new RedisClient(config.cacheUrl);
 
-const { auth, messaging } = composeApp({
+const { auth, messaging, passwordStrength } = composeApp({
   cache,
   config,
   hasher: new Argon2PasswordHasher(),
@@ -63,6 +63,12 @@ installShutdown({
   steps: [
     { name: 'gateway.drain', run: async () => messaging.gateway.drain() },
     { name: 'server.stop', run: async () => server.stop() },
+    {
+      name: 'password-strength.close',
+      run: () => {
+        passwordStrength.close();
+      },
+    },
     { name: 'sql.close', run: async () => sql.close() },
     {
       name: 'cache.close',

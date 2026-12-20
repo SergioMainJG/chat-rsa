@@ -36,6 +36,8 @@ export type GuardDependencies = {
 
 export type GuardPolicies = {
   readonly ip: BucketPolicy;
+  /** `signup:<ip>`, spent by sign-up only, after the IP bucket and the origin check. */
+  readonly signup: BucketPolicy;
   readonly user: BucketPolicy;
 };
 
@@ -57,6 +59,11 @@ export type Guards = {
   readonly upgrade: <S extends RequestIpSource>(handler: UpgradeHandler<S>) => UpgradeRoute<S>;
   /** IP bucket and origin check, for routes reached before signing in. */
   readonly public: <R extends Request>(handler: PublicHandler<R>) => GuardedRoute<R>;
+  /**
+   * The public guard plus a much smaller per-IP sign-up bucket: every attempt costs a password
+   * strength check and, when valid, an argon2 hash (F-09).
+   */
+  readonly signUp: <R extends Request>(handler: PublicHandler<R>) => GuardedRoute<R>;
 };
 
 /** What Bun passes as the second argument of a route handler. */
@@ -176,8 +183,11 @@ export function createGuards({
     }
   }
 
-  async function spendIp(request: Request, server: RequestIpSource): Promise<void> {
-    await spend(`ip:${clientIpOf(request, server, trusted)}`, policies.ip);
+  /** Spends the IP bucket and returns the IP it was spent under. */
+  async function spendIp(request: Request, server: RequestIpSource): Promise<string> {
+    const ip = clientIpOf(request, server, trusted);
+    await spend(`ip:${ip}`, policies.ip);
+    return ip;
   }
 
   async function actorOf(request: Request, credential: Credential | null): Promise<UserId> {
@@ -214,6 +224,13 @@ export function createGuards({
         const credential = credentialOf(request);
         checkOrigin(request, credential);
         return handler(request, credential?.token ?? null);
+      }),
+    signUp: (handler) => async (request, server) =>
+      respond(request, logger, async () => {
+        const ip = await spendIp(request, server);
+        checkOrigin(request, null);
+        await spend(`signup:${ip}`, policies.signup);
+        return handler(request);
       }),
     upgrade: (handler) => async (request, server) => {
       const limited = await respond(request, logger, async () => {

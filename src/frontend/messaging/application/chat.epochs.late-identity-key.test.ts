@@ -13,7 +13,7 @@ import type { ApiOutcome } from './chat.api.ts';
 import { settle } from '../connection/messaging.connection.test-support.ts';
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
 import { type SenderKeyEnvelopeUpload, SenderKeySession } from '../crypto/messaging.crypto.session.ts';
-import { controllerHarness } from './chat.controller.test-support.ts';
+import { controllerHarness, SELF_PUBLIC_KEY } from './chat.controller.test-support.ts';
 import { EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts';
 
 const ROOM = 'room-1';
@@ -126,10 +126,16 @@ describe('EpochKeeper with a member who publishes an identity key late', () => {
     expect(await keeper.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(true);
     expect(server.recipientsOf(ALICE).toSorted((left, right) => left - right)).toEqual([ALICE, BOB]);
     const sent = await aliceSends(alice, 'Hello Bob!');
-    expect(await bob.session.decrypt(sent, server.loaderFor(BOB))).toBe('Hello Bob!');
+    expect(await bob.session.decrypt(sent, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'Hello Bob!',
+    });
     // Alice's other tabs and reloads unwrap her own envelope.
     const aliceReloaded = new SenderKeySession(alice.store);
-    expect(await aliceReloaded.decrypt(sent, server.loaderFor(ALICE))).toBe('Hello Bob!');
+    expect(await aliceReloaded.decrypt(sent, server.loaderFor(ALICE), ALICE)).toEqual({
+      kind: 'ok',
+      text: 'Hello Bob!',
+    });
   });
 
   test('a reload (new keeper, same key store) after Bob publishes still reaches Bob', async () => {
@@ -144,7 +150,10 @@ describe('EpochKeeper with a member who publishes an identity key late', () => {
 
     expect(await reloaded.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(true);
     const sent = await aliceSends(alice, 'Hello Bob!');
-    expect(await bob.session.decrypt(sent, server.loaderFor(BOB))).toBe('Hello Bob!');
+    expect(await bob.session.decrypt(sent, server.loaderFor(BOB), BOB)).toEqual({
+      kind: 'ok',
+      text: 'Hello Bob!',
+    });
   });
 
   test('when every member already has a key the epoch is prepared at once, exactly once', async () => {
@@ -180,7 +189,7 @@ describe('ChatController with a member who publishes an identity key late', () =
       },
     });
     const { connection, controller, outbox, routes, timers, view } = harness;
-    routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: 'pk1', userId: 1 }]);
+    routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: SELF_PUBLIC_KEY, userId: 1 }]);
     routes['POST /api/rooms/r1/sender-keys'] = (body) => {
       uploads.push(body);
       return new Response(null, { status: 201 });
@@ -200,7 +209,7 @@ describe('ChatController with a member who publishes an identity key late', () =
     // Bob opens /chat and publishes his identity key; the outbox retries on its timer.
     routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: 'pk1', userId: 1 },
+        { publicKey: SELF_PUBLIC_KEY, userId: 1 },
         { publicKey: 'pk2', userId: 2 },
       ]);
     timers.runNext();

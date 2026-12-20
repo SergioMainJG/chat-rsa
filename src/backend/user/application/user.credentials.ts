@@ -1,4 +1,5 @@
 import type { FieldError } from '../../../shared/contracts/error.contract.ts';
+import type { PasswordStrengthMeter } from '../domain/user.security.ts';
 
 import { ValidationError } from '../../shared/domain/app.error.ts';
 import { err, ok, type Result } from '../../shared/domain/result.ts';
@@ -24,16 +25,22 @@ export type ValidSignUp = ValidCredentials & {
 };
 
 /**
- * Sign-up: a new password must also be strong, judged with the name as a user input, and the terms
- * must be accepted. Every failing field is reported at once, the terms last.
+ * Sign-up: a new password must also be strong, judged with the name as a user input by `strength`
+ * (off the event loop on the server), and the terms must be accepted. Every failing field is
+ * reported at once, the terms last.
  */
-export function parseSignUpCredentials(
+export async function parseSignUpCredentials(
   input: CredentialsInput,
-): Result<ValidSignUp, ValidationError> {
-  const credentials = combine(
-    UserName.create(input.name),
-    Password.create(input.password, typeof input.name === 'string' ? [input.name] : []),
-  );
+  strength: PasswordStrengthMeter,
+): Promise<Result<ValidSignUp, ValidationError>> {
+  const bounded = Password.forVerification(input.password);
+  const password = bounded.ok
+    ? Password.ofScore(
+        bounded.value,
+        await strength.score(bounded.value, typeof input.name === 'string' ? [input.name] : []),
+      )
+    : bounded;
+  const credentials = combine(UserName.create(input.name), password);
   const terms = parseTermsAcceptance(input.acceptedTerms);
   if (!terms.ok) {
     const errors = credentials.ok ? [] : credentials.error.errors;

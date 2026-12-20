@@ -16,12 +16,13 @@ export type AppConfig = {
   readonly jwtSecret: string;
   readonly port: number;
   /**
-   * Token buckets: one per client IP and one per signed-in user for every HTTP request, and one per
-   * account name for sign-in.
+   * Token buckets: one per client IP and one per signed-in user for every HTTP request, one per
+   * account name for sign-in, and one per client IP for sign-up, spent on top of the IP bucket.
    */
   readonly rateLimit: {
     readonly ip: BucketPolicy;
     readonly signin: BucketPolicy;
+    readonly signup: BucketPolicy;
     readonly user: BucketPolicy;
   };
   /** Absolute session lifetime: refresh is refused once a session is older than this. */
@@ -60,6 +61,11 @@ export function loadConfig(env: Env = Bun.env): AppConfig {
       signin: {
         capacity: positive(env, 'RATE_LIMIT_SIGNIN_CAPACITY', 10),
         refillPerSecond: positive(env, 'RATE_LIMIT_SIGNIN_REFILL', 1 / 30),
+      },
+      // F-09: each attempt costs a zxcvbn check and, when valid, an argon2 hash.
+      signup: {
+        capacity: positive(env, 'RATE_LIMIT_SIGNUP_CAPACITY', 5),
+        refillPerSecond: positive(env, 'RATE_LIMIT_SIGNUP_REFILL', 1 / 60),
       },
       user: {
         capacity: positive(env, 'RATE_LIMIT_USER_CAPACITY', 60),

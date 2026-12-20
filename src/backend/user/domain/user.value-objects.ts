@@ -17,6 +17,13 @@ export const MAX_NAME_LENGTH = 64;
 /** Longest accepted password: zxcvbn-ts only scores the first 256 characters. */
 export const MAX_PASSWORD_LENGTH = 256;
 
+/**
+ * How many leading characters the strength check scores. zxcvbn's cost grows with length (about
+ * 0.2-0.6 s at 256 characters), and sign-up is reachable without an account, so a bounded prefix
+ * keeps one request from stalling the event loop (F-09).
+ */
+export const MAX_SCORED_PASSWORD_LENGTH = 32;
+
 /** Lowest zxcvbn score (0-4) accepted as a password. */
 export const MIN_PASSWORD_SCORE = 3;
 
@@ -71,17 +78,24 @@ export class UserName {
 export class Password {
   private constructor(readonly value: PasswordValue) {}
 
-  /** A new password (sign-up): present, bounded, and strong enough for zxcvbn. */
+  /**
+   * A new password scored in process: present, bounded, and strong enough. The server scores off
+   * the event loop instead (`PasswordStrengthMeter`) and calls `ofScore`.
+   */
   static create(raw: unknown, userInputs: readonly string[] = []): Result<Password, FieldError> {
     const bounded = Password.forVerification(raw);
     if (!bounded.ok) {
       return bounded;
     }
-    const { score } = zxcvbn.check(bounded.value.value, [...userInputs]);
+    return Password.ofScore(bounded.value, passwordStrengthScore(bounded.value.value, userInputs));
+  }
+
+  /** A bounded password judged by its zxcvbn score: too weak below `MIN_PASSWORD_SCORE`. */
+  static ofScore(password: Password, score: number): Result<Password, FieldError> {
     if (score < MIN_PASSWORD_SCORE) {
       return err({ field: 'password', message: 'Password is too weak' });
     }
-    return bounded;
+    return ok(password);
   }
 
   /**
@@ -100,4 +114,34 @@ export class Password {
     }
     return ok(new Password(brand<string, 'Password'>(raw)));
   }
+}
+
+/**
+ * The zxcvbn score (0-4) of a password's first `MAX_SCORED_PASSWORD_LENGTH` characters. The user
+ * inputs are cut the same way, or a password equal to a long name would no longer contain the whole
+ * name and zxcvbn would stop matching it. Synchronous and CPU-bound: the server runs it in a
+ * worker.
+ */
+export function passwordStrengthScore(password: string, userInputs: readonly string[]): number {
+  return zxcvbn.check(
+    scoredPrefix(password),
+    userInputs.map((input) => scoredPrefix(input)),
+  ).score;
+}
+
+/**
+ * The leading characters the strength check scores, cut by code point so a surrogate pair stays
+ * whole.
+ */
+export function scoredPrefix(value: string): string {
+  let prefix = '';
+  let count = 0;
+  for (const codePoint of value) {
+    if (count === MAX_SCORED_PASSWORD_LENGTH) {
+      break;
+    }
+    prefix += codePoint;
+    count += 1;
+  }
+  return prefix;
 }

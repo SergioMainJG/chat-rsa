@@ -8,7 +8,11 @@ import type {
   IdentityKeyView,
   SenderKeyEnvelopeView,
 } from '../../../shared/contracts/messaging.contract.ts';
-import type { EpochMember, SenderKeyEnvelopeUpload } from '../crypto/messaging.crypto.session.ts';
+import type {
+  EpochMember,
+  IdentityKeyCheck,
+  SenderKeyEnvelopeUpload,
+} from '../crypto/messaging.crypto.session.ts';
 import type { ApiOutcome } from './chat.api.ts';
 
 export type EnvelopeBatch = {
@@ -37,11 +41,11 @@ export type EpochKeeperDeps = {
       readonly members: readonly EpochMember[];
       readonly selfId: number;
     }) => Promise<void>;
-    /** Pins first-sight identity keys; returns the members whose key differs from its pin (S5). */
+    /** Pins first-sight identity keys and checks `selfId` against the local identity (S5, F-10). */
     readonly verifyIdentityKeys: (input: {
       readonly members: readonly EpochMember[];
       readonly selfId: number;
-    }) => Promise<number[]>;
+    }) => Promise<IdentityKeyCheck>;
   };
   readonly queue: EnvelopeRetryQueue;
   readonly selfId: number;
@@ -135,9 +139,11 @@ export class EnvelopeRetryQueue {
  * upload the same batch twice at once.
  */
 export class EpochKeeper {
-  /** Members whose identity key no longer matches its pin, with the new key, by room (S5). */
+  /** Members (never `selfId`) whose identity key no longer matches its pin, by room (S5). */
   readonly #changed = new Map<string, readonly EpochMember[]>();
   readonly #deps: EpochKeeperDeps;
+  /** Rooms where the roster's `selfId` key differs from this device's local identity (F-10). */
+  readonly #ownKeyMismatch = new Set<string>();
   readonly #prepared = new Set<string>();
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -145,9 +151,14 @@ export class EpochKeeper {
     this.#deps = deps;
   }
 
-  /** The members of the room whose identity key changed since it was pinned, in server order. */
+  /** Other members of the room whose identity key changed since it was pinned, in server order. */
   changedMembers(roomId: string): readonly number[] {
     return (this.#changed.get(roomId) ?? []).map(({ userId }) => userId);
+  }
+
+  /** True when the roster's own identity key for this room differs from this device's key (F-10). */
+  hasOwnKeyMismatch(roomId: string): boolean {
+    return this.#ownKeyMismatch.has(roomId);
   }
 
   /**
@@ -176,29 +187,55 @@ export class EpochKeeper {
           publicKeyBase64: publicKey,
           userId,
         }));
-        const changed = await this.#deps.crypto.verifyIdentityKeys({
+        const verification = await this.#deps.crypto.verifyIdentityKeys({
           members,
           selfId: this.#deps.selfId,
         });
-        if (changed.length > 0) {
+        if (!verification.ownKeyReady) {
+          this.#ownKeyMismatch.delete(roomId);
+          this.#changed.delete(roomId);
+          return false;
+        }
+        const published = new Set(keys.value.map(({ userId }) => userId));
+        if (verification.ownKeyMismatch || !published.has(this.#deps.selfId)) {
+          this.#ownKeyMismatch.add(roomId);
+          if (verification.changed.length > 0) {
+            this.#changed.set(
+              roomId,
+              members.filter(({ userId }) => verification.changed.includes(userId)),
+            );
+          } else {
+            this.#changed.delete(roomId);
+          }
+          return false;
+        }
+        this.#ownKeyMismatch.delete(roomId);
+        if (verification.changed.length > 0) {
           // Nobody in the room gets the chain key, so a substituted key never receives it (S5).
           this.#changed.set(
             roomId,
-            members.filter(({ userId }) => changed.includes(userId)),
+            members.filter(({ userId }) => verification.changed.includes(userId)),
           );
           return false;
         }
         this.#changed.delete(roomId);
-        const published = new Set(keys.value.map(({ userId }) => userId));
         if (memberIds.some((memberId) => !published.has(memberId))) {
           return false;
         }
-        const envelopes = await this.#deps.crypto.prepareEpoch({
-          keyEpoch,
-          members,
-          roomId,
-          selfId: this.#deps.selfId,
-        });
+        let envelopes: SenderKeyEnvelopeUpload[];
+        try {
+          envelopes = await this.#deps.crypto.prepareEpoch({
+            keyEpoch,
+            members,
+            roomId,
+            selfId: this.#deps.selfId,
+          });
+        } catch {
+          // prepareEpoch failed closed (e.g. roster omitted or substituted selfId): surface the
+          // own-key notice instead of turning a fire-and-forget ensureEpoch into an unhandled error.
+          this.#ownKeyMismatch.add(roomId);
+          return false;
+        }
         this.#prepared.add(key);
         if (envelopes.length > 0) {
           await this.#upload({ envelopes, keyEpoch, roomId });

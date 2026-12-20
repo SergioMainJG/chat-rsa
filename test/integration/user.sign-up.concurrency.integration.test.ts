@@ -5,6 +5,7 @@ import { createPostgresClient } from '../../src/backend/shared/database/postgres
 import { ConflictError } from '../../src/backend/shared/domain/app.error.ts';
 import { SignUpUseCase } from '../../src/backend/user/application/user.sign-up.use-case.ts';
 import { PostgresUserDatasource } from '../../src/backend/user/infrastructure/user.datasource.postgresql.ts';
+import { InProcessPasswordStrengthMeter } from '../../src/backend/user/infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from '../../src/backend/user/infrastructure/user.repository.impl.ts';
 import { applyUserSchema } from '../../src/backend/user/infrastructure/user.schema.ts';
 import { Argon2PasswordHasher } from '../../src/backend/user/infrastructure/user.security.argon2.ts';
@@ -21,6 +22,7 @@ const signUp = new SignUpUseCase(
   new UserRepositoryImpl(new PostgresUserDatasource(sql)),
   new Argon2PasswordHasher(),
   new JoseTokenIssuer('race-secret'),
+  new InProcessPasswordStrengthMeter(),
 );
 const name = `race${crypto.randomUUID().replaceAll('-', '')}`;
 

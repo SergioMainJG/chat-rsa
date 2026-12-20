@@ -93,6 +93,8 @@ export class SocketConnection {
 
   /** Reconnection attempts since the last `ready` frame; it picks the backoff delay. */
   #attempt = 0;
+  /** Set by `close()`; a closed connection never starts again. */
+  #closed = false;
   readonly #deps: SocketConnectionDeps;
   /** Bumped for every new socket, so events from a replaced socket are ignored. */
   #generation = 0;
@@ -109,6 +111,7 @@ export class SocketConnection {
 
   /** Stops for good: closes the socket normally and never reconnects. */
   close(): void {
+    this.#closed = true;
     this.#unsubscribeNetwork?.();
     this.#unsubscribeNetwork = null;
     this.#clearTimers();
@@ -129,9 +132,9 @@ export class SocketConnection {
     return true;
   }
 
-  /** Starts connecting and watching the network. */
+  /** Starts connecting and watching the network; does nothing once started or closed. */
   start(): void {
-    if (this.#unsubscribeNetwork) {
+    if (this.#closed || this.#unsubscribeNetwork) {
       return;
     }
     this.#unsubscribeNetwork = this.#deps.network.onChange((online) => {

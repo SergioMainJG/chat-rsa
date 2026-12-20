@@ -72,6 +72,8 @@ const ui = {
   rooms: element('[data-rooms]', HTMLUListElement),
   roomsTitle: element('#rooms-title', HTMLElement),
   scroller: element('[data-messages-scroller]', HTMLElement),
+  securityNoticeList: element('[data-security-notice-list]', HTMLUListElement),
+  securityNotices: element('[data-security-notices]', HTMLElement),
   /** Narrow screens only: from the open room back to the rooms list, and back again. */
   searchEmpty: element('[data-search-empty]', HTMLElement),
   searchForm: element('[data-search-form]', HTMLFormElement),
@@ -219,6 +221,16 @@ async function main(): Promise<void> {
       },
       renderRooms,
       renderSearch,
+      renderSecurityNotices: (notices) => {
+        ui.securityNoticeList.replaceChildren(
+          ...notices.map((notice) => {
+            const li = document.createElement('li');
+            li.textContent = notice;
+            return li;
+          }),
+        );
+        ui.securityNotices.hidden = notices.length === 0;
+      },
       renderTyping: (text) => {
         // A live region: write only a change, so the same text is not announced twice.
         if (ui.typing.textContent !== text) {

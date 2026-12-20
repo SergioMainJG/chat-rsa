@@ -99,7 +99,10 @@ describe('a message that reuses another sender’s idempotency key', () => {
   test('a message decrypted again later keeps the text it already had', async () => {
     let decryptable = true;
     const harness = controllerHarness({
-      crypto: { decrypt: async (stored) => (decryptable ? `plain:${stored.ciphertext}` : null) },
+      crypto: {
+        decrypt: async (stored) =>
+          decryptable ? { kind: 'ok', text: `plain:${stored.ciphertext}` } : { kind: 'undecryptable' },
+      },
       rooms: [ROOM],
     });
     await harness.controller.start('r1');

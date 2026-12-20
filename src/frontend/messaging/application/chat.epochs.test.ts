@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { IdentityKeyView, SenderKeyEnvelopeView } from '../../../shared/contracts/messaging.contract.ts';
-import type { SenderKeyEnvelopeUpload } from '../crypto/messaging.crypto.session.ts';
+import type { IdentityKeyCheck, SenderKeyEnvelopeUpload } from '../crypto/messaging.crypto.session.ts';
 import type { ApiOutcome } from './chat.api.ts';
 
 import { EnvelopeCache, EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts';
@@ -28,7 +28,7 @@ function fakeCrypto(): {
     roomId: string;
   }) => Promise<SenderKeyEnvelopeUpload[]>;
   trustIdentityKeys: () => Promise<void>;
-  verifyIdentityKeys: () => Promise<number[]>;
+  verifyIdentityKeys: () => Promise<IdentityKeyCheck>;
 } {
   const prepared = new Set<string>();
   const calls: unknown[] = [];
@@ -47,7 +47,7 @@ function fakeCrypto(): {
     trustIdentityKeys: async () => {
       // Nothing is pinned by this double.
     },
-    verifyIdentityKeys: async () => [],
+    verifyIdentityKeys: async () => ({ changed: [], ownKeyMismatch: false, ownKeyReady: true }),
   };
 }
 

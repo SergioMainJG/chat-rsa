@@ -10,6 +10,7 @@ import { SignInUseCase } from '../../src/backend/user/application/user.sign-in.u
 import { SignUpUseCase } from '../../src/backend/user/application/user.sign-up.use-case.ts';
 import { PasswordHash, UserName } from '../../src/backend/user/domain/user.value-objects.ts';
 import { PostgresUserDatasource } from '../../src/backend/user/infrastructure/user.datasource.postgresql.ts';
+import { InProcessPasswordStrengthMeter } from '../../src/backend/user/infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from '../../src/backend/user/infrastructure/user.repository.impl.ts';
 import { Argon2PasswordHasher } from '../../src/backend/user/infrastructure/user.security.argon2.ts';
 import { JoseTokenIssuer } from '../../src/backend/user/infrastructure/user.security.jose.ts';
@@ -113,7 +114,7 @@ describe('POST /api/auth/sign-up when the database fails', () => {
             limiter: new InMemoryRateLimiter(),
             policy: { capacity: 10, refillPerSecond: 1 },
           }),
-          signUp: new SignUpUseCase(users, hasher, tokens),
+          signUp: new SignUpUseCase(users, hasher, tokens, new InProcessPasswordStrengthMeter()),
         },
         { error: (error) => logged.push(error) },
         3600,

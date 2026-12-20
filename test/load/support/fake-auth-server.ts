@@ -87,7 +87,11 @@ const PASSWORD = 'correct-Horse-battery-st4ple';
 const issuer = new JoseTokenIssuer(FAKE_JWT_SECRET);
 const verifier = new JoseTokenVerifier(FAKE_JWT_SECRET);
 const POLICIES = loadConfig({ JWT_SECRET: FAKE_JWT_SECRET }).rateLimit;
-/** The server's default IP bucket, which also guards sign-in and sign-up. */
+/**
+ * The server's default IP bucket, which also guards sign-in and sign-up. The real server's per-IP
+ * sign-up bucket is not modeled: a load run must start the server with it raised, because the
+ * scripts sign up more users from one IP than its default allows.
+ */
 const IP_POLICY = POLICIES.ip;
 /** The server's default per-account bucket (`signin:<name>`), spent before the password check. */
 const SIGNIN_POLICY = POLICIES.signin;

@@ -13,9 +13,11 @@ export type Messages = {
   readonly failedLabel: string;
   readonly genericError: string;
   readonly keyChanged: (name: string) => string;
+  readonly keyConflict: (name: string) => string;
   readonly networkError: string;
   readonly noUserNamed: (name: string) => string;
   readonly openRoomFirst: string;
+  readonly ownKeyMismatch: string;
   readonly roomUnavailable: string;
   readonly self: string;
   readonly status: Readonly<Record<LocalMessageStatus, string>>;
@@ -43,9 +45,13 @@ const en: Messages = {
   genericError: 'Something went wrong. Please try again.',
   keyChanged: (name) =>
     `The security key of ${name} changed. Messages to this room are paused until you trust the new key.`,
+  keyConflict: (name) =>
+    `Conflicting encryption keys were received for ${name}. This message was hidden for safety.`,
   networkError: 'Network error. Check your connection.',
   noUserNamed: (name) => `No user named "${name}".`,
   openRoomFirst: 'Open a room first.',
+  ownKeyMismatch:
+    "Your account's key changed on another device or was replaced by the server. This device cannot send in this room.",
   roomUnavailable: 'The room is no longer available.',
   self: 'You',
   status: { delivered: 'Delivered', pending: 'Pending', read: 'Read', sent: 'Sent' },
@@ -82,9 +88,13 @@ const es: Messages = {
   genericError: 'Algo salió mal. Inténtalo de nuevo.',
   keyChanged: (name) =>
     `La clave de seguridad de ${name} cambió. Los mensajes a esta sala están en pausa hasta que confíes en la nueva clave.`,
+  keyConflict: (name) =>
+    `Se recibieron claves de cifrado en conflicto para ${name}. Este mensaje se ocultó por seguridad.`,
   networkError: 'Error de red. Revisa tu conexión.',
   noUserNamed: (name) => `No hay ningún usuario llamado "${name}".`,
   openRoomFirst: 'Primero abre una sala.',
+  ownKeyMismatch:
+    'La clave de tu cuenta cambió en otro dispositivo o fue reemplazada por el servidor. Este dispositivo no puede enviar en esta sala.',
   roomUnavailable: 'La sala ya no está disponible.',
   self: 'Tú',
   status: { delivered: 'Entregado', pending: 'Pendiente', read: 'Leído', sent: 'Enviado' },

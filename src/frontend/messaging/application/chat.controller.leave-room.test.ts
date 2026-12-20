@@ -5,7 +5,12 @@ import { describe, expect, test } from 'bun:test';
 import type { RoomSummary } from '../../../shared/contracts/messaging.contract.ts';
 
 import { settle } from '../connection/messaging.connection.test-support.ts';
-import { type ControllerHarness, controllerHarness, storedMessage } from './chat.controller.test-support.ts';
+import {
+  type ControllerHarness,
+  controllerHarness,
+  SELF_PUBLIC_KEY,
+  storedMessage,
+} from './chat.controller.test-support.ts';
 import { FLUSH_RETRY_MS } from './chat.controller.ts';
 
 const GENERAL: RoomSummary = { id: 'r1', keyEpoch: 1, memberIds: [1, 2], name: 'general' };
@@ -61,7 +66,7 @@ describe('ChatController.leaveRoom', () => {
     routes['GET /api/rooms'] = () => Response.json([{ ...GENERAL, keyEpoch: 2 }, OTHER]);
     routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: 'pk1', userId: 1 },
+        { publicKey: SELF_PUBLIC_KEY, userId: 1 },
         { publicKey: 'pk2', userId: 2 },
       ]);
     connection.receive({ keyEpoch: 2, roomId: 'r1', type: 'room.rotated' });
@@ -121,7 +126,7 @@ describe('ChatController.leaveRoom', () => {
       crypto: {
         decrypt: async (stored) => {
           decrypted.push(stored.id);
-          return null;
+          return { kind: 'undecryptable' };
         },
       },
     });

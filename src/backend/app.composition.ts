@@ -43,6 +43,7 @@ import {
 } from './user/application/user.sign-out.use-case.ts';
 import { SignUpUseCase } from './user/application/user.sign-up.use-case.ts';
 import { PostgresUserDatasource } from './user/infrastructure/user.datasource.postgresql.ts';
+import { WorkerPasswordStrengthMeter } from './user/infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from './user/infrastructure/user.repository.impl.ts';
 import {
   JoseTokenVerifier,
@@ -72,6 +73,8 @@ export type AppAdapters = {
 export type AppComposition = {
   readonly auth: AuthController;
   readonly messaging: MessagingServerDependencies;
+  /** The sign-up's password strength worker; `main.ts` closes it on shutdown. */
+  readonly passwordStrength: WorkerPasswordStrengthMeter;
 };
 
 /** Wires every feature's use cases to its adapters. Shared by `main.ts` and the e2e tests. */
@@ -98,6 +101,7 @@ export function composeApp({
   const senderKeys = new PostgresSenderKeyRepository(sql);
   const listRooms = new ListRoomsUseCase(rooms);
   const limiter = new ValkeyRateLimiter(cache);
+  const passwordStrength = new WorkerPasswordStrengthMeter();
 
   const gateway = createSocketGateway({
     listRooms,
@@ -118,7 +122,7 @@ export function composeApp({
           limiter,
           policy: config.rateLimit.signin,
         }),
-        signUp: new SignUpUseCase(users, hasher, tokens),
+        signUp: new SignUpUseCase(users, hasher, tokens, passwordStrength),
       },
       logger,
       TOKEN_LIFETIME_SECONDS,
@@ -171,5 +175,6 @@ export function composeApp({
       ),
       users: createUserController({ lookup: new LookupUserUseCase(users) }, logger),
     },
+    passwordStrength,
   };
 }
