@@ -64,6 +64,7 @@ Bun automatically loads `.env` from the repository root. Only `JWT_SECRET` is re
 | `JWT_SECRET`                 | Yes      | None (test fallback only when `NODE_ENV=test`)    | HS256 signing secret, minimum 32 characters                                                                         |
 | `PORT`                       | No       | `3000`                                            | HTTP server port                                                                                                    |
 | `DATABASE_URL`               | No       | `postgres://chat:chat@localhost:5433/chat`        | PostgreSQL connection string                                                                                        |
+| `DATABASE_URL_UNPOOLED`      | No       | Empty                                             | Direct (non-pooled) connection used only to apply `sql/index.sql` at startup; falls back to `DATABASE_URL`          |
 | `VALKEY_URL`                 | No       | `redis://localhost:6380`                          | Valkey/Redis connection string                                                                                      |
 | `APP_ORIGINS`                | No       | `http://localhost:<PORT>,http://127.0.0.1:<PORT>` | Comma-separated allowed origins for CSRF and `/ws` upgrades; first entry is used as the public origin in production |
 | `TRUSTED_PROXY_IPS`          | No       | Empty                                             | Comma-separated proxy peer IPs whose `CF-Connecting-IP` header is trusted (`X-Forwarded-For` is always ignored)     |
@@ -74,6 +75,11 @@ Bun automatically loads `.env` from the repository root. Only `JWT_SECRET` is re
 | `RATE_LIMIT_USER_REFILL`     | No       | `10`                                              | Per-user HTTP token bucket refill rate (tokens/second)                                                              |
 | `RATE_LIMIT_SIGNIN_CAPACITY` | No       | `10`                                              | Per-account sign-in throttle capacity                                                                               |
 | `RATE_LIMIT_SIGNIN_REFILL`   | No       | `0.0333...` (`1/30`)                              | Per-account sign-in throttle refill rate (tokens/second)                                                            |
+| `RATE_LIMIT_SIGNUP_CAPACITY` | No       | `5`                                               | Per-IP sign-up bucket capacity, spent on top of the IP bucket (raise it for k6 runs)                                |
+| `RATE_LIMIT_SIGNUP_REFILL`   | No       | `0.0166...` (`1/60`)                              | Per-IP sign-up bucket refill rate (tokens/second)                                                                   |
+| `AXIOM_TOKEN`                | No       | Empty                                             | Axiom ingest token; structured logs are sent to Axiom only when this and `AXIOM_DATASET` are both set               |
+| `AXIOM_DATASET`              | No       | Empty                                             | Axiom dataset that receives the logs                                                                                |
+| `AXIOM_ENDPOINT`             | No       | `https://us-east-1.aws.edge.axiom.co`             | Axiom ingest endpoint                                                                                               |
 
 ### Local Pod Environment Variables
 
@@ -112,17 +118,17 @@ bun run verify
 
 Individual commands:
 
-| Command                     | Scope                                                                                           | Requires Pod Infra |
-| --------------------------- | ----------------------------------------------------------------------------------------------- | ------------------ |
-| `bun fmt`                   | Format source files                                                                             | No                 |
-| `bun fmt --check`           | Check formatting without modifying files                                                        | No                 |
-| `bun lint --max-warnings 0` | Lint source files (zero warnings allowed)                                                       | No                 |
-| `bun run typecheck`         | Run TypeScript (`tsc --noEmit`)                                                                 | No                 |
-| `bun run test:unit`         | Run unit tests (`src/**/*.test.ts`)                                                             | No                 |
-| `bun run test:integration`  | Run integration tests (`test/integration/`)                                                     | Yes                |
-| `bun run test:e2e`          | Run end-to-end tests (`test/e2e/`) against a real server on port `0`                            | Yes                |
-| `bun run test:load smoke`   | Run k6 smoke test via Podman against a running server (`load` or `stress` for heavier profiles) | Yes                |
-| `bun run test:load:probes`  | Run k6 sabotage probes against fake servers                                                     | No                 |
+| Command                     | Scope                                                                    | Requires Pod Infra |
+| --------------------------- | ------------------------------------------------------------------------ | ------------------ |
+| `bun fmt`                   | Format source files                                                      | No                 |
+| `bun fmt --check`           | Check formatting without modifying files                                 | No                 |
+| `bun lint --max-warnings 0` | Lint source files (zero warnings allowed)                                | No                 |
+| `bun run typecheck`         | Run TypeScript (`tsc --noEmit`)                                          | No                 |
+| `bun run test:unit`         | Run unit tests (`src/**/*.test.ts`)                                      | No                 |
+| `bun run test:integration`  | Run integration tests (`test/integration/`)                              | Yes                |
+| `bun run test:e2e`          | Run end-to-end tests (`test/e2e/`) against a real server on port `0`     | Yes                |
+| `bun run test:load`         | Run the k6 suites via Podman against a running server (see Load Testing) | Yes                |
+| `bun run test:load:probes`  | Run k6 sabotage probes against fake servers                              | No                 |
 
 Run a single test file or case:
 
@@ -130,18 +136,42 @@ Run a single test file or case:
 bun test path/to/file.test.ts -t "test name"
 ```
 
-### Build and Production
+`bun test` loads `.env` too. If your `.env` points `DATABASE_URL` or `VALKEY_URL` at remote services, override them so integration and e2e tests use the local pod:
 
 ```sh
-bun run build
+DATABASE_URL=postgres://chat:chat@localhost:5433/chat VALKEY_URL=redis://localhost:6380 \
+  DATABASE_URL_UNPOOLED= AXIOM_TOKEN= AXIOM_DATASET= bun run test:e2e
+```
+
+### Load Testing
+
+```sh
+bun run test:load [smoke|load|stress] [auth|messages|all]
+```
+
+Runs the k6 scripts in `test/load/` from the pinned `grafana/k6` image against `LOAD_BASE_URL` (default `http://localhost:$PORT`), then deletes the users the run created and refills the rate-limit buckets it spent. Every profile signs up more users from one IP than the default sign-up bucket allows, so start the server with `RATE_LIMIT_SIGNUP_*` raised; `stress` and the `messages` `load` profile also need `RATE_LIMIT_IP_*` (and `stress` `RATE_LIMIT_SIGNIN_*`) raised. k6 exits with code 99 when a threshold fails.
+
+### Production
+
+```sh
 NODE_ENV=production bun run start
 ```
 
-In production (`NODE_ENV=production`), `src/backend/main.ts` bundles all HTML pages once at startup with security headers, precompressed brotli/gzip responses, and ETag revalidation.
+The server runs from source, locally and in the `Containerfile` image: there is no server bundle. In production (`NODE_ENV=production`), `src/backend/main.ts` bundles all HTML pages once at startup with security headers, precompressed brotli/gzip responses, and ETag revalidation.
+
+Build the container image (Postgres and Valkey are not included):
+
+```sh
+podman build --platform linux/amd64 -t chat-rsa .
+```
+
+It runs as the unprivileged `bun` user on `oven/bun:<BUN_VERSION>-alpine` (build arg, default `1.4.4`) with `NODE_ENV=production` and `PORT=3000`. Pass `JWT_SECRET`, `DATABASE_URL`, `VALKEY_URL`, and `APP_ORIGINS` with the public URL first.
 
 ### Continuous Integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main`, on `v*` tags, and on pull requests:
 
 1. `quality`: formatting check (`bun fmt --check`), linting (`bun lint --max-warnings 0`), type checking (`bun run typecheck`), and unit tests (`bun run test:unit`).
 2. `integration`: runs after `quality` passes, executing integration and end-to-end tests against PostgreSQL and Valkey service containers.
+3. `image` (pull requests only): builds the `Containerfile` and smoke-tests it with `.github/scripts/image-smoke.sh`.
+4. `publish` (pushes only, after `integration`): builds the image, pushes it to `ghcr.io/<owner>/<repo>` by digest, smoke-tests that digest, and only then tags it (`main`, `latest`, and `sha-<short>` from `main`; `1.2.3`, `1.2`, and `sha-<short>` from a `v1.2.3` tag).

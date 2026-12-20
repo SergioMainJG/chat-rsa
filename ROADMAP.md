@@ -4,6 +4,31 @@ This roadmap tracks the concrete engineering and cryptographic work required to 
 
 ## Release Phases
 
+### Before migration (breaking point)
+
+The NestJS + Angular migration does not start until every item below is checked. These items are either migration prerequisites or framework-independent client crypto (`src/frontend/messaging/crypto` and `application`, no DOM or HTTP) that moves to Angular as it is, so it is cheaper to close and test now than to rewrite during the migration.
+
+- [ ] **Land the current security work**
+  - Commit the `security/patches` branch (`F-09`, `F-01`/`F-10`, `F-15`..`F-19`, README and SECURITY updates), open its pull request and merge it to `main`, so the migration starts from a green, stable baseline.
+- [x] **Lift the framework ban**
+  - Update the stack constraints in `CLAUDE.md` ("Do not add frameworks or ORMs", Bun natives only) to allow NestJS and Angular.
+- [ ] **Record the migration decision**
+  - Write the migration feature document in `odd/tasks/`: NestJS vs Elysia outcome, migration order (backend, frontend or both), and how `src/shared/contracts/` stays the single wire contract.
+- [ ] **Authenticate sender-key envelopes & messages (`F-01`)**
+  - Add an Ed25519 signing identity keypair alongside X25519 (non-extractable in IndexedDB).
+  - Sign wrapped `chainKey` envelopes (and/or per-message ciphertexts) with the sender's pinned signing key.
+  - Reject envelopes that fail signature verification and remove blind cache-overwrite fallback on decrypt failure.
+- [ ] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
+  - Combine `getNextChainIndex` + increment into a single `readwrite` IndexedDB transaction (or coordinate via `navigator.locks`) so concurrent tabs cannot collide on `chainIndex`.
+- [ ] **Envelope binding & key hygiene (`F-04`, `F-05`)**
+  - Pass local `selfId` (never server-supplied `envelope.recipientId`) into `unwrapChainKey` AAD.
+  - Add `deleteRoomKeys` / `pruneEpochKeys` to `KeyStore` and invoke them on room leave and epoch rotation.
+- [x] **Own-key notice when the roster omits `selfId` (`F-20`)**
+  - Check the own roster entry before the missing-published-key check in `EpochKeeper.ensureEpoch`, and add a regression test for both roster shapes.
+- [ ] **Per-message symmetric hash ratchet (`F-02`)** _(optional before the migration: large, but also pure crypto)_
+  - Derive `(nextChainKey, messageKey)` via HKDF on each send/receive step and overwrite the prior `chainKey` immediately.
+  - Handle bounded out-of-order delivery with a capped skipped-message-key window.
+
 ### Phase 0 - Legality
 
 Fase 1: Fundamentos Legales y Documentación Visible (Prioridad Alta)
@@ -96,26 +121,18 @@ Objetivo: Estar listo para reaccionar ante una brecha de seguridad.
 
 Close all high/medium client-side E2EE defects and make TOFU verifiable by humans.
 
-- [ ] **Authenticate sender-key envelopes & messages (`F-01`)**
-  - Add an Ed25519 signing identity keypair alongside X25519 (non-extractable in IndexedDB).
-  - Sign wrapped `chainKey` envelopes (and/or per-message ciphertexts) with the sender's pinned signing key.
-  - Reject envelopes that fail signature verification and remove blind cache-overwrite fallback on decrypt failure.
+`F-01`, `F-03`, `F-04` and `F-05` moved to [Before migration](#before-migration-breaking-point).
+
 - [ ] **Out-of-band Safety Numbers / Fingerprints UI (`F-06`)**
   - Compute deterministic human-readable fingerprints from pinned identity public keys.
   - Expose a verification view per member/room so users can verify identities before approving a key change in TOFU.
-- [ ] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
-  - Combine `getNextChainIndex` + increment into a single `readwrite` IndexedDB transaction (or coordinate via `navigator.locks`) so concurrent tabs cannot collide on `chainIndex`.
-- [ ] **Envelope binding & key hygiene (`F-04`, `F-05`)**
-  - Pass local `selfId` (never server-supplied `envelope.recipientId`) into `unwrapChainKey` AAD.
-  - Add `deleteRoomKeys` / `pruneEpochKeys` to `KeyStore` and invoke them on room leave and epoch rotation.
 
 ### Phase 2 — Forward Secrecy & Key Lifecycle
 
 Limit the blast radius of a future device or key compromise.
 
-- [ ] **Per-message symmetric hash ratchet (`F-02`)**
-  - Derive `(nextChainKey, messageKey)` via HKDF on each send/receive step and overwrite the prior `chainKey` immediately.
-  - Handle bounded out-of-order delivery with a capped skipped-message-key window.
+`F-02` moved to [Before migration](#before-migration-breaking-point).
+
 - [ ] **Automatic periodic epoch rotation**
   - Rotate room epochs on message-count or time thresholds in addition to membership changes (`room.rotated`).
 
