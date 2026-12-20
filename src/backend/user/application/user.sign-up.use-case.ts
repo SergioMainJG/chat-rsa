@@ -1,6 +1,10 @@
 import type { NewUser, User } from '../domain/user.entity.ts';
 import type { UserRepository } from '../domain/user.repository.ts';
-import type { PasswordHasher, TokenIssuer } from '../domain/user.security.ts';
+import type {
+  PasswordHasher,
+  PasswordStrengthMeter,
+  TokenIssuer,
+} from '../domain/user.security.ts';
 import type { AuthSession } from './user.session.ts';
 
 import { type AppError, ConflictError } from '../../shared/domain/app.error.ts';
@@ -12,10 +16,11 @@ export class SignUpUseCase {
     private readonly users: UserRepository,
     private readonly hasher: PasswordHasher,
     private readonly tokens: TokenIssuer,
+    private readonly strength: PasswordStrengthMeter,
   ) {}
 
   async execute(input: CredentialsInput): Promise<Result<AuthSession, AppError>> {
-    const credentials = parseSignUpCredentials(input);
+    const credentials = await parseSignUpCredentials(input, this.strength);
     if (!credentials.ok) {
       return credentials;
     }

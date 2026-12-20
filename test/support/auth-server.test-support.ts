@@ -7,6 +7,7 @@ import { InMemoryRateLimiter } from '../../src/backend/shared/rate-limit/rate-li
 import { SignInUseCase } from '../../src/backend/user/application/user.sign-in.use-case.ts';
 import { SignUpUseCase } from '../../src/backend/user/application/user.sign-up.use-case.ts';
 import { PostgresUserDatasource } from '../../src/backend/user/infrastructure/user.datasource.postgresql.ts';
+import { WorkerPasswordStrengthMeter } from '../../src/backend/user/infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from '../../src/backend/user/infrastructure/user.repository.impl.ts';
 import { applyUserSchema } from '../../src/backend/user/infrastructure/user.schema.ts';
 import { Argon2PasswordHasher } from '../../src/backend/user/infrastructure/user.security.argon2.ts';
@@ -50,7 +51,7 @@ export async function startAuthServer(): Promise<AuthServer> {
     auth: createAuthController(
       {
         signIn: new SignInUseCase(users, hasher, tokens, throttle),
-        signUp: new SignUpUseCase(users, hasher, tokens),
+        signUp: new SignUpUseCase(users, hasher, tokens, new WorkerPasswordStrengthMeter()),
       },
       {
         error: (error) => {

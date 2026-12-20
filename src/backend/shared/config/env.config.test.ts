@@ -7,6 +7,7 @@ const SECRET = 'a-jwt-secret-of-at-least-32-chars!';
 const DEFAULT_RATE_LIMIT = {
   ip: { capacity: 120, refillPerSecond: 20 },
   signin: { capacity: 10, refillPerSecond: 1 / 30 },
+  signup: { capacity: 5, refillPerSecond: 1 / 60 },
   user: { capacity: 60, refillPerSecond: 10 },
 };
 
@@ -77,12 +78,15 @@ test('loadConfig reads the rate limit policies from the environment', () => {
     RATE_LIMIT_IP_REFILL: '2.5',
     RATE_LIMIT_SIGNIN_CAPACITY: '5',
     RATE_LIMIT_SIGNIN_REFILL: '0.1',
+    RATE_LIMIT_SIGNUP_CAPACITY: '3',
+    RATE_LIMIT_SIGNUP_REFILL: '0.05',
     RATE_LIMIT_USER_CAPACITY: '15',
     RATE_LIMIT_USER_REFILL: '0.5',
   });
   expect(config.rateLimit).toEqual({
     ip: { capacity: 30, refillPerSecond: 2.5 },
     signin: { capacity: 5, refillPerSecond: 0.1 },
+    signup: { capacity: 3, refillPerSecond: 0.05 },
     user: { capacity: 15, refillPerSecond: 0.5 },
   });
 });
@@ -94,6 +98,8 @@ test.each([
   ['RATE_LIMIT_USER_REFILL', ''],
   ['RATE_LIMIT_SIGNIN_CAPACITY', '0'],
   ['RATE_LIMIT_SIGNIN_REFILL', 'abc'],
+  ['RATE_LIMIT_SIGNUP_CAPACITY', '0'],
+  ['RATE_LIMIT_SIGNUP_REFILL', '-1'],
   ['SESSION_MAX_AGE_SECONDS', '0'],
 ])('loadConfig refuses %s=%p', (name, raw) => {
   expect(() => loadConfig({ JWT_SECRET: SECRET, [name]: raw })).toThrow(`${name} must be a positive number`);

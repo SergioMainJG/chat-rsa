@@ -55,6 +55,7 @@ import {
   SignOutUseCase,
 } from '../../../src/backend/user/application/user.sign-out.use-case.ts';
 import { SignUpUseCase } from '../../../src/backend/user/application/user.sign-up.use-case.ts';
+import { InProcessPasswordStrengthMeter } from '../../../src/backend/user/infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from '../../../src/backend/user/infrastructure/user.repository.impl.ts';
 import {
   JoseTokenIssuer,
@@ -144,8 +145,16 @@ type BodyRewrite = {
 };
 
 const SECRET = 'fake-messages-server-secret-of-32-characters';
-/** The server's default policies (env.config.ts): probes meet the real IP, user and sign-in buckets. */
-const CONFIG = loadConfig({ JWT_SECRET: SECRET });
+/**
+ * The server's default policies (env.config.ts): probes meet the real IP, user and sign-in buckets.
+ * The sign-up bucket is raised, as a load run must start the real server (the scripts sign up more
+ * users from one IP than its default allows).
+ */
+const CONFIG = loadConfig({
+  JWT_SECRET: SECRET,
+  RATE_LIMIT_SIGNUP_CAPACITY: '100000',
+  RATE_LIMIT_SIGNUP_REFILL: '1000',
+});
 /** Unsafe requests from a foreign Origin are refused (CSRF); k6 sends none, with bearer tokens. */
 const APP_ORIGINS = ['http://localhost:3000'];
 /** As app.composition.ts: a minute past one token lifetime. */
@@ -475,7 +484,7 @@ export function startFakeMessagesServer(sabotage: MessagesSabotage): FakeMessage
           limiter,
           policy: CONFIG.rateLimit.signin,
         }),
-        signUp: new SignUpUseCase(users, hasher, tokens),
+        signUp: new SignUpUseCase(users, hasher, tokens, new InProcessPasswordStrengthMeter()),
       },
       logger,
       TOKEN_LIFETIME_SECONDS,
@@ -615,6 +624,7 @@ function sabotagedGuards(sabotage: MessagesSabotage, guards: Guards): Guards {
       const route = guards.session(handler);
       return async (request, server) => after(request, await route(request, server));
     },
+    signUp: guards.signUp,
     upgrade: guards.upgrade,
   };
 }

@@ -88,7 +88,7 @@ export function createServer({
     routes: {
       ...publicAssetRoutes(),
       '/api/auth/sign-in': { POST: messaging ? messaging.guards.public(auth.signIn) : auth.signIn },
-      '/api/auth/sign-up': { POST: messaging ? messaging.guards.public(auth.signUp) : auth.signUp },
+      '/api/auth/sign-up': { POST: messaging ? messaging.guards.signUp(auth.signUp) : auth.signUp },
       ...localeRedirectRoutes(),
       ...(pages ?? htmlImportPages()),
       ...(messaging && messagingRoutes(messaging)),

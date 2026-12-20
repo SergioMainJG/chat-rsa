@@ -51,7 +51,13 @@ const PASSWORD = 'correct-Horse-battery-st4ple';
 const SECRET = 'e2e-clients-secret';
 /** The page's origin, as a browser sends it; the only one the server allows here. */
 const ORIGIN = 'http://localhost:3000';
-const config = loadConfig();
+// These tests sign up many users from one loopback IP: the sign-up bucket is raised, as for a load
+// run; test/e2e/user.sign-up-rate-limit.e2e.test.ts covers it at its default size.
+const config = loadConfig({
+  ...Bun.env,
+  RATE_LIMIT_SIGNUP_CAPACITY: '100000',
+  RATE_LIMIT_SIGNUP_REFILL: '1000',
+});
 const sql = createPostgresClient({ max: 4, url: config.databaseUrl });
 const cache = new RedisClient(config.cacheUrl);
 const createdUsers: string[] = [];

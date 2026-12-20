@@ -53,9 +53,9 @@ export async function runUserIds(sql: SQL, runId: string): Promise<number[]> {
 }
 
 /**
- * Refills the token buckets a local load run spends (`rl:ip:<loopback>`, `rl:user:<id>` of its own
- * users and `rl:signin:load<runId>…` of every name it signed in with, registered or not), so the
- * next run does not start against an exhausted bucket. Other keys stay.
+ * Refills the token buckets a local load run spends (`rl:ip:<loopback>`, `rl:signup:<loopback>`,
+ * `rl:user:<id>` of its own users and `rl:signin:load<runId>…` of every name it signed in with,
+ * registered or not), so the next run does not start against an exhausted bucket. Other keys stay.
  */
 export async function resetRateLimits(
   client: RedisClient,
@@ -65,7 +65,10 @@ export async function resetRateLimits(
   // Validates the runId before it becomes a SCAN glob, as it does before the delete pattern.
   runUserPattern(runId);
   const keys = [
-    ...LOOPBACK_ADDRESSES.map((address) => `${RATE_LIMIT_KEY_PREFIX}ip:${address}`),
+    ...LOOPBACK_ADDRESSES.flatMap((address) => [
+      `${RATE_LIMIT_KEY_PREFIX}ip:${address}`,
+      `${RATE_LIMIT_KEY_PREFIX}signup:${address}`,
+    ]),
     ...userIds.map((id) => `${RATE_LIMIT_KEY_PREFIX}user:${id}`),
     ...(await scanKeys(client, `${RATE_LIMIT_KEY_PREFIX}signin:load${runId}*`)),
   ];

@@ -14,7 +14,7 @@ const client = new RedisClient(loadConfig().cacheUrl);
 const limiter = new ValkeyRateLimiter(client);
 const POLICY = { capacity: 2, refillPerSecond: 0.001 };
 const RUN_USERS = [900_000_001, 900_000_002];
-const FOREIGN = ['ip:10.1.2.3', 'user:900000003'];
+const FOREIGN = ['ip:10.1.2.3', 'signup:10.1.2.3', 'user:900000003'];
 const RUN_ID = newRunId();
 const OTHER_RUN_ID = newRunId();
 /** Pool, sign-up, messaging and never-registered names of this run. */
@@ -23,7 +23,7 @@ const FOREIGN_SIGNIN_NAMES = [`load${OTHER_RUN_ID}p0`, 'alice', `xload${RUN_ID}p
 
 afterAll(async () => {
   for (const key of [
-    ...LOOPBACK_ADDRESSES.map((address) => `ip:${address}`),
+    ...LOOPBACK_ADDRESSES.flatMap((address) => [`ip:${address}`, `signup:${address}`]),
     ...FOREIGN,
     ...RUN_USERS.map((id) => `user:${id}`),
     ...[...RUN_SIGNIN_NAMES, ...FOREIGN_SIGNIN_NAMES].map((name) => `signin:${name}`),
@@ -49,8 +49,11 @@ async function exhaust(key: string): Promise<void> {
 }
 
 describe('resetRateLimits', () => {
-  test('refills the loopback IP buckets and the run users’ buckets', async () => {
-    const keys = [...LOOPBACK_ADDRESSES.map((address) => `ip:${address}`), ...RUN_USERS.map((id) => `user:${id}`)];
+  test('refills the loopback IP and sign-up buckets and the run users’ buckets', async () => {
+    const keys = [
+      ...LOOPBACK_ADDRESSES.flatMap((address) => [`ip:${address}`, `signup:${address}`]),
+      ...RUN_USERS.map((id) => `user:${id}`),
+    ];
     for (const key of keys) {
       // eslint-disable-next-line no-await-in-loop
       await exhaust(key);

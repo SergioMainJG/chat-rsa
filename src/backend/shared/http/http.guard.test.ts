@@ -41,11 +41,15 @@ function serverAt(address: string): RequestIpSource {
   return { requestIP: () => ({ address }) };
 }
 
-const DEFAULT_POLICIES = { ip: { capacity: 5, refillPerSecond: 1 }, user: { capacity: 5, refillPerSecond: 1 } };
+const DEFAULT_POLICIES: GuardPolicies = {
+  ip: { capacity: 5, refillPerSecond: 1 },
+  signup: { capacity: 5, refillPerSecond: 1 },
+  user: { capacity: 5, refillPerSecond: 1 },
+};
 const ORIGIN = 'http://localhost:3000';
 const PROXY = '10.9.9.9';
 
-function setup(policies: GuardPolicies = DEFAULT_POLICIES): {
+function setup(overrides: Partial<GuardPolicies> = {}): {
   readonly guards: ReturnType<typeof createGuards>;
   readonly logged: unknown[];
   readonly seen: number[];
@@ -67,7 +71,7 @@ function setup(policies: GuardPolicies = DEFAULT_POLICIES): {
     limiter: new InMemoryRateLimiter(() => 0),
     logger,
     origins: [ORIGIN],
-    policies,
+    policies: { ...DEFAULT_POLICIES, ...overrides },
     trustedProxyIps: [PROXY],
     verifier,
   });
@@ -182,6 +186,59 @@ describe('public guard', () => {
   });
 });
 
+function post(headers: Record<string, string> = {}): Request {
+  return request('POST', { origin: ORIGIN, ...headers }, '/api/auth/sign-up');
+}
+
+// F-09: every sign-up attempt costs a zxcvbn check and, when valid, an argon2 hash, so sign-up gets
+// a much smaller per-IP bucket than the generic one, spent on top of it.
+describe('sign-up guard', () => {
+  const signUpPolicies = { signup: { capacity: 2, refillPerSecond: 1 / 60 } };
+
+  test('answers 429 with Retry-After once the sign-up bucket of an IP is empty', async () => {
+    const { guards } = setup(signUpPolicies);
+    const handler = guards.signUp(async () => new Response('ok'));
+
+    expect(await statusOf(handler(post(), serverAt('10.0.0.1')))).toBe(200);
+    expect(await statusOf(handler(post(), serverAt('10.0.0.1')))).toBe(200);
+    const refused = await handler(post(), serverAt('10.0.0.1'));
+
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('60');
+  });
+
+  test('each IP has its own sign-up bucket, and the public guard does not spend it', async () => {
+    const { guards } = setup({ signup: { capacity: 1, refillPerSecond: 1 / 60 } });
+    const signUp = guards.signUp(async () => new Response('ok'));
+    const signIn = guards.public(async () => new Response('ok'));
+
+    expect(await statusOf(signIn(post(), serverAt('10.0.0.1')))).toBe(200);
+    expect(await statusOf(signUp(post(), serverAt('10.0.0.1')))).toBe(200);
+    expect(await statusOf(signUp(post(), serverAt('10.0.0.1')))).toBe(429);
+    expect(await statusOf(signIn(post(), serverAt('10.0.0.1')))).toBe(200);
+    expect(await statusOf(signUp(post(), serverAt('10.0.0.2')))).toBe(200);
+  });
+
+  test('spends the IP bucket too, before the sign-up bucket', async () => {
+    const { guards } = setup({ ip: { capacity: 1, refillPerSecond: 1 } });
+    const handler = guards.signUp(async () => new Response('ok'));
+
+    expect(await statusOf(handler(post(), serverAt('10.0.0.1')))).toBe(200);
+    const refused = await handler(post(), serverAt('10.0.0.1'));
+
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('1');
+  });
+
+  test('refuses a foreign Origin with 403 without spending the sign-up bucket', async () => {
+    const { guards } = setup({ signup: { capacity: 1, refillPerSecond: 1 / 60 } });
+    const handler = guards.signUp(async () => new Response('ok'));
+
+    expect(await statusOf(handler(post({ origin: 'https://evil.example' }), serverAt('10.0.0.1')))).toBe(403);
+    expect(await statusOf(handler(post(), serverAt('10.0.0.1')))).toBe(200);
+  });
+});
+
 describe('bearerTokenOf', () => {
   test.each([
     ['Bearer abc.def', 'abc.def'],
@@ -227,6 +284,7 @@ describe('client IP (TRUSTED_PROXY_IPS + CF-Connecting-IP)', () => {
   const routes: ReadonlyArray<[string, (guards: ReturnType<typeof createGuards>) => Route]> = [
     ['authenticated', (guards) => guards.authenticated(async () => new Response('ok'))],
     ['public', (guards) => guards.public(async () => new Response('ok'))],
+    ['signUp', (guards) => guards.signUp(async () => new Response('ok'))],
     ['session', (guards) => guards.session(async () => new Response('ok'))],
     ['upgrade', (guards) => guards.upgrade(async () => new Response('ok'))],
   ];

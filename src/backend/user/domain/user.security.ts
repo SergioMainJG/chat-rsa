@@ -33,6 +33,14 @@ export abstract class PasswordHasher {
   abstract verify(hash: null | PasswordHash, password: Password): Promise<boolean>;
 }
 
+/**
+ * Scores a new password (zxcvbn, 0-4) with `passwordStrengthScore`'s rules. CPU-bound, so the
+ * server's adapter runs it off the event loop; sign-up is reachable without an account (F-09).
+ */
+export abstract class PasswordStrengthMeter {
+  abstract score(password: Password, userInputs: readonly string[]): Promise<number>;
+}
+
 /** Signed-out sessions. A revoked session's tokens are refused everywhere, refresh included. */
 export abstract class SessionRevocations {
   abstract isRevoked(sessionId: string): Promise<boolean>;

@@ -11,6 +11,7 @@ import { InMemoryRateLimiter } from '../../shared/rate-limit/rate-limit.in-memor
 import { User } from '../domain/user.entity.ts';
 import { CURRENT_TERMS_VERSION } from '../domain/user.terms.ts';
 import { PasswordHash, UserName } from '../domain/user.value-objects.ts';
+import { InProcessPasswordStrengthMeter } from '../infrastructure/user.password-strength.ts';
 import { UserRepositoryImpl } from '../infrastructure/user.repository.impl.ts';
 import { JoseTokenIssuer, JoseTokenVerifier } from '../infrastructure/user.security.jose.ts';
 import {
@@ -37,7 +38,7 @@ beforeEach(() => {
   datasource = new InMemoryUserDatasource();
   hasher = new FakePasswordHasher();
   const users = new UserRepositoryImpl(datasource);
-  signUp = new SignUpUseCase(users, hasher, new FakeTokenIssuer());
+  signUp = new SignUpUseCase(users, hasher, new FakeTokenIssuer(), new InProcessPasswordStrengthMeter());
   signIn = new SignInUseCase(users, hasher, new FakeTokenIssuer(), {
     limiter: new InMemoryRateLimiter(),
     policy: GENEROUS,
@@ -47,7 +48,12 @@ beforeEach(() => {
 describe('SignUpUseCase', () => {
   test('returns ConflictError as a Result when another sign-up wins the race after the pre-check', async () => {
     const racing = new StaleReadUserDatasource();
-    const racingSignUp = new SignUpUseCase(new UserRepositoryImpl(racing), hasher, new FakeTokenIssuer());
+    const racingSignUp = new SignUpUseCase(
+      new UserRepositoryImpl(racing),
+      hasher,
+      new FakeTokenIssuer(),
+      new InProcessPasswordStrengthMeter(),
+    );
     await racingSignUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
 
     const result = await racingSignUp.execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD });
@@ -63,7 +69,12 @@ describe('SignUpUseCase', () => {
     broken.create = async () => {
       throw failure;
     };
-    const brokenSignUp = new SignUpUseCase(new UserRepositoryImpl(broken), hasher, new FakeTokenIssuer());
+    const brokenSignUp = new SignUpUseCase(
+      new UserRepositoryImpl(broken),
+      hasher,
+      new FakeTokenIssuer(),
+      new InProcessPasswordStrengthMeter(),
+    );
 
     const outcome = await brokenSignUp
       .execute({ acceptedTerms: true, name: 'alice', password: STRONG_PASSWORD })
