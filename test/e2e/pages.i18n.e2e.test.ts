@@ -29,6 +29,8 @@ const UNPREFIXED = [
   ['/sign-in', '/sign-in'],
   ['/sign-up', '/sign-up'],
   ['/chat', '/chat'],
+  ['/privacy', '/privacy'],
+  ['/terms', '/terms'],
 ] as const;
 
 describe('unprefixed paths', () => {
@@ -74,14 +76,24 @@ describe('unprefixed paths', () => {
 });
 
 describe('prefixed pages', () => {
-  test.each(['/es', '/en', '/es/sign-in', '/en/sign-in', '/es/sign-up', '/en/sign-up', '/es/chat', '/en/chat'])(
-    '%s is a page',
-    async (path) => {
-      const response = await get(path);
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type') ?? '').toStartWith('text/html');
-    },
-  );
+  test.each([
+    '/es',
+    '/en',
+    '/es/sign-in',
+    '/en/sign-in',
+    '/es/sign-up',
+    '/en/sign-up',
+    '/es/chat',
+    '/en/chat',
+    '/es/privacy',
+    '/en/privacy',
+    '/es/terms',
+    '/en/terms',
+  ])('%s is a page', async (path) => {
+    const response = await get(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type') ?? '').toStartWith('text/html');
+  });
 
   test('an unsupported locale is not a page', async () => {
     const response = await get('/fr/chat');
@@ -124,6 +136,8 @@ const PAGES = [
   ['sign-in', '/sign-in', '/sign-in'],
   ['sign-up', '/sign-up', '/sign-up'],
   ['chat', '/chat', '/chat'],
+  ['privacy', '/privacy', '/privacy'],
+  ['terms', '/terms', '/terms'],
 ] as const;
 
 describe('both locales of a page', () => {
@@ -161,7 +175,8 @@ describe('both locales of a page', () => {
         .map((match) => match.groups?.attributes ?? '')
         .filter((attributes) => !attributes.includes('data-lang-switch') && !attributes.includes('class="skip-link"'))
         .map((attributes) => /href="(?<href>[^"#]*)/u.exec(attributes)?.groups?.href ?? '')
-        .filter((href) => href !== '');
+        // Internal links only: mailto: and external sites (the privacy notice links to both) have no locale.
+        .filter((href) => href.startsWith('/'));
       for (const href of links) {
         expect(href === `/${locale}` || href.startsWith(`/${locale}/`), href).toBe(true);
       }

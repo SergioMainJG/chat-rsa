@@ -24,6 +24,7 @@ async function setup(): Promise<{
   const user = await datasource.create({
     name: UserName.restore('alice'),
     passwordHash: PasswordHash.restore('hash'),
+    termsVersion: '2026-12-18',
   });
   const revocations = new InMemorySessionRevocations();
   const verifier = new RevocationAwareTokenVerifier(new JoseTokenVerifier(SECRET), revocations);

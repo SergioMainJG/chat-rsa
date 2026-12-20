@@ -31,7 +31,7 @@ async function runAgainst(sabotage: Sabotage): Promise<ProbeRun> {
 
 async function signUp(baseUrl: string, name: string): Promise<{ token: string; user: { id: number } }> {
   const response = await fetch(`${baseUrl}/api/auth/sign-up`, {
-    body: JSON.stringify({ name, password: 'correct-Horse-battery-st4ple' }),
+    body: JSON.stringify({ acceptedTerms: true, name, password: 'correct-Horse-battery-st4ple' }),
     headers: { 'content-type': 'application/json' },
     method: 'POST',
   });

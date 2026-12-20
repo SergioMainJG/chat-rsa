@@ -6,6 +6,7 @@ export type AppConfig = {
   /** Optional Axiom ingest configuration for shipping structured production logs. */
   readonly axiom?: {
     readonly dataset: string;
+    readonly endpoint?: string;
     readonly token: string;
   };
   readonly cacheUrl: string;
@@ -86,7 +87,8 @@ function axiomConfigOf(env: Env): AppConfig['axiom'] {
   if (!token || !dataset) {
     return undefined;
   }
-  return { dataset, token };
+  const endpoint = env.AXIOM_ENDPOINT?.trim();
+  return { dataset, ...(endpoint ? { endpoint } : {}), token };
 }
 
 /** There is no development default: a guessable secret lets anyone sign tokens. */

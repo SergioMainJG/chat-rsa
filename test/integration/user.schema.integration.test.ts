@@ -53,6 +53,13 @@ describe('applyUserSchema on an empty schema', () => {
       { column_name: 'id', data_type: 'integer', identity_generation: 'ALWAYS', is_nullable: 'NO' },
       { column_name: 'name', data_type: 'text', identity_generation: null, is_nullable: 'NO' },
       { column_name: 'password', data_type: 'text', identity_generation: null, is_nullable: 'NO' },
+      { column_name: 'terms_version', data_type: 'text', identity_generation: null, is_nullable: 'YES' },
+      {
+        column_name: 'terms_accepted_at',
+        data_type: 'timestamp with time zone',
+        identity_generation: null,
+        is_nullable: 'YES',
+      },
     ]);
 
     const constraints = await isolated<Array<{ readonly column_name: string; readonly constraint_type: string }>>`

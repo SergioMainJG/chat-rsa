@@ -31,3 +31,9 @@ Thumbs.db
 .claude/
 reports/
 .neon
+
+# JUnit report written by `bun run test:load:probes`
+test-load-auth.xml
+
+# Generated architecture diagrams, kept local until v1.0.0
+.archify/

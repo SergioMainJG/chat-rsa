@@ -36,7 +36,9 @@ afterAll(async () => {
 describe('SignUpUseCase under concurrent sign-ups for the same name', () => {
   test('every call resolves to a Result: one ok, the rest ConflictError, one stored row', async () => {
     const settled = await Promise.allSettled(
-      Array.from({ length: CONCURRENT_REQUESTS }, async () => signUp.execute({ name, password: STRONG_PASSWORD })),
+      Array.from({ length: CONCURRENT_REQUESTS }, async () =>
+        signUp.execute({ acceptedTerms: true, name, password: STRONG_PASSWORD }),
+      ),
     );
 
     const rejected = settled.filter((outcome) => outcome.status === 'rejected');

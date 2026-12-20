@@ -18,11 +18,11 @@ export class PostgresUserDatasource extends UserDatasource {
     super();
   }
 
-  override async create({ name, passwordHash }: NewUser): Promise<User> {
+  override async create({ name, passwordHash, termsVersion }: NewUser): Promise<User> {
     try {
       const [row] = await this.sql<UserRow[]>`
-        INSERT INTO users (name, password)
-        VALUES (${name.value}, ${passwordHash})
+        INSERT INTO users (name, password, terms_version, terms_accepted_at)
+        VALUES (${name.value}, ${passwordHash}, ${termsVersion}, now())
         RETURNING id, name, password
       `;
       if (!row) {

@@ -27,8 +27,10 @@ const FRONTEND = new URL('../../../frontend/', import.meta.url);
 const SOURCES: Readonly<Record<Page, string>> = {
   chat: 'messaging/chat',
   home: 'index',
+  privacy: 'legal/privacy',
   'sign-in': 'auth/sign-in',
   'sign-up': 'auth/sign-up',
+  terms: 'legal/terms',
 };
 
 /** Locale route (`/es/chat`) → page source (`messaging/chat.es.html`), relative to src/frontend. */

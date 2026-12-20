@@ -36,7 +36,9 @@ export function credentialsFrom(form: FormData): Credentials {
     const value = form.get(key);
     return typeof value === 'string' ? value : '';
   };
-  return { name: field('name'), password: field('password') };
+  const credentials = { name: field('name'), password: field('password') };
+  // A checked checkbox submits "on"; only the sign-up form has this one.
+  return form.get('acceptedTerms') === 'on' ? { ...credentials, acceptedTerms: true } : credentials;
 }
 
 const EPOCH_SECONDS = /^\d{1,12}$/u;

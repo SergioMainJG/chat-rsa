@@ -23,6 +23,7 @@ describe('translateServerMessage', () => {
     ],
     ['Password is required', 'La contraseña es obligatoria.'],
     ['Password is too weak', 'La contraseña es demasiado débil.'],
+    ['You must accept the terms and conditions', 'Debes aceptar los Términos y Condiciones.'],
     ['Password must be at most 256 characters', 'La contraseña puede tener como máximo 256 caracteres.'],
     ['Validation failed', 'Revisa los campos marcados.'],
     ['Too many sign-in attempts', 'Demasiados intentos de inicio de sesión. Espera un momento.'],

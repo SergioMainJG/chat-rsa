@@ -117,6 +117,28 @@
               </div>
               <p class="field-error" id="password-error" data-error-for="password"></p>
             </div>
+            <div class="field-check">
+              <input
+                id="accepted-terms"
+                name="acceptedTerms"
+                type="checkbox"
+                required
+                data-error="accepted-terms-error"
+              />
+              <label for="accepted-terms"
+                >Acepto los <a href="/es/terms">Términos y Condiciones</a> y he leído el
+                <a href="/es/privacy">Aviso de Privacidad</a>.</label
+              >
+              <p class="field-error" id="accepted-terms-error" data-error-for="acceptedTerms"></p>
+            </div>
+            <p class="privacy-notice" id="privacy-notice">
+              Sergio Elias Arce Roldan (Boleo 50, Felipe Pescador, Cuauhtémoc, CDMX, México) trata
+              tu nombre de usuario, el hash de tu contraseña, tus claves públicas, tus salas y los
+              metadatos de tus mensajes (nunca su contenido, que va cifrado) solo para darte el
+              servicio y protegerlo contra abusos; no los usamos para publicidad. Para limitar su
+              uso o ejercer tus derechos ARCO escribe a privacy@komwasai.sergio-arce.me. Consulta el
+              <a href="/es/privacy">Aviso de Privacidad Integral</a>.
+            </p>
             <p class="form-message" role="alert" data-form-message></p>
             <button class="button-primary" type="submit">Crear cuenta</button>
           </fieldset>

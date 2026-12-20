@@ -20,13 +20,13 @@ export class SignUpUseCase {
       return credentials;
     }
 
-    const { name, password } = credentials.value;
+    const { name, password, termsVersion } = credentials.value;
     if (await this.users.findByName(name)) {
       return err(new ConflictError('User already exists'));
     }
 
     const passwordHash = await this.hasher.hash(password);
-    const created = await this.create({ name, passwordHash });
+    const created = await this.create({ name, passwordHash, termsVersion });
     if (!created.ok) {
       return created;
     }

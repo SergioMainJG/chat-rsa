@@ -4,6 +4,12 @@ CREATE TABLE IF NOT EXISTS users (
   password TEXT NOT NULL
 );
 
+-- Proof of consent: the terms version each user accepted at sign-up and when. Users created before
+-- sign-up required it keep NULL in both.
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS terms_version TEXT,
+  ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+
 -- X25519 identity public key per user (raw 32 bytes). Private key never leaves the client.
 CREATE TABLE IF NOT EXISTS user_identity_keys (
   user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,

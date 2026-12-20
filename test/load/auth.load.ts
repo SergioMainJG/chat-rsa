@@ -429,7 +429,11 @@ function poolName(data: PoolData, offset: number): string {
 export function setup(): PoolData {
   const pool = Array.from({ length: POOL_SIZE }, (_, index) => `${NAME_PREFIX}p${index}`);
   for (const name of pool) {
-    const created = post('/api/auth/sign-up', { name, password: PASSWORD }, [201, 409]);
+    const created = post(
+      '/api/auth/sign-up',
+      { acceptedTerms: true, name, password: PASSWORD },
+      [201, 409],
+    );
     if (created.status === 409) {
       const reuse = post(SIGN_IN_PATH, { name, password: PASSWORD }, [200]);
       if (!isAuthResponse(reuse, name)) {
@@ -459,7 +463,11 @@ export function signIn(data: PoolData): void {
 
 export function signUp(data: PoolData): void {
   const name = `${NAME_PREFIX}u${data.attempt}${scenario.iterationInTest}`;
-  const response = post('/api/auth/sign-up', { name, password: PASSWORD }, [201]);
+  const response = post(
+    '/api/auth/sign-up',
+    { acceptedTerms: true, name, password: PASSWORD },
+    [201],
+  );
   check(response, {
     'sign-up status is 201': (r) => r.status === 201,
     [SIGN_UP_CHECK]: (r) => isAuthResponse(r, name),
