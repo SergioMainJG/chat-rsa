@@ -121,3 +121,18 @@ test('loadConnectionConfig needs no JWT_SECRET and matches loadConfig', () => {
     port: 3000,
   });
 });
+
+test('loadConfig reads optional Axiom token, dataset, and endpoint', () => {
+  expect(
+    loadConfig({
+      AXIOM_DATASET: 'chat-rsa-logs',
+      AXIOM_ENDPOINT: 'https://eu-central-1.aws.edge.axiom.co',
+      AXIOM_TOKEN: 'xaat-token',
+      JWT_SECRET: SECRET,
+    }).axiom,
+  ).toEqual({
+    dataset: 'chat-rsa-logs',
+    endpoint: 'https://eu-central-1.aws.edge.axiom.co',
+    token: 'xaat-token',
+  });
+});

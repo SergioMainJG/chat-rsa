@@ -117,6 +117,28 @@
               </div>
               <p class="field-error" id="password-error" data-error-for="password"></p>
             </div>
+            <div class="field-check">
+              <input
+                id="accepted-terms"
+                name="acceptedTerms"
+                type="checkbox"
+                required
+                data-error="accepted-terms-error"
+              />
+              <label for="accepted-terms"
+                >I accept the <a href="/en/terms">Terms and Conditions</a> and have read the
+                <a href="/en/privacy">Privacy Notice</a>.</label
+              >
+              <p class="field-error" id="accepted-terms-error" data-error-for="acceptedTerms"></p>
+            </div>
+            <p class="privacy-notice" id="privacy-notice">
+              Sergio Elias Arce Roldan (Boleo 50, Felipe Pescador, Cuauhtémoc, Mexico City, Mexico)
+              processes your user name, your password hash, your public keys, your rooms and your
+              messages' metadata (never their content, which is encrypted) only to provide the
+              service and protect it from abuse; we do not use them for advertising. To limit their
+              use or exercise your ARCO rights, write to privacy@komwasai.sergio-arce.me. Read the
+              full <a href="/en/privacy">Privacy Notice</a>.
+            </p>
             <p class="form-message" role="alert" data-form-message></p>
             <button class="button-primary" type="submit">Create account</button>
           </fieldset>

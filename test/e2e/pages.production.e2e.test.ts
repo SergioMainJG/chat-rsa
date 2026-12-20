@@ -103,6 +103,8 @@ describe('search engine links', () => {
     ['/es', '/es', '/en', '/'],
     ['/en/sign-in', '/en/sign-in', '/es/sign-in', '/sign-in'],
     ['/es/sign-up', '/es/sign-up', '/en/sign-up', '/sign-up'],
+    ['/en/privacy', '/en/privacy', '/es/privacy', '/privacy'],
+    ['/es/terms', '/es/terms', '/en/terms', '/terms'],
   ])('%s names its canonical URL and every locale, absolute', async (path, canonical, other, unprefixed) => {
     const response = await get(path, { 'accept-encoding': 'identity' });
     const html = await response.text();

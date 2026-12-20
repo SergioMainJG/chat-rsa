@@ -31,6 +31,7 @@ let rejectingInserts: ReservedSQL;
 const newUser = {
   name: UserName.restore(`fault${crypto.randomUUID().replaceAll('-', '')}`),
   passwordHash: PasswordHash.restore('hash'),
+  termsVersion: '2026-12-18',
 };
 
 beforeAll(async () => {
@@ -46,7 +47,9 @@ beforeAll(async () => {
     `CREATE TABLE "${rejectingSchema}".users (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       name TEXT NOT NULL UNIQUE CHECK (false),
-      password TEXT NOT NULL
+      password TEXT NOT NULL,
+      terms_version TEXT,
+      terms_accepted_at TIMESTAMPTZ
     )`,
   );
   rejectingInserts = await sql.reserve();
@@ -120,7 +123,7 @@ describe('POST /api/auth/sign-up when the database fails', () => {
 
     try {
       const response = await fetch(new URL('/api/auth/sign-up', server.url), {
-        body: JSON.stringify({ name: newUser.name.value, password: STRONG_PASSWORD }),
+        body: JSON.stringify({ acceptedTerms: true, name: newUser.name.value, password: STRONG_PASSWORD }),
         headers: { 'content-type': 'application/json' },
         method: 'POST',
       });

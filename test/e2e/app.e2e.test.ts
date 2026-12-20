@@ -97,7 +97,7 @@ describe('application over HTTP', () => {
 
 describe('auth over HTTP', () => {
   test('POST /api/auth/sign-up creates the user, returns {user} only and sets the session cookies', async () => {
-    const response = await post('/api/auth/sign-up', { name, password });
+    const response = await post('/api/auth/sign-up', { acceptedTerms: true, name, password });
     const body: AuthResponse = await response.json();
 
     expect(response.status).toBe(201);
@@ -118,7 +118,7 @@ describe('auth over HTTP', () => {
   });
 
   test('POST /api/auth/sign-up rejects a taken name with 409', async () => {
-    const response = await post('/api/auth/sign-up', { name, password });
+    const response = await post('/api/auth/sign-up', { acceptedTerms: true, name, password });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({

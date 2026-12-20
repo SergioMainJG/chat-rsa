@@ -36,7 +36,7 @@ describe('POST /api/auth/sign-up with a password derived from the name', () => {
     expect(zxcvbn.check(password).score).toBeGreaterThanOrEqual(MIN_PASSWORD_SCORE);
     expect(zxcvbn.check(password, [name]).score).toBeLessThan(MIN_PASSWORD_SCORE);
 
-    const response = await app.post(path, { name, password });
+    const response = await app.post(path, { acceptedTerms: true, name, password });
     const payload: ErrorResponse = await response.json();
 
     expect(response.status).toBe(400);
@@ -58,7 +58,7 @@ test('the same strong password is accepted for a user whose name it does not con
   const owner = app.freshName('owner');
   const other = app.freshName('other');
 
-  const response = await app.post('/api/auth/sign-up', { name: other, password: owner });
+  const response = await app.post('/api/auth/sign-up', { acceptedTerms: true, name: other, password: owner });
 
   expect(response.status).toBe(201);
 });

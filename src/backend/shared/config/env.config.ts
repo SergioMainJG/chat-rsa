@@ -3,8 +3,16 @@ import type { BucketPolicy } from '../domain/token-bucket.ts';
 export type AppConfig = {
   /** Origins allowed on unsafe requests and on cookie-authenticated `/ws` upgrades (CSRF). */
   readonly appOrigins: readonly string[];
+  /** Optional Axiom ingest configuration for shipping structured production logs. */
+  readonly axiom?: {
+    readonly dataset: string;
+    readonly endpoint?: string;
+    readonly token: string;
+  };
   readonly cacheUrl: string;
   readonly databaseUrl: string;
+  /** Direct (non-pooled) Postgres URL used for schema migrations when provided (e.g. Neon). */
+  readonly databaseUrlUnpooled?: string;
   readonly jwtSecret: string;
   readonly port: number;
   /**
@@ -30,14 +38,19 @@ const TEST_ONLY_JWT_SECRET = 'test-only-jwt-secret-never-use-it-outside-bun-test
 const SEVEN_DAYS_SECONDS = 604_800;
 
 /** Where the server listens and what it connects to; tools that sign no tokens need only this. */
-export type ConnectionConfig = Pick<AppConfig, 'cacheUrl' | 'databaseUrl' | 'port'>;
+export type ConnectionConfig = Pick<
+  AppConfig,
+  'cacheUrl' | 'databaseUrl' | 'databaseUrlUnpooled' | 'port'
+>;
 
 export function loadConfig(env: Env = Bun.env): AppConfig {
   const connection = loadConnectionConfig(env);
   const { port } = connection;
+  const axiom = axiomConfigOf(env);
   return {
     ...connection,
     appOrigins: list(env.APP_ORIGINS) ?? [`http://localhost:${port}`, `http://127.0.0.1:${port}`],
+    ...(axiom ? { axiom } : {}),
     jwtSecret: jwtSecretOf(env),
     rateLimit: {
       ip: {
@@ -59,11 +72,23 @@ export function loadConfig(env: Env = Bun.env): AppConfig {
 }
 
 export function loadConnectionConfig(env: Env = Bun.env): ConnectionConfig {
+  const unpooled = env.DATABASE_URL_UNPOOLED?.trim();
   return {
     cacheUrl: env.VALKEY_URL ?? 'redis://localhost:6380',
     databaseUrl: env.DATABASE_URL ?? 'postgres://chat:chat@localhost:5433/chat',
+    ...(unpooled ? { databaseUrlUnpooled: unpooled } : {}),
     port: Number(env.PORT ?? 3000),
   };
+}
+
+function axiomConfigOf(env: Env): AppConfig['axiom'] {
+  const token = env.AXIOM_TOKEN?.trim();
+  const dataset = env.AXIOM_DATASET?.trim();
+  if (!token || !dataset) {
+    return undefined;
+  }
+  const endpoint = env.AXIOM_ENDPOINT?.trim();
+  return { dataset, ...(endpoint ? { endpoint } : {}), token };
 }
 
 /** There is no development default: a guessable secret lets anyone sign tokens. */

@@ -17,13 +17,15 @@ export const LOCALE_QUERY = 'lang';
 export const PAGE_PATHS = {
   chat: '/chat',
   home: '',
+  privacy: '/privacy',
   'sign-in': '/sign-in',
   'sign-up': '/sign-up',
+  terms: '/terms',
 } as const;
 
 export type Page = keyof typeof PAGE_PATHS;
 
-export const PAGES: readonly Page[] = ['home', 'sign-in', 'sign-up', 'chat'];
+export const PAGES: readonly Page[] = ['home', 'sign-in', 'sign-up', 'chat', 'privacy', 'terms'];
 
 export function isLocale(value: unknown): value is Locale {
   return LOCALES.some((locale) => locale === value);

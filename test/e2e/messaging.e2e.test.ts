@@ -153,7 +153,7 @@ async function signUp(prefix: string): Promise<Member> {
   const name = `${prefix}${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
   createdUsers.push(name);
   const response = await api(null, '/api/auth/sign-up', {
-    body: JSON.stringify({ name, password: PASSWORD }),
+    body: JSON.stringify({ acceptedTerms: true, name, password: PASSWORD }),
     method: 'POST',
   });
   const body: { user: { id: number } } = await response.json();

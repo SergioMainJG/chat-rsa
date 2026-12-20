@@ -24,7 +24,11 @@ afterAll(async () => {
 
 describe('PostgresUserDatasource', () => {
   test('creates a user and finds it by name', async () => {
-    const created = await datasource.create({ name, passwordHash: PasswordHash.restore('hash') });
+    const created = await datasource.create({
+      name,
+      passwordHash: PasswordHash.restore('hash'),
+      termsVersion: '2026-12-18',
+    });
     const found = await datasource.findByName(name);
 
     expect(Number.isInteger(created.id)).toBe(true);
@@ -33,8 +37,21 @@ describe('PostgresUserDatasource', () => {
     expect(found?.passwordHash).toBe(PasswordHash.restore('hash'));
   });
 
+  test('records the accepted terms version and when it was accepted', async () => {
+    const [row] = await sql<Array<{ accepted_recently: boolean; terms_version: string }>>`
+      SELECT terms_version, terms_accepted_at > now() - interval '1 minute' AS accepted_recently
+      FROM users WHERE name = ${name.value}
+    `;
+
+    expect(row).toEqual({ accepted_recently: true, terms_version: '2026-12-18' });
+  });
+
   test('throws ConflictError on a duplicate name', async () => {
-    const duplicate = datasource.create({ name, passwordHash: PasswordHash.restore('other') });
+    const duplicate = datasource.create({
+      name,
+      passwordHash: PasswordHash.restore('other'),
+      termsVersion: '2026-12-18',
+    });
 
     const error: unknown = await duplicate.catch((caught: unknown) => caught);
 

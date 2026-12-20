@@ -309,7 +309,7 @@ export function setup(): SetupData {
 
 function signUp(name: string): User {
   const created = api('POST', '/api/auth/sign-up', {
-    body: { name, password: PASSWORD },
+    body: { acceptedTerms: true, name, password: PASSWORD },
     expected: [201, 409],
   });
   const session =

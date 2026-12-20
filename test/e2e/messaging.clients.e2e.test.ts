@@ -129,7 +129,8 @@ function keepCookies(jar: Map<string, string>, response: Response): void {
 /** A browser's same-origin request: the jar's cookies and the page's Origin go with it. */
 async function authenticate(path: string, device: Pick<Device, 'cookies' | 'name'>): Promise<void> {
   const response = await browserFetch(device.cookies, path, {
-    body: JSON.stringify({ name: device.name, password: PASSWORD }),
+    // Sign-up needs the terms accepted; sign-in ignores the field.
+    body: JSON.stringify({ acceptedTerms: true, name: device.name, password: PASSWORD }),
     headers: { 'content-type': 'application/json' },
     method: 'POST',
   });

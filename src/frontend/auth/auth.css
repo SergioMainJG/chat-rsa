@@ -102,6 +102,54 @@
   line-height: 1.45;
 }
 
+/* Sign-up terms acceptance: the checkbox beside its label, the error under both. */
+.field-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-3);
+  row-gap: var(--space-2);
+}
+
+.field-check input {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--color-accent);
+}
+
+.field-check input:user-invalid {
+  outline: 2px solid var(--color-danger-on-surface);
+  outline-offset: 2px;
+}
+
+.field-check label {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.field-check a {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.field-check .field-error {
+  grid-column: 2;
+}
+
+/* The short privacy notice (LFPDPPP) above the sign-up button; the full one is linked. */
+.privacy-notice {
+  color: var(--color-on-surface-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.privacy-notice a {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
 .field-hint {
   color: var(--color-on-surface-muted);
 }

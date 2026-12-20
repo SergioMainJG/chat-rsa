@@ -19,7 +19,11 @@ let knownName: string;
 beforeAll(async () => {
   app = await startAuthServer();
   knownName = app.freshName('known');
-  const signUp = await app.post('/api/auth/sign-up', { name: knownName, password: STRONG_PASSWORD });
+  const signUp = await app.post('/api/auth/sign-up', {
+    acceptedTerms: true,
+    name: knownName,
+    password: STRONG_PASSWORD,
+  });
   expect(signUp.status).toBe(201);
 });
 
