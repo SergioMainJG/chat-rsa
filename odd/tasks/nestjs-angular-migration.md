@@ -38,19 +38,20 @@ Objective: record the architectural and sequencing decisions before starting the
 
 ## Tasks
 
-| ID  | Specs  | Route   | Status                                                                                                                | Commit |
-| --- | ------ | ------- | --------------------------------------------------------------------------------------------------------------------- | ------ |
-| T1  | S1–S4  | inline  | done                                                                                                                  | —      |
-| T2a | S3, S8 | inline  | pending (Bun workspaces + `packages/contracts`, `src/shared` re-exports)                                              | —      |
-| T2b | S5, S6 | inline  | pending (`apps/api` NestJS 12.7.3 scaffold: Arktype config, health, serve-static `/api` exclude)                      | —      |
-| T2c | S5, S6 | inline  | pending (`apps/web` Angular 22.3.4 zoneless scaffold, Tailwind v4 + daisyUI CSS-first, built into the API's `public`) | —      |
-| T2d | S5     | inline  | pending (docs: `MIGRATION_STATUS.md`, `CLAUDE.md` commands)                                                           | —      |
-| T3  | S2     | pending | pending (vertical slice 1: infra, security headers, i18n, public/legal)                                               | —      |
-| T4  | S2     | pending | pending (vertical slice 2: auth module + Angular auth views/guards)                                                   | —      |
-| T5  | S2, S4 | pending | pending (vertical slice 3: messaging REST/WS + Angular chat + ported crypto)                                          | —      |
+| ID  | Specs  | Route   | Status                                                                                                             | Commit |
+| --- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------ | ------ |
+| T1  | S1–S4  | inline  | done                                                                                                               | —      |
+| T2a | S3, S8 | inline  | done (Bun workspaces + `packages/contracts`, `src/shared` re-exports)                                              | —      |
+| T2b | S5, S6 | inline  | done (`apps/api` NestJS 12.7.3 scaffold: Arktype config, health, serve-static `/api` exclude)                      | —      |
+| T2c | S5, S6 | inline  | done (`apps/web` Angular 22.3.4 zoneless scaffold, Tailwind v4 + daisyUI CSS-first, built into the API's `public`) | —      |
+| T2d | S5     | inline  | done (docs: `MIGRATION_STATUS.md`, `CLAUDE.md` commands)                                                           | —      |
+| T3  | S2     | pending | pending (vertical slice 1: infra, security headers, i18n, public/legal)                                            | —      |
+| T4  | S2     | pending | pending (vertical slice 2: auth module + Angular auth views/guards)                                                | —      |
+| T5  | S2, S4 | pending | pending (vertical slice 3: messaging REST/WS + Angular chat + ported crypto)                                       | —      |
 
 ## Log
 
 - **L1 (2026-12-20, owner's decision):** Approved recording the migration decision with NestJS (over Elysia), migrating both backend (NestJS) and frontend (Angular), and keeping `src/shared/contracts/` as the single wire contract ("Si, hazlo (ambos)"). Pre-migration breaking point in `ROADMAP.md` is now complete on `main` (`2188163`).
 - **L2 (owner's request, verbatim):** "Empieza la migración en una nueva rama, usa como guía especifica. Si te quedas sin tokens, escribe el progreso en un archivo MIGRATION_STATUS.md" (guide: `migration_specification.md`).
 - **L3 (owner's decisions):** Runtime "Node 26 para Nest y Angular; Bun solo como package manager"; WebSocket "socket.io, como la guía (cambia el contrato)"; Layout "Workspaces: apps/api, apps/web, packages/contracts"; pending main changes "Commitearlos como primer commit docs de la rama" → `92cab89` on `feat/nestjs-angular-migration` (slice boundary: docs only, 1297 lines of owner-authored docs).
+- **L4 (evidence):** T2a–T2c verified with `bun run verify` (old app 874 unit tests, api 8 unit + 3 e2e, web 2), a manual `node dist/main.js` run (`/api/health` 200, `/api/nope` JSON 404, `/` index.html, `PORT=abc` fails fast) and `podman build` of the unchanged Bun image after each step. Slice boundary: one commit per task.
