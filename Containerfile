@@ -12,6 +12,7 @@ ARG BUN_VERSION=1.4.4
 FROM docker.io/oven/bun:${BUN_VERSION}-alpine AS deps
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
 RUN bun install --frozen-lockfile --production --ignore-scripts
 
 # --- Runtime -----------------------------------------------------------------------------------
@@ -26,6 +27,7 @@ COPY --chown=bun:bun package.json bunfig.toml tsconfig.json ./
 COPY --chown=bun:bun sql ./sql
 COPY --chown=bun:bun public ./public
 COPY --chown=bun:bun src ./src
+COPY --chown=bun:bun packages/contracts/src ./packages/contracts/src
 
 # The upstream image ships an unprivileged `bun` user; nothing here needs root.
 USER bun
