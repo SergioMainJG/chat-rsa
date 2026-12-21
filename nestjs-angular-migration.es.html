@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('komwasai-roadmap-color-scheme') ?? 'light dark';
+      } catch {
+        // Ignore storage restrictions; CSS falls back to system preference.
+      }
+    </script>
+    <title>Decisión de Migración — NestJS + Angular (Komwasai)</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+
+        &:has(> head > meta[name='color-scheme'][content='dark']) {
+          color-scheme: dark;
+        }
+        &:has(> head > meta[name='color-scheme'][content='light']) {
+          color-scheme: light;
+        }
+
+        --bg: light-dark(#f8f7f4, #111317);
+        --surface: light-dark(#ffffff, #181c22);
+        --surface-muted: light-dark(#f1f0eb, #1f252e);
+        --border: light-dark(#dfdcd4, #2d3542);
+        --border-strong: light-dark(#c6c1b6, #3f4a5c);
+        --text: light-dark(#1a1d21, #e8ecf2);
+        --text-muted: light-dark(#4e5663, #9aa4b5);
+        --accent: light-dark(#1d4ed8, #60a5fa);
+        --accent-soft: light-dark(#eff6ff, #172554);
+        --ok: light-dark(#15803d, #4ade80);
+        --ok-soft: light-dark(#f0fdf4, #052e16);
+        --warn: light-dark(#b45309, #fbbf24);
+        --warn-soft: light-dark(#fffbeb, #451a03);
+        --purple: light-dark(#6d28d9, #c084fc);
+        --purple-soft: light-dark(#f5f3ff, #2e1065);
+        --code-bg: light-dark(#f1efe9, #222834);
+        --shadow: light-dark(0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 4px rgba(0, 0, 0, 0.35));
+        --radius: 12px;
+        --radius-sm: 8px;
+        --font-sans:
+          system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        --font-mono:
+          ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 1rem;
+        line-height: 1.68;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .skip-link {
+        position: absolute;
+        inset-inline-start: 1rem;
+        inset-block-start: -4rem;
+        background: var(--accent);
+        color: #ffffff;
+        padding: 0.6rem 1rem;
+        border-radius: var(--radius-sm);
+        text-decoration: none;
+        font-weight: 600;
+        z-index: 100;
+
+        &:focus {
+          inset-block-start: 1rem;
+        }
+      }
+
+      .topbar {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 30;
+        background: color-mix(in srgb, var(--surface) 88%, transparent);
+        backdrop-filter: blur(10px);
+        border-block-end: 1px solid var(--border);
+      }
+
+      .topbar-inner {
+        max-width: 1200px;
+        margin-inline: auto;
+        padding: 0.75rem 1.25rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .brand-tag {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        background: var(--purple-soft);
+        color: var(--purple);
+        border: 1px solid color-mix(in srgb, var(--purple) 25%, transparent);
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        appearance: none;
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 0.42rem 0.8rem;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease;
+
+        &:hover {
+          background: var(--surface-muted);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--accent);
+          outline-offset: 2px;
+        }
+      }
+
+      .theme-toggle .label-light {
+        display: none;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not(:has(> head > meta[name='color-scheme'][content='light']))
+          .theme-toggle
+          .label-dark {
+          display: none;
+        }
+        :root:not(:has(> head > meta[name='color-scheme'][content='light']))
+          .theme-toggle
+          .label-light {
+          display: inline;
+        }
+      }
+
+      :root:has(> head > meta[name='color-scheme'][content='dark']) .theme-toggle .label-dark {
+        display: none;
+      }
+
+      :root:has(> head > meta[name='color-scheme'][content='dark']) .theme-toggle .label-light {
+        display: inline;
+      }
+
+      .layout {
+        max-width: 1200px;
+        margin-inline: auto;
+        padding: 1.75rem 1.25rem 4rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+        align-items: start;
+      }
+
+      @media (min-width: 1024px) {
+        .layout {
+          grid-template-columns: 260px minmax(0, 1fr);
+          gap: 2.5rem;
+        }
+      }
+
+      .toc {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.1rem 1.15rem;
+        box-shadow: var(--shadow);
+      }
+
+      @media (min-width: 1024px) {
+        .toc {
+          position: sticky;
+          inset-block-start: 4.5rem;
+        }
+      }
+
+      .toc-title {
+        margin: 0 0 0.75rem;
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+      }
+
+      .toc ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.25rem;
+      }
+
+      .toc a {
+        display: block;
+        padding: 0.32rem 0.55rem;
+        border-radius: 6px;
+        color: var(--text-muted);
+        text-decoration: none;
+        font-size: 0.9rem;
+
+        &:hover {
+          background: var(--surface-muted);
+          color: var(--text);
+        }
+      }
+
+      .hero {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.75rem 1.85rem;
+        box-shadow: var(--shadow);
+        margin-block-end: 2rem;
+      }
+
+      .hero h1 {
+        margin: 0 0 0.75rem;
+        font-size: clamp(1.6rem, 2.5vw, 2.15rem);
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+
+      .hero p {
+        margin: 0 0 0.9rem;
+        color: var(--text-muted);
+      }
+
+      .hero p:last-of-type {
+        margin-block-end: 0;
+      }
+
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+        gap: 0.85rem;
+        margin-block-start: 1.25rem;
+      }
+
+      .kpi {
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.85rem 1rem;
+      }
+
+      .kpi-value {
+        display: block;
+        font-weight: 700;
+        font-size: 1.08rem;
+        color: var(--text);
+      }
+
+      .kpi-label {
+        display: block;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        margin-block-start: 0.2rem;
+      }
+
+      .section {
+        margin-block-end: 2.25rem;
+        scroll-margin-top: 5rem;
+      }
+
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem;
+        margin-block-end: 0.75rem;
+      }
+
+      .section-header h2 {
+        margin: 0;
+        font-size: 1.38rem;
+        letter-spacing: -0.015em;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.35rem 1.5rem;
+        box-shadow: var(--shadow);
+      }
+
+      .card p {
+        margin: 0 0 0.8rem;
+      }
+
+      .card ul,
+      .card ol {
+        margin: 0 0 0.85rem;
+        padding-inline-start: 1.35rem;
+      }
+
+      .card li {
+        margin-block-end: 0.45rem;
+      }
+
+      .card li:last-child,
+      .card p:last-child,
+      .card ul:last-child,
+      .card ol:last-child {
+        margin-block-end: 0;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 1rem;
+      }
+
+      .slice-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.2rem 1.35rem;
+        box-shadow: var(--shadow);
+      }
+
+      .slice-card h3 {
+        margin: 0 0 0.5rem;
+        font-size: 1.05rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .slice-card p {
+        margin: 0;
+        font-size: 0.94rem;
+        color: var(--text-muted);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        font-size: 0.76rem;
+        font-weight: 700;
+        padding: 0.18rem 0.6rem;
+        border-radius: 999px;
+        letter-spacing: 0.01em;
+      }
+
+      .badge-ok {
+        background: var(--ok-soft);
+        color: var(--ok);
+      }
+
+      .badge-accent {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .badge-purple {
+        background: var(--purple-soft);
+        color: var(--purple);
+      }
+
+      .badge-warn {
+        background: var(--warn-soft);
+        color: var(--warn);
+      }
+
+      .callout {
+        border-radius: var(--radius-sm);
+        padding: 0.9rem 1.05rem;
+        margin-block-start: 1rem;
+        font-size: 0.94rem;
+        background: var(--ok-soft);
+        border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.86em;
+        background: var(--code-bg);
+        padding: 0.12em 0.38em;
+        border-radius: 5px;
+        word-break: break-word;
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.9rem;
+      }
+
+      th,
+      td {
+        text-align: start;
+        padding: 0.7rem 0.85rem;
+        border-block-end: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--surface-muted);
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+      }
+
+      tr:last-child td {
+        border-block-end: 0;
+      }
+
+      footer {
+        margin-block-start: 3rem;
+        padding-block-start: 1.25rem;
+        border-block-start: 1px solid var(--border);
+        color: var(--text-muted);
+        font-size: 0.86rem;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#contenido">Saltar al contenido principal</a>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span>Komwasai</span>
+          <span class="brand-tag">MIGRACIÓN NESTJS + ANGULAR</span>
+        </div>
+        <div class="topbar-actions">
+          <a class="btn" href="./roadmap.es.html">← Ver Hoja de Ruta</a>
+          <button type="button" class="btn theme-toggle" id="theme-toggle-btn">
+            <span class="label-dark">Modo oscuro</span>
+            <span class="label-light">Modo claro</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="toc" aria-label="Tabla de contenidos">
+        <p class="toc-title">Contenido</p>
+        <ol>
+          <li><a href="#resumen">Resumen y línea base</a></li>
+          <li><a href="#s1-backend">S1 — NestJS vs. Elysia</a></li>
+          <li><a href="#s2-orden">S2 — Orden de migración (Ambos)</a></li>
+          <li><a href="#s3-contratos">S3 — Contrato único de red</a></li>
+          <li><a href="#s4-cripto">S4 — Portabilidad cripto E2EE</a></li>
+          <li><a href="#tareas">Plan de tareas (T1–T5)</a></li>
+          <li><a href="#log">Registro de decisión</a></li>
+        </ol>
+      </nav>
+
+      <main id="contenido">
+        <section class="hero" id="resumen" aria-labelledby="titulo-principal">
+          <h1 id="titulo-principal">Decisión de Migración: NestJS + Angular</h1>
+          <p>
+            Versión en español de <code>odd/tasks/nestjs-angular-migration.md</code>. Registra las
+            decisiones de arquitectura y secuencia antes de iniciar la migración desde Bun +
+            TypeScript vanilla hacia <strong>NestJS</strong> (backend) y <strong>Angular</strong>
+            (frontend).
+          </p>
+          <p>
+            <strong>Línea base:</strong> rama <code>main</code> en el commit
+            <code>2188163</code> (PR #14), con todos los parches de seguridad E2EE previos a la
+            migración (<code>F-01</code>..<code>F-05</code>, <code>F-09</code>, <code>F-10</code>,
+            <code>F-15</code>..<code>F-27</code>) cerrados, verificados y en verde.
+          </p>
+
+          <div class="kpi-grid" aria-label="Decisiones clave">
+            <div class="kpi">
+              <span class="kpi-value">NestJS</span>
+              <span class="kpi-label">Backend elegido sobre Elysia</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">Angular</span>
+              <span class="kpi-label">Frontend con cripto E2EE portátil</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">Ambos (3 slices)</span>
+              <span class="kpi-label">Migración coordinada por feature vertical</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">1 contrato</span>
+              <span class="kpi-label"><code>src/shared/contracts/</code> compartido</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="s1-backend" aria-labelledby="h-s1">
+          <div class="section-header">
+            <h2 id="h-s1">S1 — Elección de framework backend (NestJS vs. Elysia)</h2>
+            <span class="badge badge-ok">Elegido: NestJS</span>
+          </div>
+          <div class="card">
+            <ul>
+              <li>
+                <strong>Encaje directo con Screaming + Clean Architecture:</strong> NestJS ofrece
+                primitivas first-party probadas para módulos, inyección de dependencias, guards,
+                pipes, filtros de excepciones, WebSockets, OpenAPI, configuración y testing
+                (<code>@nestjs/testing</code>) que calzan sobre las capas actuales (<code
+                  >domain</code
+                >
+                → <code>application</code> → <code>infrastructure</code> →
+                <code>presentation</code>) sin acoplar el dominio ni los casos de uso al framework.
+              </li>
+              <li>
+                <strong>Por qué no Elysia:</strong> Elysia está fuertemente acoplado a convenciones
+                de routing/plugins propias de Bun y tiene un ecosistema más pequeño para patrones
+                maduros de autenticación, validación y WebSockets.
+              </li>
+              <li>
+                <strong>Cero reescritura del dominio:</strong> las capas <code>domain/</code> y
+                <code>application/</code> del backend siguen siendo TypeScript puro y se conectan
+                detrás de módulos, controllers y gateways de NestJS mediante tokens de DI.
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section" id="s2-orden" aria-labelledby="h-s2">
+          <div class="section-header">
+            <h2 id="h-s2">S2 — Orden de migración: Ambos (slices verticales)</h2>
+            <span class="badge badge-purple">Backend + Frontend coordinados</span>
+          </div>
+          <div class="card">
+            <p>
+              Se migran <strong>ambos lados de forma coordinada</strong> por cortes verticales de
+              funcionalidad, manteniendo intacto el contrato de red para que las suites actuales de
+              integración, e2e y k6 sigan sirviendo como oráculo de regresión durante todo el
+              proceso.
+            </p>
+            <div class="grid-2" style="margin-block-start: 1rem">
+              <article class="slice-card">
+                <h3><span class="badge badge-accent">Paso 0</span> Base del workspace</h3>
+                <p>
+                  Configurar la estructura del proyecto para que NestJS y Angular compilen, pasen
+                  lint y ejecuten tests consumiendo el paquete/directorio compartido de contratos.
+                </p>
+              </article>
+              <article class="slice-card">
+                <h3>
+                  <span class="badge badge-accent">Slice 1</span> Infra, i18n y páginas públicas
+                </h3>
+                <p>
+                  Configuración, healthchecks, headers de seguridad (<code>SECURITY_HEADERS</code>,
+                  CSP), ruteo por idioma (<code>/es</code>, <code>/en</code>) y páginas públicas y
+                  legales.
+                </p>
+              </article>
+              <article class="slice-card">
+                <h3><span class="badge badge-accent">Slice 2</span> Autenticación</h3>
+                <p>
+                  <code>sign-up</code>, <code>sign-in</code>, <code>refresh</code>,
+                  <code>sign-out</code>, cookies <code>HttpOnly</code>, revocación de sesiones en
+                  Valkey, worker de fuerza de contraseña (<code>F-09</code>), rate limits y guards
+                  en Angular.
+                </p>
+              </article>
+              <article class="slice-card">
+                <h3><span class="badge badge-accent">Slice 3</span> Mensajería E2EE y Chat</h3>
+                <p>
+                  Endpoints REST de salas/llaves, gateway WebSocket <code>/ws</code> y UI de chat en
+                  Angular envolviendo los módulos criptográficos portables sin reescribir su núcleo.
+                </p>
+              </article>
+            </div>
+            <div class="callout">
+              <strong>Mejoras diferidas a NestJS + Angular:</strong> los hallazgos de seguridad
+              post-corte (<code>F-06</code> safety numbers, <code>F-11</code> invitaciones y
+              consentimiento de salas, <code>F-12</code> normalización NFKC de usuarios,
+              <code>F-08</code> caché local cifrada, leads <code>N-01</code>..<code>N-03</code> y
+              Fase 0 legal / ARCO) se construyen directamente sobre el stack nuevo.
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="s3-contratos" aria-labelledby="h-s3">
+          <div class="section-header">
+            <h2 id="h-s3">S3 — Contrato único de red (<code>src/shared/contracts/</code>)</h2>
+            <span class="badge badge-accent">Fuente única de verdad</span>
+          </div>
+          <div class="card">
+            <p>
+              <code>src/shared/contracts/</code> permanece como el único contrato HTTP y WebSocket
+              compartido entre NestJS y Angular:
+            </p>
+            <ul>
+              <li><code>src/shared/contracts/auth.contract.ts</code></li>
+              <li><code>src/shared/contracts/error.contract.ts</code></li>
+              <li><code>src/shared/contracts/messaging.contract.ts</code></li>
+              <li><code>src/shared/contracts/messaging.socket.contract.ts</code></li>
+              <li>
+                <code>src/shared/i18n/i18n.locale.ts</code> — compartido para negociación de idioma
+                y prefijos de ruta (<code>/es</code>, <code>/en</code>).
+              </li>
+            </ul>
+            <p>
+              Ni los DTOs de NestJS ni los servicios de Angular duplican tipos de red por su cuenta:
+              ambos consumen y validan contra <code>src/shared/contracts/</code>. Cualquier cambio
+              de contrato actualiza primero esa carpeta y se verifica con el typecheck de ambos
+              lados en el mismo cambio.
+            </p>
+          </div>
+        </section>
+
+        <section class="section" id="s4-cripto" aria-labelledby="h-s4">
+          <div class="section-header">
+            <h2 id="h-s4">S4 — Portabilidad del núcleo criptográfico cliente</h2>
+            <span class="badge badge-ok">Cero dependencias de DOM / HTTP</span>
+          </div>
+          <div class="card">
+            <p>
+              Los módulos <code>src/frontend/messaging/crypto/</code> (Web Crypto X25519 + Ed25519 +
+              ratchet HKDF-SHA256 + AES-256-GCM + <code>KeyStore</code> IndexedDB v4) y
+              <code>src/frontend/messaging/application/</code> (<code>EpochKeeper</code>,
+              <code>EnvelopeCache</code>, núcleo de <code>ChatController</code>) no dependen del DOM
+              ni de librerías HTTP específicas.
+            </p>
+            <p>
+              Se trasladan tal cual detrás de servicios de Angular, conservando intacta toda la
+              suite de tests unitarios y las garantías de seguridad ya auditadas.
+            </p>
+          </div>
+        </section>
+
+        <section class="section" id="tareas" aria-labelledby="h-tareas">
+          <div class="section-header">
+            <h2 id="h-tareas">Plan de tareas</h2>
+            <span class="badge badge-warn">Listo para arrancar T2</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Specs</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Alcance</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>T1</code></td>
+                  <td><code>S1–S4</code></td>
+                  <td><span class="badge badge-ok">Hecho</span></td>
+                  <td>
+                    Documento de decisión de migración registrado y corte pre-migración cerrado.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>T2</code></td>
+                  <td><code>S2–S3</code></td>
+                  <td><span class="badge badge-warn">Pendiente</span></td>
+                  <td>Scaffold del workspace NestJS + Angular + contratos compartidos.</td>
+                </tr>
+                <tr>
+                  <td><code>T3</code></td>
+                  <td><code>S2</code></td>
+                  <td><span class="badge badge-warn">Pendiente</span></td>
+                  <td>
+                    Slice vertical 1: infra, headers de seguridad, i18n y páginas públicas/legales.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>T4</code></td>
+                  <td><code>S2</code></td>
+                  <td><span class="badge badge-warn">Pendiente</span></td>
+                  <td>Slice vertical 2: módulo Auth en NestJS + vistas y guards en Angular.</td>
+                </tr>
+                <tr>
+                  <td><code>T5</code></td>
+                  <td><code>S2, S4</code></td>
+                  <td><span class="badge badge-warn">Pendiente</span></td>
+                  <td>Slice vertical 3: Messaging REST/WS + chat Angular + cripto portada.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section" id="log" aria-labelledby="h-log">
+          <div class="section-header">
+            <h2 id="h-log">Registro de decisión</h2>
+          </div>
+          <div class="card">
+            <p>
+              <strong>L1 (2026-12-20, decisión del dueño):</strong> Aprobado registrar la decisión
+              de migración con <strong>NestJS</strong> (sobre Elysia), migrando
+              <strong>ambos</strong> lados (backend NestJS y frontend Angular) y manteniendo
+              <code>src/shared/contracts/</code> como contrato único de red. El punto de quiebre
+              previo a la migración en <code>ROADMAP.md</code> queda 100% completo sobre
+              <code>main</code> (<code>2188163</code>).
+            </p>
+          </div>
+        </section>
+
+        <footer>
+          Documento de lectura local generado a partir de
+          <code>odd/tasks/nestjs-angular-migration.md</code> (Komwasai / <code>chat-rsa</code>).
+        </footer>
+      </main>
+    </div>
+
+    <script>
+      const STORAGE_KEY = 'komwasai-roadmap-color-scheme';
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const themeBtn = document.getElementById('theme-toggle-btn');
+
+      function systemScheme() {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+
+      function applyScheme(value) {
+        if (!meta) return;
+        meta.content = value ?? 'light dark';
+      }
+
+      function readStoredScheme() {
+        try {
+          const val = localStorage.getItem(STORAGE_KEY);
+          return val === 'light' || val === 'dark' ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          const stored = readStoredScheme();
+          const rendered = stored ?? systemScheme();
+          const target = rendered === 'dark' ? 'light' : 'dark';
+          const sys = systemScheme();
+
+          if (target === sys) {
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+            } catch {
+              // Ignore storage restrictions.
+            }
+            applyScheme(null);
+          } else {
+            try {
+              localStorage.setItem(STORAGE_KEY, target);
+            } catch {
+              // Ignore storage restrictions.
+            }
+            applyScheme(target);
+          }
+        });
+      }
+
+      window.addEventListener('storage', (event) => {
+        if (event.key === STORAGE_KEY) {
+          applyScheme(event.newValue);
+        }
+      });
+    </script>
+  </body>
+</html>
