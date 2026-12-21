@@ -43,3 +43,7 @@ apps/api/public/
 
 # Angular CLI cache
 .angular/
+
+# Playwright artifacts
+playwright-report/
+test-results/
