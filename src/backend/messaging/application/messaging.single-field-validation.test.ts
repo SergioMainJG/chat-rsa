@@ -46,6 +46,7 @@ function envelope(recipientId: unknown, overrides: Record<string, unknown> = {})
     ephemeralPublicKey: zeros(32),
     iv: zeros(12),
     recipientId,
+    signature: zeros(64),
     ...overrides,
   };
 }
@@ -77,6 +78,7 @@ async function validSend(): Promise<Record<string, unknown>> {
     iv: zeros(12),
     keyEpoch: room.keyEpoch,
     roomId: room.id,
+    signature: zeros(64),
   };
 }
 

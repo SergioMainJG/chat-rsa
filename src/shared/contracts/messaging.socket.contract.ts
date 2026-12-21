@@ -34,6 +34,7 @@ export type ClientFrame =
       readonly idempotencyKey: string;
       readonly keyEpoch: number;
       readonly roomId: string;
+      readonly signature: string;
       readonly type: 'message.send';
     })
   | {

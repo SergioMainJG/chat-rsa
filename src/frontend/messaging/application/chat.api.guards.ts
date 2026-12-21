@@ -34,7 +34,12 @@ export function isHistoryPage(value: unknown): value is HistoryPage {
 }
 
 export function isIdentityKeyView(value: unknown): value is IdentityKeyView {
-  return isRecord(value) && isNonEmptyString(value.publicKey) && Number.isInteger(value.userId);
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.publicKey) &&
+    (value.signingPublicKey === null || isNonEmptyString(value.signingPublicKey)) &&
+    Number.isInteger(value.userId)
+  );
 }
 
 export function isMessageView(value: unknown): value is MessageView {
@@ -46,7 +51,8 @@ export function isMessageView(value: unknown): value is MessageView {
     isNonEmptyString(value.idempotencyKey) &&
     Number.isInteger(value.keyEpoch) &&
     isNonEmptyString(value.roomId) &&
-    Number.isInteger(value.senderId)
+    Number.isInteger(value.senderId) &&
+    typeof value.signature === 'string'
   );
 }
 
@@ -85,7 +91,8 @@ export function isSenderKeyEnvelopeView(value: unknown): value is SenderKeyEnvel
     Number.isInteger(value.keyEpoch) &&
     Number.isInteger(value.recipientId) &&
     isNonEmptyString(value.roomId) &&
-    Number.isInteger(value.senderId)
+    Number.isInteger(value.senderId) &&
+    typeof value.signature === 'string'
   );
 }
 

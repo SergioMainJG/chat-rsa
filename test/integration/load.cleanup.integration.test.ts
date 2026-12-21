@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
+  Ed25519PublicKey,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   RoomName,
@@ -68,6 +70,7 @@ async function send(room: Room, sender: UserId): Promise<void> {
     }),
     roomId: room.id,
     senderId: sender,
+    signature: Ed25519Signature.restore(new Uint8Array(64).fill(5)),
   });
 }
 
@@ -87,7 +90,10 @@ describe('deleteRunData', () => {
       throw new Error('users not created');
     }
     const keys = new PostgresKeyDirectory(database.db);
-    await keys.publish(a, X25519PublicKey.restore(new Uint8Array(32).fill(1)));
+    await keys.publish(a, {
+      publicKey: X25519PublicKey.restore(new Uint8Array(32).fill(1)),
+      signingPublicKey: Ed25519PublicKey.restore(new Uint8Array(32).fill(3)),
+    });
     const created = await roomOf(a, [b]);
     await send(created, a);
     await send(created, b);
@@ -105,6 +111,7 @@ describe('deleteRunData', () => {
         recipientId: b,
         roomId: created.id,
         senderId: a,
+        signature: Ed25519Signature.restore(new Uint8Array(64).fill(4)),
       },
     ]);
 

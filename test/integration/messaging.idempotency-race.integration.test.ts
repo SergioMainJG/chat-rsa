@@ -6,6 +6,7 @@ import { SendMessageUseCase } from '../../src/backend/messaging/application/mess
 import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -85,6 +86,7 @@ function rawMessage(roomId: RoomId, keyEpoch: number): Parameters<PostgresMessag
     }),
     roomId,
     senderId: user(0),
+    signature: Ed25519Signature.restore(new Uint8Array(64).fill(1)),
   };
 }
 
@@ -109,6 +111,7 @@ function sendInput(room: Room, idempotencyKey: string, chainIndex = 0): Record<s
     iv: bytes(12),
     keyEpoch: room.keyEpoch,
     roomId: room.id,
+    signature: bytes(64),
   };
 }
 

@@ -14,18 +14,18 @@ The NestJS + Angular migration does not start until every item below is checked.
   - Update the stack constraints in `CLAUDE.md` ("Do not add frameworks or ORMs", Bun natives only) to allow NestJS and Angular.
 - [ ] **Record the migration decision**
   - Write the migration feature document in `odd/tasks/`: NestJS vs Elysia outcome, migration order (backend, frontend or both), and how `src/shared/contracts/` stays the single wire contract.
-- [ ] **Authenticate sender-key envelopes & messages (`F-01`)**
+- [x] **Authenticate sender-key envelopes & messages (`F-01`)**
   - Add an Ed25519 signing identity keypair alongside X25519 (non-extractable in IndexedDB).
   - Sign wrapped `chainKey` envelopes (and/or per-message ciphertexts) with the sender's pinned signing key.
   - Reject envelopes that fail signature verification and remove blind cache-overwrite fallback on decrypt failure.
-- [ ] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
+- [x] **Atomic cross-tab `chainIndex` allocation (`F-03`)**
   - Combine `getNextChainIndex` + increment into a single `readwrite` IndexedDB transaction (or coordinate via `navigator.locks`) so concurrent tabs cannot collide on `chainIndex`.
-- [ ] **Envelope binding & key hygiene (`F-04`, `F-05`)**
+- [x] **Envelope binding & key hygiene (`F-04`, `F-05`)**
   - Pass local `selfId` (never server-supplied `envelope.recipientId`) into `unwrapChainKey` AAD.
   - Add `deleteRoomKeys` / `pruneEpochKeys` to `KeyStore` and invoke them on room leave and epoch rotation.
 - [x] **Own-key notice when the roster omits `selfId` (`F-20`)**
   - Check the own roster entry before the missing-published-key check in `EpochKeeper.ensureEpoch`, and add a regression test for both roster shapes.
-- [ ] **Per-message symmetric hash ratchet (`F-02`)** _(optional before the migration: large, but also pure crypto)_
+- [x] **Per-message symmetric hash ratchet (`F-02`)** _(optional before the migration: large, but also pure crypto)_
   - Derive `(nextChainKey, messageKey)` via HKDF on each send/receive step and overwrite the prior `chainKey` immediately.
   - Handle bounded out-of-order delivery with a capped skipped-message-key window.
 

@@ -7,6 +7,8 @@ import type { NewMessage } from '../../src/backend/messaging/domain/messaging.me
 import { Room, type RoomDraft } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
+  Ed25519PublicKey,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -79,6 +81,7 @@ function newMessage(roomId: RoomId, sender: UserId, chainIndex = 0, key = crypto
     payload: payload(),
     roomId,
     senderId: sender,
+    signature: Ed25519Signature.restore(new Uint8Array(64).fill(7)),
   };
 }
 
@@ -233,12 +236,84 @@ describe('PostgresReceiptRepository', () => {
 });
 
 describe('key adapters', () => {
-  test('the identity key is replaced on publish and found by user', async () => {
-    await keys.publish(user(5), X25519PublicKey.restore(new Uint8Array(32).fill(1)));
-    await keys.publish(user(5), X25519PublicKey.restore(new Uint8Array(32).fill(2)));
+  test('both identity keys are replaced on publish and found by user', async () => {
+    await keys.publish(user(5), {
+      publicKey: X25519PublicKey.restore(new Uint8Array(32).fill(1)),
+      signingPublicKey: Ed25519PublicKey.restore(new Uint8Array(32).fill(3)),
+    });
+    await keys.publish(user(5), {
+      publicKey: X25519PublicKey.restore(new Uint8Array(32).fill(2)),
+      signingPublicKey: Ed25519PublicKey.restore(new Uint8Array(32).fill(4)),
+    });
     const found = await keys.find([user(5), user(6)]);
     expect([...found.keys()]).toEqual([user(5)]);
-    expect(found.get(user(5))?.toBase64()).toBe(new Uint8Array(32).fill(2).toBase64());
+    expect(found.get(user(5))?.publicKey.toBase64()).toBe(new Uint8Array(32).fill(2).toBase64());
+    expect(found.get(user(5))?.signingPublicKey?.toBase64()).toBe(new Uint8Array(32).fill(4).toBase64());
+  });
+
+  test('a row stored without a signing key is found with a null one, and republishing adds it', async () => {
+    await db`INSERT INTO user_identity_keys (user_id, public_key) VALUES (${user(7)}, ${new Uint8Array(32).fill(5)})`;
+
+    const legacy = await keys.find([user(7)]);
+    expect(legacy.get(user(7))?.publicKey.toBase64()).toBe(new Uint8Array(32).fill(5).toBase64());
+    expect(legacy.get(user(7))?.signingPublicKey).toBeNull();
+
+    await keys.publish(user(7), {
+      publicKey: X25519PublicKey.restore(new Uint8Array(32).fill(5)),
+      signingPublicKey: Ed25519PublicKey.restore(new Uint8Array(32).fill(6)),
+    });
+    const republished = await keys.find([user(7)]);
+    expect(republished.get(user(7))?.signingPublicKey?.toBase64()).toBe(new Uint8Array(32).fill(6).toBase64());
+  });
+
+  test('the database refuses a signing key that is not 32 bytes', async () => {
+    const refused = await db`
+      INSERT INTO user_identity_keys (user_id, public_key, signing_public_key)
+      VALUES (${user(8)}, ${new Uint8Array(32)}, ${new Uint8Array(31)})
+    `.then(
+      () => 'stored',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+
+    expect(refused).toContain('user_identity_keys_signing_public_key_len');
+  });
+
+  test('applying the schema to a database from before signing keys adds the column and keeps its rows', async () => {
+    const legacySchema = `schema_${crypto.randomUUID().replaceAll('-', '')}`;
+    await db.unsafe(`CREATE SCHEMA "${legacySchema}"`);
+    try {
+      await db.unsafe(`SET search_path TO "${legacySchema}"`);
+      await db.unsafe(`
+        CREATE TABLE users (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT NOT NULL UNIQUE, password TEXT NOT NULL);
+        CREATE TABLE user_identity_keys (
+          user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+          public_key BYTEA NOT NULL CONSTRAINT user_identity_keys_public_key_len CHECK (octet_length(public_key) = 32),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+      `);
+      const [old] = await db<
+        Array<{ id: number }>
+      >`INSERT INTO users (name, password) VALUES ('old', 'x') RETURNING id`;
+      const oldUser = UserId.restore(old?.id ?? 0);
+      await db`INSERT INTO user_identity_keys (user_id, public_key) VALUES (${oldUser}, ${new Uint8Array(32).fill(9)})`;
+
+      await applyUserSchema(db);
+      await applyUserSchema(db);
+
+      const found = await new PostgresKeyDirectory(db).find([oldUser]);
+      expect(found.get(oldUser)?.publicKey.toBase64()).toBe(new Uint8Array(32).fill(9).toBase64());
+      expect(found.get(oldUser)?.signingPublicKey).toBeNull();
+      const refused = await db`
+        UPDATE user_identity_keys SET signing_public_key = ${new Uint8Array(16)} WHERE user_id = ${oldUser}
+      `.then(
+        () => 'stored',
+        () => 'refused',
+      );
+      expect(refused).toBe('refused');
+    } finally {
+      await db.unsafe(`SET search_path TO "${schema}"`);
+      await db.unsafe(`DROP SCHEMA "${legacySchema}" CASCADE`);
+    }
   });
 
   test('envelopes are upserted, read per recipient, and removed when the recipient leaves', async () => {
@@ -250,6 +325,7 @@ describe('key adapters', () => {
       recipientId: user(2),
       roomId: room.id,
       senderId: user(0),
+      signature: Ed25519Signature.restore(new Uint8Array(64).fill(9)),
     };
     await senderKeys.store([envelope]);
     await senderKeys.store([{ ...envelope, payload: payload(40) }]);

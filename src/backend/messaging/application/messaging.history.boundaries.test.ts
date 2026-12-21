@@ -54,6 +54,7 @@ async function seed(count: number): Promise<{ ids: string[]; roomId: string }> {
       iv: zeros(12),
       keyEpoch: room.keyEpoch,
       roomId: room.id,
+      signature: zeros(64),
     });
     if (!sent.ok) {
       throw sent.error;

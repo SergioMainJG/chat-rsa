@@ -5,6 +5,7 @@ import type {
 import type { UserId } from '../../user/domain/user.value-objects.ts';
 import type {
   ChainIndex,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -21,6 +22,7 @@ export type NewMessage = {
   readonly payload: EncryptedPayload;
   readonly roomId: RoomId;
   readonly senderId: UserId;
+  readonly signature: Ed25519Signature | null;
 };
 
 export class Message {
@@ -48,11 +50,12 @@ export class Message {
       keyEpoch: this.draft.keyEpoch,
       roomId: this.draft.roomId,
       senderId: this.draft.senderId,
+      signature: this.draft.signature?.toBase64() ?? '',
     };
   }
 }
 
-/** A sender's chain key for one epoch, wrapped for one recipient. */
+/** A sender's chain key for one epoch, wrapped for one recipient and signed with Ed25519 (F-01). */
 export type SenderKeyEnvelope = {
   readonly ephemeralPublicKey: X25519PublicKey;
   readonly keyEpoch: KeyEpoch;
@@ -60,6 +63,7 @@ export type SenderKeyEnvelope = {
   readonly recipientId: UserId;
   readonly roomId: RoomId;
   readonly senderId: UserId;
+  readonly signature: Ed25519Signature | null;
 };
 
 export function envelopeView(envelope: SenderKeyEnvelope): SenderKeyEnvelopeView {
@@ -70,5 +74,6 @@ export function envelopeView(envelope: SenderKeyEnvelope): SenderKeyEnvelopeView
     recipientId: envelope.recipientId,
     roomId: envelope.roomId,
     senderId: envelope.senderId,
+    signature: envelope.signature?.toBase64() ?? '',
   };
 }

@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import type { RoomSummary } from '../../../shared/contracts/messaging.contract.ts';
 
 import { settle } from '../connection/messaging.connection.test-support.ts';
+import { createChainKey } from '../crypto/messaging.crypto.sender-keys.ts';
 import {
   type ControllerHarness,
   controllerHarness,
@@ -173,5 +174,41 @@ describe('ChatController.leaveRoom', () => {
     await settle();
 
     expect(view.messages.map((item) => [item.id, item.text])).toEqual([[later.id, 'seen elsewhere']]);
+  });
+
+  test('leaving a room purges its chain keys and indexes, and room.rotated prunes prior epochs (F-05)', async () => {
+    const { connection, controller, keys, routes } = harness();
+    const { key: r1Epoch1 } = await createChainKey();
+    const { key: r1Epoch2 } = await createChainKey();
+    const { key: r2Epoch1 } = await createChainKey();
+    await keys.saveChainKey({ keyEpoch: 1, roomId: 'r1', senderId: 1 }, r1Epoch1);
+    await keys.saveChainKey({ keyEpoch: 2, roomId: 'r1', senderId: 1 }, r1Epoch2);
+    await keys.saveChainKey({ keyEpoch: 1, roomId: 'r2', senderId: 1 }, r2Epoch1);
+    await keys.saveNextChainIndex('r1', 1, 3);
+    await keys.saveNextChainIndex('r1', 2, 1);
+    await keys.saveNextChainIndex('r2', 1, 2);
+
+    await controller.start('r1');
+    connection.goOnline(['r1', 'r2']);
+    await settle();
+
+    routes['GET /api/rooms'] = () => Response.json([{ ...GENERAL, keyEpoch: 2 }, OTHER]);
+    connection.receive({ keyEpoch: 2, roomId: 'r1', type: 'room.rotated' });
+    await settle();
+    await settle();
+
+    expect(await keys.getChainKey({ keyEpoch: 1, roomId: 'r1', senderId: 1 })).toBeNull();
+    expect(await keys.getNextChainIndex('r1', 1)).toBeNull();
+    expect(await keys.getChainKey({ keyEpoch: 2, roomId: 'r1', senderId: 1 })).toBe(r1Epoch2);
+    expect(await keys.getNextChainIndex('r1', 2)).toBe(1);
+    expect(await keys.getChainKey({ keyEpoch: 1, roomId: 'r2', senderId: 1 })).toBe(r2Epoch1);
+
+    routes['GET /api/rooms'] = () => Response.json([OTHER]);
+    await controller.leaveRoom();
+
+    expect(await keys.getChainKey({ keyEpoch: 2, roomId: 'r1', senderId: 1 })).toBeNull();
+    expect(await keys.getNextChainIndex('r1', 2)).toBeNull();
+    expect(await keys.getChainKey({ keyEpoch: 1, roomId: 'r2', senderId: 1 })).toBe(r2Epoch1);
+    expect(await keys.getNextChainIndex('r2', 1)).toBe(2);
   });
 });

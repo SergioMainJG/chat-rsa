@@ -10,6 +10,7 @@ import {
   type Bytes,
   concatBytes,
   deriveAesKey,
+  deriveHkdfBits,
   deriveSharedSecret,
   exportPublicKey,
   generateIdentityKeyPair,
@@ -20,7 +21,9 @@ import {
   randomBytes,
   seal,
   type SealedBox,
+  signBytes,
   utf8,
+  verifySignature,
 } from './messaging.crypto.primitives.ts';
 
 /** What the server must not be able to swap: AES-GCM authenticates all of it. */
@@ -45,17 +48,33 @@ export type NewChainKey = {
   readonly raw: Bytes;
 };
 
-/** A chain key wrapped for one recipient; `SenderKeyEnvelopeView` without the routing fields. */
+/** A chain key wrapped for one recipient and signed with Ed25519 (F-01). */
 export type WrappedChainKey = EncryptedPayloadWire & {
   readonly ephemeralPublicKey: string;
+  readonly signature: string;
 };
 
 export const CHAIN_KEY_BYTES = 32;
+/** Maximum ratchet steps allowed in a single decrypt jump (CPU DoS bound, F-21). */
+export const MAX_RATCHET_ADVANCE = 2048;
+/**
+ * Maximum skipped message keys retained per (room, epoch, sender) for out-of-order delivery (F-02,
+ * F-21).
+ */
+export const MAX_SKIPPED_MESSAGE_KEYS = 256;
 
 const ENVELOPE_INFO = 'chat-rsa/sender-key/v1';
+const ENVELOPE_SIGNATURE_LABEL = 'chat-rsa/sender-key-sig/v1';
 const MESSAGE_AD = 'chat-rsa/message-ad/v1';
-const MESSAGE_INFO = 'chat-rsa/message/v1';
+const MESSAGE_SIGNATURE_LABEL = 'chat-rsa/message-sig/v1';
 const NO_SALT = new Uint8Array(0);
+const RATCHET_CHAIN_INFO = 'chat-rsa/ratchet-chain/v2';
+const RATCHET_MESSAGE_INFO = 'chat-rsa/ratchet-message/v2';
+
+export type RatchetStep = {
+  readonly messageKey: CryptoKey;
+  readonly nextChainKey: CryptoKey;
+};
 
 /** A random chain key, imported as a non-extractable HKDF base key. */
 export async function createChainKey(): Promise<NewChainKey> {
@@ -69,15 +88,21 @@ export async function decryptMessage(
   binding: MessageBinding,
   payload: EncryptedPayloadWire,
 ): Promise<null | string> {
+  const { messageKey: key } = await ratchetStep(chainKey, binding);
+  return decryptWithMessageKey(key, binding, payload);
+}
+
+/** Decrypts a message with a single-use derived AES-256-GCM message key (F-02). */
+export async function decryptWithMessageKey(
+  key: CryptoKey,
+  binding: MessageBinding,
+  payload: EncryptedPayloadWire,
+): Promise<null | string> {
   const box = boxOf(payload);
   if (box === null) {
     return null;
   }
-  const plain = await open(
-    await messageKey(chainKey, binding),
-    box,
-    messageAdditionalData(binding),
-  );
+  const plain = await open(key, box, messageAdditionalData(binding));
   return plain === null ? null : new TextDecoder().decode(plain);
 }
 
@@ -86,23 +111,101 @@ export async function encryptMessage(
   binding: MessageBinding,
   text: string,
 ): Promise<EncryptedPayloadWire> {
-  const box = await seal(
-    await messageKey(chainKey, binding),
-    utf8(text),
-    messageAdditionalData(binding),
-  );
+  const { messageKey: key } = await ratchetStep(chainKey, binding);
+  return encryptWithMessageKey(key, binding, text);
+}
+
+/** Encrypts a message with a single-use derived AES-256-GCM message key (F-02). */
+export async function encryptWithMessageKey(
+  key: CryptoKey,
+  binding: MessageBinding,
+  text: string,
+): Promise<EncryptedPayloadWire> {
+  const box = await seal(key, utf8(text), messageAdditionalData(binding));
   return wireOf(box);
 }
 
 /**
- * Unwraps a chain key with this user's identity. Returns null, never throws, when the envelope was
- * made for someone else, under another binding, or was tampered with.
+ * One step of the per-message HKDF hash ratchet (F-02): derives a non-extractable AES-256-GCM
+ * `messageKey` and a non-extractable HKDF `nextChainKey` under distinct labels, zeroing the
+ * intermediate raw bytes immediately after re-import.
+ */
+export async function ratchetStep(
+  chainKey: CryptoKey,
+  {
+    chainIndex,
+    keyEpoch,
+    roomId,
+    senderId,
+  }: {
+    readonly chainIndex: number;
+    readonly keyEpoch: number;
+    readonly roomId: string;
+    readonly senderId: number;
+  },
+): Promise<RatchetStep> {
+  const [messageKey, nextRaw] = await Promise.all([
+    deriveAesKey(chainKey, {
+      info: context(RATCHET_MESSAGE_INFO, roomId, keyEpoch, senderId, chainIndex),
+      salt: NO_SALT,
+    }),
+    deriveHkdfBits(chainKey, {
+      info: context(RATCHET_CHAIN_INFO, roomId, keyEpoch, senderId, chainIndex),
+      lengthBytes: CHAIN_KEY_BYTES,
+      salt: NO_SALT,
+    }),
+  ]);
+  const nextChainKey = await importHkdfKey(nextRaw);
+  nextRaw.fill(0);
+  return { messageKey, nextChainKey };
+}
+
+/** Signs a message's binding and ciphertext fields with the sender's Ed25519 private key (F-01). */
+export async function signMessagePayload(
+  binding: MessageBinding,
+  payload: EncryptedPayloadWire,
+  signingPrivateKey: CryptoKey,
+): Promise<string> {
+  const signature = await signBytes(signingPrivateKey, messageSignatureData(binding, payload));
+  return signature.toBase64();
+}
+
+/** Verifies a message's Ed25519 signature against the sender's pinned signing key (F-01). */
+export async function verifyMessagePayload(
+  binding: MessageBinding,
+  payload: EncryptedPayloadWire,
+  signatureBase64: string,
+  senderSigningPublicKey: CryptoKey,
+): Promise<boolean> {
+  const signature = decodeBase64(signatureBase64);
+  if (signature === null) {
+    return false;
+  }
+  return verifySignature(senderSigningPublicKey, signature, messageSignatureData(binding, payload));
+}
+
+/**
+ * Verifies the sender's Ed25519 signature over the envelope, then unwraps the chain key with this
+ * user's identity (F-01). Returns null, never throws, when the signature is missing/invalid, the
+ * envelope was made for someone else, under another binding, or was tampered with.
  */
 export async function unwrapChainKey(
   wrapped: WrappedChainKey,
   identity: IdentityKeyPair,
   binding: EnvelopeBinding,
+  senderSigningPublicKey: CryptoKey,
 ): Promise<CryptoKey | null> {
+  const signature = decodeBase64(wrapped.signature);
+  if (
+    signature === null ||
+    !(await verifySignature(
+      senderSigningPublicKey,
+      signature,
+      envelopeSignatureData(binding, wrapped),
+    ))
+  ) {
+    return null;
+  }
   const ephemeralPublic = decodeBase64(wrapped.ephemeralPublicKey);
   const box = boxOf(wrapped);
   if (ephemeralPublic === null || box === null) {
@@ -115,18 +218,29 @@ export async function unwrapChainKey(
     );
     const recipientPublic = await exportPublicKey(identity.publicKey);
     const key = await envelopeKey(shared, ephemeralPublic, recipientPublic, binding);
+    shared.fill(0);
     const raw = await open(key, box, envelopeInfo(binding));
-    return raw?.length === CHAIN_KEY_BYTES ? await importHkdfKey(raw) : null;
+    if (raw?.length !== CHAIN_KEY_BYTES) {
+      raw?.fill(0);
+      return null;
+    }
+    const imported = await importHkdfKey(raw);
+    raw.fill(0);
+    return imported;
   } catch {
     return null;
   }
 }
 
-/** Wraps a chain key for one recipient with a fresh ephemeral X25519 pair. */
+/**
+ * Wraps a chain key for one recipient with an ephemeral X25519 pair and signs it with Ed25519
+ * (F-01).
+ */
 export async function wrapChainKey(
   chainKey: Bytes,
   recipientPublicKey: Bytes,
   binding: EnvelopeBinding,
+  signingPrivateKey: CryptoKey,
 ): Promise<WrappedChainKey> {
   const ephemeral = await generateIdentityKeyPair();
   const ephemeralPublic = await exportPublicKey(ephemeral.publicKey);
@@ -136,7 +250,9 @@ export async function wrapChainKey(
   );
   const key = await envelopeKey(shared, ephemeralPublic, recipientPublicKey, binding);
   const box = await seal(key, chainKey, envelopeInfo(binding));
-  return { ...wireOf(box), ephemeralPublicKey: ephemeralPublic.toBase64() };
+  const unsigned = { ...wireOf(box), ephemeralPublicKey: ephemeralPublic.toBase64() };
+  const signature = await signBytes(signingPrivateKey, envelopeSignatureData(binding, unsigned));
+  return { ...unsigned, signature: signature.toBase64() };
 }
 
 function boxOf(payload: EncryptedPayloadWire): null | SealedBox {
@@ -177,6 +293,23 @@ async function envelopeKey(
   });
 }
 
+function envelopeSignatureData(
+  { keyEpoch, recipientId, roomId, senderId }: EnvelopeBinding,
+  payload: EncryptedPayloadWire & { readonly ephemeralPublicKey: string },
+): Bytes {
+  return context(
+    ENVELOPE_SIGNATURE_LABEL,
+    roomId,
+    keyEpoch,
+    senderId,
+    recipientId,
+    payload.ephemeralPublicKey,
+    payload.iv,
+    payload.ciphertext,
+    payload.authTag,
+  );
+}
+
 function messageAdditionalData({
   chainIndex,
   idempotencyKey,
@@ -187,15 +320,21 @@ function messageAdditionalData({
   return context(MESSAGE_AD, roomId, senderId, keyEpoch, chainIndex, idempotencyKey);
 }
 
-/** Random access: the key for index i depends only on the chain key and the binding, not on i - 1. */
-async function messageKey(
-  chainKey: CryptoKey,
-  { chainIndex, keyEpoch, roomId, senderId }: MessageBinding,
-): Promise<CryptoKey> {
-  return deriveAesKey(chainKey, {
-    info: context(MESSAGE_INFO, roomId, keyEpoch, senderId, chainIndex),
-    salt: NO_SALT,
-  });
+function messageSignatureData(
+  { chainIndex, idempotencyKey, keyEpoch, roomId, senderId }: MessageBinding,
+  payload: EncryptedPayloadWire,
+): Bytes {
+  return context(
+    MESSAGE_SIGNATURE_LABEL,
+    roomId,
+    senderId,
+    keyEpoch,
+    chainIndex,
+    idempotencyKey,
+    payload.iv,
+    payload.ciphertext,
+    payload.authTag,
+  );
 }
 
 function wireOf(box: SealedBox): EncryptedPayloadWire {

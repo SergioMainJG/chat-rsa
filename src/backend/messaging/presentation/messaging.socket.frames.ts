@@ -28,6 +28,7 @@ const FRAME_FIELDS: Readonly<Record<FrameType, readonly string[]>> = {
     'iv',
     'keyEpoch',
     'roomId',
+    'signature',
     'type',
   ],
   receipt: ['kind', 'messageId', 'roomId', 'type'],

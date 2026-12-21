@@ -167,8 +167,9 @@ export class EpochKeeper {
    *
    * `memberIds` are the room's members. While one of them has not published an identity key yet,
    * nothing is prepared and the result is false: the chain key is non-extractable once created, so
-   * a member left out of the first batch could never be given an envelope for this epoch (S4). The
-   * same holds while a member's identity key differs from its pin (S5): see `changedMembers`.
+   * a member left out of the first batch could never be given an envelope for this epoch (S4). A
+   * member listed without a signing key counts as not published yet (F-01). The same holds while a
+   * member's identity keys differ from their pin (S5): see `changedMembers`.
    */
   async ensureEpoch(
     roomId: string,
@@ -183,10 +184,14 @@ export class EpochKeeper {
         if (keys.kind !== 'ok') {
           return false;
         }
-        const members = keys.value.map(({ publicKey, userId }) => ({
-          publicKeyBase64: publicKey,
-          userId,
-        }));
+        const allowedMembers = memberIds.length > 0 ? new Set(memberIds) : null;
+        const members = keys.value
+          .filter(({ userId }) => allowedMembers === null || allowedMembers.has(userId))
+          .map(({ publicKey, signingPublicKey, userId }) => ({
+            publicKeyBase64: publicKey,
+            signingPublicKeyBase64: signingPublicKey,
+            userId,
+          }));
         const verification = await this.#deps.crypto.verifyIdentityKeys({
           members,
           selfId: this.#deps.selfId,
@@ -196,8 +201,14 @@ export class EpochKeeper {
           this.#changed.delete(roomId);
           return false;
         }
-        const published = new Set(keys.value.map(({ userId }) => userId));
-        if (verification.ownKeyMismatch || !published.has(this.#deps.selfId)) {
+        const listed = new Set(members.map(({ userId }) => userId));
+        // A member listed without a signing key has not published its whole identity yet (F-01).
+        const published = new Set(
+          members
+            .filter(({ signingPublicKeyBase64 }) => signingPublicKeyBase64 !== null)
+            .map(({ userId }) => userId),
+        );
+        if (verification.ownKeyMismatch || !listed.has(this.#deps.selfId)) {
           this.#ownKeyMismatch.add(roomId);
           if (verification.changed.length > 0) {
             this.#changed.set(
@@ -219,6 +230,10 @@ export class EpochKeeper {
           return false;
         }
         this.#changed.delete(roomId);
+        if (!published.has(this.#deps.selfId)) {
+          // The own signing key has not reached the server yet: wait, it is not a mismatch.
+          return false;
+        }
         if (memberIds.some((memberId) => !published.has(memberId))) {
           return false;
         }

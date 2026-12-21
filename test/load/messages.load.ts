@@ -71,6 +71,7 @@ type User = {
   readonly id: number;
   readonly name: string;
   readonly publicKey: string;
+  readonly signingPublicKey: string;
   readonly token: string;
 };
 
@@ -328,16 +329,22 @@ function signUp(name: string): User {
     throw new Error(`setup: could not sign in ${name} (${session.status}) at ${BASE_URL}`);
   }
   const publicKey = randomBase64(32);
+  const signingPublicKey = randomBase64(32);
   const published = api('PUT', '/api/keys/identity', {
-    body: { publicKey },
+    body: { publicKey, signingPublicKey },
     expected: [200],
     token,
   });
   const key = bodyOf(published);
-  if (!isRecord(key) || key.publicKey !== publicKey || key.userId !== body.user.id) {
+  if (
+    !isRecord(key) ||
+    key.publicKey !== publicKey ||
+    key.signingPublicKey !== signingPublicKey ||
+    key.userId !== body.user.id
+  ) {
     throw new Error(`setup: identity key of ${name} was not published (${published.status})`);
   }
-  return { id: body.user.id, name, publicKey, token };
+  return { id: body.user.id, name, publicKey, signingPublicKey, token };
 }
 
 /** The group's users rotated by iteration, so no single user bucket carries a whole scenario. */
@@ -445,7 +452,12 @@ export function rest(data: SetupData): void {
       return (
         found.length === 2 &&
         [owner, peer].every((member) =>
-          found.some((key) => key.userId === member.id && key.publicKey === member.publicKey),
+          found.some(
+            (key) =>
+              key.userId === member.id &&
+              key.publicKey === member.publicKey &&
+              key.signingPublicKey === member.signingPublicKey,
+          ),
         )
       );
     },
@@ -612,6 +624,7 @@ function senderKeys(sender: User, recipient: User, roomId: string, keyEpoch: num
           ephemeralPublicKey: randomBase64(32),
           iv: randomBase64(12),
           recipientId: recipient.id,
+          signature: randomBase64(64),
         },
       ],
       keyEpoch,
@@ -731,6 +744,7 @@ function sendFrame(
     iv: randomBase64(12),
     keyEpoch,
     roomId,
+    signature: randomBase64(64),
     type: 'message.send',
   };
 }

@@ -12,7 +12,7 @@ import type {
 import type { ConnectionState, Timers } from '../connection/messaging.connection.ts';
 import type { Outbox, OutboxItem } from '../connection/messaging.outbox.ts';
 import type { SenderKeySession } from '../crypto/messaging.crypto.session.ts';
-import type { LocalMessageStore } from '../search/messaging.search.ts';
+import type { LocalMessage, LocalMessageStore } from '../search/messaging.search.ts';
 import type { ChatApi } from './chat.api.ts';
 
 import { messages } from '../../i18n/i18n.messages.ts';
@@ -61,7 +61,9 @@ export type ChatControllerDeps = {
     readonly onFrame: (frame: ServerFrame) => void;
     readonly onState: (state: ConnectionState) => void;
   }) => ConnectionPort;
-  readonly crypto: Partial<Pick<SenderKeySession, 'resetSenderChainKey'>> &
+  readonly crypto: Partial<
+    Pick<SenderKeySession, 'deleteRoomKeys' | 'pruneEpochKeys' | 'resetSenderChainKey'>
+  > &
     Pick<
       SenderKeySession,
       'decrypt' | 'encrypt' | 'prepareEpoch' | 'trustIdentityKeys' | 'verifyIdentityKeys'
@@ -156,7 +158,7 @@ export class ChatController {
     Map<string, { readonly keyEpoch: number; readonly senderId: number }>
   >();
   /** Plaintext of messages this browser decrypted before, by room, from the local store. */
-  readonly #localTexts = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  readonly #localTexts = new Map<string, Promise<Map<string, LocalMessage>>>();
   readonly #names = new Map<number, string>();
   /**
    * The latest read receipt of every other member, by room. Kept so a message that arrives after
@@ -542,6 +544,13 @@ export class ChatController {
   }
 
   async #decrypt(message: MessageView): Promise<null | string> {
+    // Under the per-message ratchet (F-02, S6), already-decrypted messages are served from the
+    // local store only when id, senderId, createdAt, and idempotencyKey all match (F-22).
+    const local = await this.#localTextsOf(message.roomId);
+    const cached = local.get(message.id);
+    if (matchesLocalMessage(cached, message)) {
+      return cached.text;
+    }
     const outcome = await this.#deps.crypto.decrypt(message, this.#envelopes.load, this.#selfId);
     if (outcome.kind === 'ok') {
       return outcome.text;
@@ -559,8 +568,11 @@ export class ChatController {
       }
       return null;
     }
-    const local = await this.#localTextsOf(message.roomId);
-    return local.get(message.id) ?? null;
+    // Another tab may have consumed this ratchet index and stored the plaintext meanwhile (F-23).
+    this.#localTexts.delete(message.roomId);
+    const refreshedMap = await this.#localTextsOf(message.roomId);
+    const refreshed = refreshedMap.get(message.id);
+    return matchesLocalMessage(refreshed, message) ? refreshed.text : null;
   }
 
   /** `EpochKeeper.ensureEpoch`, then redraws the key warnings it may have found (S5). */
@@ -640,6 +652,7 @@ export class ChatController {
         .filter((item) => item.roomId === roomId)
         .map(async (item) => this.#deps.outbox.remove(item.idempotencyKey).catch(() => null)),
     );
+    await this.#deps.crypto.deleteRoomKeys?.(roomId).catch(() => null);
   }
 
   /**
@@ -671,13 +684,13 @@ export class ChatController {
     }
   }
 
-  async #localTextsOf(roomId: string): Promise<ReadonlyMap<string, string>> {
+  async #localTextsOf(roomId: string): Promise<ReadonlyMap<string, LocalMessage>> {
     let texts = this.#localTexts.get(roomId);
     if (!texts) {
       texts = this.#deps.store
         .listByRoom(roomId)
-        .then((stored) => new Map(stored.map((message) => [message.id, message.text])))
-        .catch(() => new Map<string, string>());
+        .then((stored) => new Map(stored.map((message) => [message.id, message])))
+        .catch(() => new Map<string, LocalMessage>());
       this.#localTexts.set(roomId, texts);
     }
     return texts;
@@ -882,6 +895,8 @@ export class ChatController {
         this.#keyConflicts.delete(roomId);
       }
     }
+    // Prune chain keys and chain indexes from epochs older than the rotated epoch (F-05).
+    await this.#deps.crypto.pruneEpochKeys?.(roomId, keyEpoch).catch(() => null);
     // Membership changed: refresh the member lists, then distribute a chain key for the new epoch.
     await this.#reloadRooms();
     await this.#ensureEpoch(roomId, keyEpoch, this.#rooms.get(roomId)?.memberIds);
@@ -960,10 +975,12 @@ export class ChatController {
     this.#renderAll();
   }
 
-  /** Keeps the decrypted text in the local store, the only place search runs (S15). */
+  /** Keeps the decrypted text in the local store, the only place search runs (S15, S6, F-22). */
   #remember(message: MessageView, text: string): void {
-    const { createdAt, id, roomId, senderId } = message;
-    this.#deps.store.put({ createdAt, id, roomId, senderId, text }).catch(() => null);
+    const { createdAt, id, idempotencyKey, roomId, senderId } = message;
+    const record: LocalMessage = { createdAt, id, idempotencyKey, roomId, senderId, text };
+    void this.#localTexts.get(roomId)?.then((texts) => texts.set(id, record));
+    this.#deps.store.put(record).catch(() => null);
   }
 
   #renderAll(): void {
@@ -1096,6 +1113,17 @@ export class ChatController {
       void this.#ensureEpoch(room.id, keyEpoch, room.memberIds);
     }
   }
+}
+
+function matchesLocalMessage(
+  cached: LocalMessage | undefined,
+  message: MessageView,
+): cached is LocalMessage {
+  return (
+    cached?.senderId === message.senderId &&
+    cached.createdAt === message.createdAt &&
+    (cached.idempotencyKey === undefined || cached.idempotencyKey === message.idempotencyKey)
+  );
 }
 
 function messageOf(outcome: { readonly kind: string; readonly message?: string }): string {

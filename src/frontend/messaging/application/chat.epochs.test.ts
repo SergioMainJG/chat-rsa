@@ -8,12 +8,21 @@ import { EnvelopeCache, EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts
 
 const SELF = 1;
 const KEYS: IdentityKeyView[] = [
-  { publicKey: 'pk1', userId: 1 },
-  { publicKey: 'pk2', userId: 2 },
+  { publicKey: 'pk1', signingPublicKey: 'spk1', userId: 1 },
+  { publicKey: 'pk2', signingPublicKey: 'spk2', userId: 2 },
 ];
 
 function envelope(recipientId: number, keyEpoch = 1): SenderKeyEnvelopeUpload {
-  return { authTag: 't', ciphertext: 'c', ephemeralPublicKey: 'e', iv: 'i', keyEpoch, recipientId, roomId: 'r' };
+  return {
+    authTag: 't',
+    ciphertext: 'c',
+    ephemeralPublicKey: 'e',
+    iv: 'i',
+    keyEpoch,
+    recipientId,
+    roomId: 'r',
+    signature: 's',
+  };
 }
 
 const OK_NULL: ApiOutcome<null> = { kind: 'ok', value: null };
@@ -85,8 +94,8 @@ describe('EpochKeeper', () => {
       {
         keyEpoch: 1,
         members: [
-          { publicKeyBase64: 'pk1', userId: 1 },
-          { publicKeyBase64: 'pk2', userId: 2 },
+          { publicKeyBase64: 'pk1', signingPublicKeyBase64: 'spk1', userId: 1 },
+          { publicKeyBase64: 'pk2', signingPublicKeyBase64: 'spk2', userId: 2 },
         ],
         roomId: 'r',
         selfId: SELF,
@@ -159,6 +168,35 @@ describe('EpochKeeper', () => {
     await keeper.ensureEpoch('r', 1);
 
     expect(crypto.calls).toHaveLength(2);
+  });
+
+  test('ignores extra keys returned by the server that are not in memberIds (F-27)', async () => {
+    const crypto = fakeCrypto();
+    const keeper = new EpochKeeper({
+      api: {
+        roomKeys: async () => ({
+          kind: 'ok',
+          value: [...KEYS, { publicKey: 'pk-extra', signingPublicKey: 'spk-extra', userId: 99 }],
+        }),
+        uploadSenderKeys: async () => OK_NULL,
+      },
+      crypto,
+      queue: new EnvelopeRetryQueue(),
+      selfId: SELF,
+    });
+
+    expect(await keeper.ensureEpoch('r', 1, [1, 2])).toBe(true);
+    expect(crypto.calls).toEqual([
+      {
+        keyEpoch: 1,
+        members: [
+          { publicKeyBase64: 'pk1', signingPublicKeyBase64: 'spk1', userId: 1 },
+          { publicKeyBase64: 'pk2', signingPublicKeyBase64: 'spk2', userId: 2 },
+        ],
+        roomId: 'r',
+        selfId: SELF,
+      },
+    ]);
   });
 });
 

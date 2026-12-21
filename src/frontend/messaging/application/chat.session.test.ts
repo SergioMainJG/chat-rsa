@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
+import { exportPublicKey, generateIdentityKeyPair } from '../crypto/messaging.crypto.primitives.ts';
 import { bootstrapSession, type ChatSession, type SessionHint } from './chat.session.ts';
 
 type Call = { readonly body: unknown; readonly method: string; readonly url: string };
@@ -37,6 +38,12 @@ function ignore(): void {
 }
 
 const SESSION = { user: { id: 1, name: 'alice' } };
+
+/** A public key as the 32 raw bytes in base64 that the server lists. */
+async function base64Of(publicKey: CryptoKey): Promise<string> {
+  const raw = await exportPublicKey(publicKey);
+  return raw.toBase64();
+}
 
 describe('bootstrapSession', () => {
   test('without a live session hint it redirects to /sign-in and fetches nothing', async () => {
@@ -92,8 +99,35 @@ describe('bootstrapSession', () => {
     const publishes = calls.filter((call) => call.url === '/api/keys/identity');
     expect(publishes).toHaveLength(1);
     expect(publishes[0]?.method).toBe('PUT');
-    expect(publishes[0]?.body).toEqual({ publicKey: expect.any(String) });
+    expect(publishes[0]?.body).toEqual({ publicKey: expect.any(String), signingPublicKey: expect.any(String) });
     expect(await keyStore.getIdentity()).not.toBeNull();
+  });
+
+  test('an identity from before signing keys republishes its X25519 key with a new signing key (F-01)', async () => {
+    const { calls, fetch } = server({
+      'POST /api/auth/refresh': () => Response.json(SESSION),
+      'PUT /api/keys/identity': () => new Response(null, { status: 204 }),
+    });
+    const legacy = await generateIdentityKeyPair();
+    const keyStore = new InMemoryKeyStore(legacy);
+
+    const result = await bootstrapSession({
+      fetch,
+      hint: new MemoryHint(true),
+      keyStoreFor: () => keyStore,
+      navigate: ignore,
+    });
+
+    expect(result.kind).toBe('ready');
+    const publishes = calls.filter((call) => call.url === '/api/keys/identity');
+    expect(publishes.map((call) => call.body)).toEqual([
+      {
+        publicKey: await base64Of(legacy.publicKey),
+        signingPublicKey: expect.any(String),
+      },
+    ]);
+    const identity = await keyStore.getIdentity();
+    expect(identity?.privateKey).toBe(legacy.privateKey);
   });
 
   test('a failed identity publish is reported and stores no identity', async () => {

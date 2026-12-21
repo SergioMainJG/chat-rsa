@@ -165,7 +165,7 @@ describe('ChatController with chain index drift between tabs (Attack A)', () => 
         encrypt: async ({ keyEpoch, text }) => {
           const chainIndex = nextIndex;
           nextIndex += 1;
-          return { authTag: 't', chainIndex, ciphertext: text, iv: 'i', keyEpoch };
+          return { authTag: 't', chainIndex, ciphertext: text, iv: 'i', keyEpoch, signature: 's' };
         },
       },
     });

@@ -62,6 +62,7 @@ function message(overrides: Partial<MessageView>): MessageView {
     keyEpoch: 1,
     roomId: 'r1',
     senderId: 2,
+    signature: 's',
     ...overrides,
   };
 }
@@ -112,8 +113,8 @@ function setup(options: { visible?: boolean } = {}): {
     'GET /api/rooms': () => Response.json([ROOM]),
     'GET /api/rooms/r1/keys': () =>
       Response.json([
-        { publicKey: 'pk', userId: 1 },
-        { publicKey: 'pk2', userId: 2 },
+        { publicKey: 'pk', signingPublicKey: 'sk', userId: 1 },
+        { publicKey: 'pk2', signingPublicKey: 'sk2', userId: 2 },
       ]),
     'GET /api/rooms/r1/messages?limit=50': () => Response.json({ messages: [], nextBefore: null }),
     'GET /api/rooms/r1/receipts': () => Response.json([]),
@@ -146,7 +147,14 @@ function setup(options: { visible?: boolean } = {}): {
           ? { kind: 'undecryptable' }
           : { kind: 'ok', text: 'late' };
       },
-      encrypt: async ({ keyEpoch, text }) => ({ authTag: 't', chainIndex: 0, ciphertext: text, iv: 'i', keyEpoch }),
+      encrypt: async ({ keyEpoch, text }) => ({
+        authTag: 't',
+        chainIndex: 0,
+        ciphertext: text,
+        iv: 'i',
+        keyEpoch,
+        signature: 's',
+      }),
       prepareEpoch: async () => [],
       // Every key is a first sight here; pinning has its own tests (chat.controller.key-change.test.ts).
       trustIdentityKeys: async () => {
@@ -240,6 +248,7 @@ describe('ChatController', () => {
       recipientId: 1,
       roomId: 'r1',
       senderId: 2,
+      signature: 's',
     };
     routes['GET /api/rooms/r1/sender-keys?keyEpoch=1'] = () => Response.json([envelope]);
     // The cache answers from memory until sender-keys.available makes it fetch the epoch again.
@@ -317,5 +326,200 @@ describe('ChatController', () => {
     await controller.search('lunch');
 
     expect(view.search.map((result) => [result.roomName, result.text])).toEqual([['general', 'lunch at noon']]);
+  });
+
+  test('history serves already-cached messages from LocalMessageStore without re-decrypting (F-02 S6)', async () => {
+    let decryptCalls = 0;
+    const { controller, routes, store, view } = setup();
+    const cached = message({
+      ciphertext: 'bad',
+      id: '019a0000-0000-7000-8000-000000000050',
+      idempotencyKey: 'k-cached',
+    });
+    const uncached = message({
+      ciphertext: 'bad',
+      id: '019a0000-0000-7000-8000-000000000051',
+      idempotencyKey: 'k-uncached',
+    });
+    await store.put({
+      createdAt: cached.createdAt,
+      id: cached.id,
+      roomId: cached.roomId,
+      senderId: cached.senderId,
+      text: 'from local cache',
+    });
+    routes['GET /api/rooms/r1/messages?limit=50'] = () =>
+      Response.json({ messages: [uncached, cached], nextBefore: null });
+
+    await controller.start('r1');
+    await settle();
+
+    expect(view.messages.map((item) => item.text)).toEqual(['from local cache', 'Unable to decrypt']);
+    const spy = new ChatController({
+      api: new ChatApi({
+        fetch: async (url, init) => routes[`${init.method ?? 'GET'} ${url}`]?.() ?? new Response(null, { status: 204 }),
+        onUnauthorized: () => {
+          // Not exercised here.
+        },
+      }),
+      connect: () => new FakeConnection(),
+      crypto: {
+        decrypt: async () => {
+          decryptCalls += 1;
+          return { kind: 'undecryptable' };
+        },
+        encrypt: async ({ keyEpoch, text }) => ({
+          authTag: 't',
+          chainIndex: 0,
+          ciphertext: text,
+          iv: 'i',
+          keyEpoch,
+          signature: 's',
+        }),
+        prepareEpoch: async () => [],
+        trustIdentityKeys: async () => {
+          // No-op.
+        },
+        verifyIdentityKeys: async () => ({ changed: [], ownKeyMismatch: false, ownKeyReady: true }),
+      },
+      formatTime: (iso) => iso,
+      isDocumentVisible: () => true,
+      now: () => 0,
+      outbox: new InMemoryOutbox(),
+      randomUUID: () => 'uuid-1',
+      store,
+      timers: new FakeTimers(),
+      user: SELF,
+      view: new RecordingView(),
+    });
+    await spy.start('r1');
+    await settle();
+    expect(decryptCalls).toBe(1);
+  });
+
+  test('history cache never serves cached text when senderId, idempotencyKey, or createdAt differ (F-22)', async () => {
+    const { controller, routes, store, view } = setup();
+    const bobId = '019a0000-0000-7000-8000-000000000060';
+    await store.put({
+      createdAt: '2026-11-12T10:00:00.000Z',
+      id: bobId,
+      idempotencyKey: 'k-bob',
+      roomId: 'r1',
+      senderId: 2,
+      text: 'from bob',
+    });
+
+    // Server replays Bob's id under senderId = 1 ("You"), a mismatched idempotencyKey, or a different timestamp.
+    routes['GET /api/rooms/r1/messages?limit=50'] = () =>
+      Response.json({
+        messages: [
+          message({ ciphertext: 'bad', id: bobId, idempotencyKey: 'k-bob', senderId: 1 }),
+          message({ ciphertext: 'bad', id: bobId, idempotencyKey: 'k-other', senderId: 2 }),
+          message({
+            ciphertext: 'bad',
+            createdAt: '2026-11-12T10:05:00.000Z',
+            id: bobId,
+            idempotencyKey: 'k-bob',
+            senderId: 2,
+          }),
+        ],
+        nextBefore: null,
+      });
+
+    await controller.start('r1');
+    await settle();
+
+    expect(view.messages.every((item) => item.text === 'Unable to decrypt')).toBe(true);
+  });
+
+  test('second tab refreshes LocalMessageStore on undecryptable and renders plaintext decrypted by tab 1 (F-23) while #remember persists idempotencyKey (F-22)', async () => {
+    const sharedStore = new InMemoryLocalMessageStore();
+    const { connection, controller, store, view } = setup();
+    await controller.start('r1');
+    connection.goOnline();
+    await settle();
+
+    const live = message({
+      ciphertext: 'secret',
+      id: '019a0000-0000-7000-8000-000000000070',
+      idempotencyKey: 'k-live',
+    });
+    connection.receive({ message: live, type: 'message.new' });
+    await settle();
+    expect(view.messages.map((item) => item.text)).toEqual(['plain:secret']);
+    const persisted = await store.listByRoom('r1');
+    expect(persisted[0]?.idempotencyKey).toBe('k-live');
+
+    // Tab 2 starts with an empty cached map, then tab 1 writes to sharedStore and tab 2 receives the same live message.
+    const tab2Conn = new FakeConnection();
+    const tab2View = new RecordingView();
+    const tab2 = new ChatController({
+      api: new ChatApi({
+        fetch: async (url) => {
+          if (url === '/api/rooms') {
+            return Response.json([ROOM]);
+          }
+          if (url === '/api/rooms/r1/keys') {
+            return Response.json([
+              { publicKey: 'pk', signingPublicKey: 'sk', userId: 1 },
+              { publicKey: 'pk2', signingPublicKey: 'sk2', userId: 2 },
+            ]);
+          }
+          if (url.startsWith('/api/rooms/r1/messages')) {
+            return Response.json({ messages: [], nextBefore: null });
+          }
+          return Response.json([]);
+        },
+        onUnauthorized: () => {
+          // No-op.
+        },
+      }),
+      connect: (handlers) => {
+        tab2Conn.handlers = handlers;
+        return tab2Conn;
+      },
+      crypto: {
+        decrypt: async () => ({ kind: 'undecryptable' }),
+        encrypt: async ({ keyEpoch, text }) => ({
+          authTag: 't',
+          chainIndex: 0,
+          ciphertext: text,
+          iv: 'i',
+          keyEpoch,
+          signature: 's',
+        }),
+        prepareEpoch: async () => [],
+        trustIdentityKeys: async () => {
+          // No-op.
+        },
+        verifyIdentityKeys: async () => ({ changed: [], ownKeyMismatch: false, ownKeyReady: true }),
+      },
+      formatTime: (iso) => iso,
+      isDocumentVisible: () => true,
+      now: () => 0,
+      outbox: new InMemoryOutbox(),
+      randomUUID: () => 't2-1',
+      store: sharedStore,
+      timers: new FakeTimers(),
+      user: SELF,
+      view: tab2View,
+    });
+    await tab2.start('r1');
+    tab2Conn.goOnline();
+    await settle();
+
+    // Tab 1 saved the decrypted message to sharedStore after tab 2 already loaded its initial empty #localTexts.
+    await sharedStore.put({
+      createdAt: live.createdAt,
+      id: live.id,
+      idempotencyKey: live.idempotencyKey,
+      roomId: live.roomId,
+      senderId: live.senderId,
+      text: 'decrypted by tab 1',
+    });
+    tab2Conn.receive({ message: live, type: 'message.new' });
+    await settle();
+
+    expect(tab2View.messages.map((item) => item.text)).toEqual(['decrypted by tab 1']);
   });
 });

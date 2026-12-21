@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   RoomName,
@@ -159,6 +160,7 @@ describe('PostgresMessageRepository.append keeps unmapped database errors', () =
       }),
       roomId: room.id,
       senderId: database.user(0),
+      signature: Ed25519Signature.restore(new Uint8Array(64).fill(1)),
     });
     expectRawDatabaseError(await failureOf(pending), code);
   });

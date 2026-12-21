@@ -4,6 +4,7 @@ import { ReceiptUseCase } from '../../src/backend/messaging/application/messagin
 import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   type MessageId,
@@ -60,6 +61,7 @@ async function roomWithMessage(): Promise<{ messageId: MessageId; room: Room }> 
     }),
     roomId: room.id,
     senderId: user(0),
+    signature: Ed25519Signature.restore(new Uint8Array(64).fill(1)),
   });
   return { messageId: message.id, room };
 }

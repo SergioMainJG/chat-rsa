@@ -1,12 +1,19 @@
 /**
- * Thin wrappers over Web Crypto (`crypto.subtle`): X25519 key agreement, HKDF-SHA256 derivation and
- * AES-256-GCM authenticated encryption. No third-party crypto.
+ * Thin wrappers over Web Crypto (`crypto.subtle`): X25519 key agreement, Ed25519 signing keys,
+ * HKDF-SHA256 derivation and AES-256-GCM authenticated encryption. No third-party crypto.
  */
 
 /** Bytes backed by a plain `ArrayBuffer`, which is what Web Crypto accepts as `BufferSource`. */
 export type Bytes = Uint8Array<ArrayBuffer>;
 
 export type IdentityKeyPair = {
+  /** Never extractable: it cannot leave this browser's key store. */
+  readonly privateKey: CryptoKey;
+  readonly publicKey: CryptoKey;
+};
+
+/** An Ed25519 pair that signs this user's envelopes and messages (F-01). */
+export type SigningKeyPair = {
   /** Never extractable: it cannot leave this browser's key store. */
   readonly privateKey: CryptoKey;
   readonly publicKey: CryptoKey;
@@ -20,11 +27,14 @@ export type SealedBox = {
 };
 
 export const AUTH_TAG_BYTES = 16;
+export const ED25519_KEY_BYTES = 32;
+export const ED25519_SIGNATURE_BYTES = 64;
 export const IV_BYTES = 12;
 export const X25519_KEY_BYTES = 32;
 
 const AES_GCM = 'AES-GCM';
 const AUTH_TAG_BITS = AUTH_TAG_BYTES * 8;
+const ED25519 = 'Ed25519';
 const X25519 = 'X25519';
 
 /** Joins byte arrays in order. */
@@ -56,6 +66,23 @@ export async function deriveAesKey(
   );
 }
 
+/** Derives raw bytes from an HKDF base key (F-02 ratchet next-chain-key step). */
+export async function deriveHkdfBits(
+  base: CryptoKey,
+  {
+    info,
+    lengthBytes,
+    salt,
+  }: { readonly info: Bytes; readonly lengthBytes: number; readonly salt: Bytes },
+): Promise<Bytes> {
+  const bits = await crypto.subtle.deriveBits(
+    { hash: 'SHA-256', info, name: 'HKDF', salt },
+    base,
+    lengthBytes * 8,
+  );
+  return new Uint8Array(bits);
+}
+
 /** The 32-byte X25519 shared secret. Feed it to HKDF; never use it as a key directly. */
 export async function deriveSharedSecret(
   privateKey: CryptoKey,
@@ -78,14 +105,31 @@ export async function generateIdentityKeyPair(): Promise<IdentityKeyPair> {
   return { privateKey: pair.privateKey, publicKey: pair.publicKey };
 }
 
+/** A fresh Ed25519 pair whose private key is not extractable (F-01). */
+export async function generateSigningKeyPair(): Promise<SigningKeyPair> {
+  const pair = await crypto.subtle.generateKey({ name: ED25519 }, false, ['sign', 'verify']);
+  if (!('privateKey' in pair)) {
+    throw new TypeError('Ed25519 key generation did not return a key pair');
+  }
+  return { privateKey: pair.privateKey, publicKey: pair.publicKey };
+}
+
 /** Imports key material as a non-extractable HKDF base key. */
 export async function importHkdfKey(material: Bytes): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', material, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.importKey('raw', material, 'HKDF', false, ['deriveKey', 'deriveBits']);
 }
 
 /** Imports 32 raw bytes as an X25519 public key. */
 export async function importPublicKey(raw: Bytes): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', raw, { name: X25519 }, true, []);
+}
+
+/** Imports 32 raw bytes as an Ed25519 public key that can only verify signatures. */
+export async function importSigningPublicKey(raw: Bytes): Promise<CryptoKey> {
+  if (raw.length !== ED25519_KEY_BYTES) {
+    throw new TypeError(`An Ed25519 public key is ${ED25519_KEY_BYTES} bytes`);
+  }
+  return crypto.subtle.importKey('raw', raw, { name: ED25519 }, true, ['verify']);
 }
 
 /**
@@ -134,6 +178,27 @@ export async function seal(
   return { authTag: sealed.slice(tagStart), ciphertext: sealed.slice(0, tagStart), iv };
 }
 
+/** Signs arbitrary bytes with a non-extractable Ed25519 private key (F-01). */
+export async function signBytes(privateKey: CryptoKey, data: Bytes): Promise<Bytes> {
+  return new Uint8Array(await crypto.subtle.sign({ name: ED25519 }, privateKey, data));
+}
+
 export function utf8(text: string): Bytes {
   return new TextEncoder().encode(text);
+}
+
+/** Verifies a 64-byte Ed25519 signature. Returns false, never throws, on mismatch or bad length. */
+export async function verifySignature(
+  publicKey: CryptoKey,
+  signature: Bytes,
+  data: Bytes,
+): Promise<boolean> {
+  if (signature.length !== ED25519_SIGNATURE_BYTES) {
+    return false;
+  }
+  try {
+    return await crypto.subtle.verify({ name: ED25519 }, publicKey, signature, data);
+  } catch {
+    return false;
+  }
 }
