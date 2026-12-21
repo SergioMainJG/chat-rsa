@@ -4,7 +4,7 @@ services:
     runtime: docker
     dockerfilePath: ./Containerfile
     plan: free
-    healthCheckPath: /es
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -18,7 +18,7 @@ services:
         generateValue: true
       - key: APP_ORIGINS
         sync: false
-      - key: AXIOM_TOKEN
+      - key: OBSERVE_APP_KEY
         sync: false
-      - key: AXIOM_DATASET
+      - key: OBSERVE_APP_SECRET
         sync: false

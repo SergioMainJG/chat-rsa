@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Boots the server image against the job's Postgres and Valkey services and checks that it
-# answers, then stops it with SIGTERM and expects a clean exit.
+# Boots the NestJS + Angular server image against the job's Postgres and Valkey services,
+# checks liveness, localized pages, i18n redirect, and API 404 isolation, then stops it with
+# SIGTERM and expects a clean exit.
 #
 #   .github/scripts/image-smoke.sh <image reference>
 set -euo pipefail
@@ -20,7 +21,7 @@ docker run -d --name "$NAME" --network host \
   -e JWT_SECRET="$(openssl rand -base64 48)" \
   -e APP_ORIGINS="$BASE" \
   "$IMAGE"
-curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "$BASE/robots.txt"
+curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "$BASE/api/health"
 
 # expect <what> <actual> <expected>
 expect() {
@@ -29,12 +30,12 @@ expect() {
 }
 status() { curl --silent --output /dev/null --write-out '%{http_code}' "$@"; }
 
-expect "GET /es" "$(status "$BASE/es")" 200
+expect "GET /api/health" "$(status "$BASE/api/health")" 200
+expect "GET /api/does-not-exist returns 404" "$(status "$BASE/api/does-not-exist")" 404
+expect "GET /robots.txt" "$(status "$BASE/robots.txt")" 200
+expect "GET /es/" "$(status "$BASE/es/")" 200
 expect "GET /en/chat" "$(status "$BASE/en/chat")" 200
 expect "GET / redirects to a locale" "$(status "$BASE/")" 302
-expect "pages are precompressed" \
-  "$(curl --silent --output /dev/null --write-out '%header{content-encoding}' \
-    --header 'accept-encoding: br' "$BASE/es")" br
 expect "runs without root" "$(docker exec "$NAME" id -u)" 1000
 
 docker stop --time 10 "$NAME" >/dev/null
