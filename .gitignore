@@ -37,3 +37,4 @@ test-load-auth.xml
 
 # Generated architecture diagrams, kept local until v1.0.0
 .archify/
+.atl

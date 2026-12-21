@@ -1,0 +1,1888 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('komwasai-roadmap-color-scheme') ?? 'light dark';
+      } catch {
+        // Ignore storage restrictions; CSS falls back to system preference.
+      }
+    </script>
+    <title>Hoja de Ruta — Komwasai v1.0 (Guía Detallada)</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+
+        &:has(> head > meta[name='color-scheme'][content='dark']) {
+          color-scheme: dark;
+        }
+        &:has(> head > meta[name='color-scheme'][content='light']) {
+          color-scheme: light;
+        }
+
+        --bg: light-dark(#f8f7f4, #111317);
+        --surface: light-dark(#ffffff, #181c22);
+        --surface-muted: light-dark(#f1f0eb, #1f252e);
+        --border: light-dark(#dfdCD4, #2d3542);
+        --border-strong: light-dark(#c6c1b6, #3f4a5c);
+        --text: light-dark(#1a1d21, #e8ecf2);
+        --text-muted: light-dark(#4e5663, #9aa4b5);
+        --accent: light-dark(#1d4ed8, #60a5fa);
+        --accent-soft: light-dark(#eff6ff, #172554);
+        --ok: light-dark(#15803d, #4ade80);
+        --ok-soft: light-dark(#f0fdf4, #052e16);
+        --warn: light-dark(#b45309, #fbbf24);
+        --warn-soft: light-dark(#fffbeb, #451a03);
+        --danger: light-dark(#b91c1c, #f87171);
+        --danger-soft: light-dark(#fef2f2, #450a0a);
+        --purple: light-dark(#6d28d9, #c084fc);
+        --purple-soft: light-dark(#f5f3ff, #2e1065);
+        --code-bg: light-dark(#f1efe9, #222834);
+        --shadow: light-dark(0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 4px rgba(0, 0, 0, 0.35));
+        --radius: 12px;
+        --radius-sm: 8px;
+        --font-sans:
+          system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        --font-mono:
+          ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 1rem;
+        line-height: 1.68;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .skip-link {
+        position: absolute;
+        inset-inline-start: 1rem;
+        inset-block-start: -4rem;
+        background: var(--accent);
+        color: #ffffff;
+        padding: 0.6rem 1rem;
+        border-radius: var(--radius-sm);
+        text-decoration: none;
+        font-weight: 600;
+        z-index: 100;
+
+        &:focus {
+          inset-block-start: 1rem;
+        }
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .topbar {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 30;
+        background: color-mix(in srgb, var(--surface) 88%, transparent);
+        backdrop-filter: blur(10px);
+        border-block-end: 1px solid var(--border);
+      }
+
+      .topbar-inner {
+        max-width: 1240px;
+        margin-inline: auto;
+        padding: 0.75rem 1.25rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .brand-tag {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .btn {
+        appearance: none;
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 0.42rem 0.8rem;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease;
+
+        &:hover {
+          background: var(--surface-muted);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--accent);
+          outline-offset: 2px;
+        }
+      }
+
+      /* Two-state color-scheme toggle label branching without JS-only classes */
+      .theme-toggle .label-light {
+        display: none;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not(:has(> head > meta[name='color-scheme'][content='light']))
+          .theme-toggle
+          .label-dark {
+          display: none;
+        }
+        :root:not(:has(> head > meta[name='color-scheme'][content='light']))
+          .theme-toggle
+          .label-light {
+          display: inline;
+        }
+      }
+
+      :root:has(> head > meta[name='color-scheme'][content='dark']) .theme-toggle .label-dark {
+        display: none;
+      }
+
+      :root:has(> head > meta[name='color-scheme'][content='dark']) .theme-toggle .label-light {
+        display: inline;
+      }
+
+      /* Expand / collapse all label switching */
+      [command='--toggle-all'][aria-expanded='true'] .expand,
+      [command='--toggle-all'][aria-expanded='false'] .collapse {
+        display: none;
+      }
+
+      .layout {
+        max-width: 1240px;
+        margin-inline: auto;
+        padding: 1.75rem 1.25rem 4rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+        align-items: start;
+      }
+
+      @media (min-width: 1024px) {
+        .layout {
+          grid-template-columns: 270px minmax(0, 1fr);
+          gap: 2.5rem;
+        }
+      }
+
+      .toc {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.1rem 1.15rem;
+        box-shadow: var(--shadow);
+      }
+
+      @media (min-width: 1024px) {
+        .toc {
+          position: sticky;
+          inset-block-start: 4.5rem;
+          max-height: calc(100dvh - 5.5rem);
+          overflow-y: auto;
+        }
+      }
+
+      .toc-title {
+        margin: 0 0 0.75rem;
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+      }
+
+      .toc ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.2rem;
+      }
+
+      .toc a {
+        display: block;
+        padding: 0.35rem 0.55rem;
+        border-radius: 6px;
+        color: var(--text-muted);
+        text-decoration: none;
+        font-size: 0.9rem;
+        line-height: 1.35;
+
+        &:hover,
+        &:focus-visible {
+          color: var(--text);
+          background: var(--surface-muted);
+        }
+      }
+
+      .toc .toc-sub {
+        padding-inline-start: 1.25rem;
+        font-size: 0.84rem;
+      }
+
+      main {
+        min-width: 0;
+        max-width: 82ch;
+      }
+
+      .hero {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.75rem;
+        box-shadow: var(--shadow);
+        margin-block-end: 1.75rem;
+      }
+
+      .hero h1 {
+        margin: 0 0 0.65rem;
+        font-size: clamp(1.65rem, 2.5vw, 2.25rem);
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+
+      .hero p {
+        margin: 0 0 1rem;
+        color: var(--text-muted);
+      }
+
+      .hero p:last-of-type {
+        margin-block-end: 0;
+      }
+
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 0.75rem;
+        margin-block-start: 1.25rem;
+      }
+
+      .kpi {
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.8rem 0.95rem;
+      }
+
+      .kpi-value {
+        display: block;
+        font-size: 1.35rem;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+
+      .kpi-label {
+        display: block;
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        margin-block-start: 0.2rem;
+      }
+
+      .section {
+        margin-block-end: 2.25rem;
+        scroll-margin-top: 4.75rem;
+      }
+
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem 1rem;
+        border-block-end: 2px solid var(--border);
+        padding-block-end: 0.55rem;
+        margin-block-end: 1rem;
+      }
+
+      .section-header h2 {
+        margin: 0;
+        font-size: 1.45rem;
+        line-height: 1.25;
+        letter-spacing: -0.015em;
+      }
+
+      .section-intro {
+        margin: 0 0 1.15rem;
+        color: var(--text-muted);
+      }
+
+      .callout {
+        background: var(--accent-soft);
+        border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+        border-inline-start: 4px solid var(--accent);
+        border-radius: var(--radius-sm);
+        padding: 0.95rem 1.1rem;
+        margin-block: 1rem 1.25rem;
+        font-size: 0.94rem;
+      }
+
+      .callout.warn {
+        background: var(--warn-soft);
+        border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+        border-inline-start-color: var(--warn);
+      }
+
+      .callout.ok {
+        background: var(--ok-soft);
+        border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+        border-inline-start-color: var(--ok);
+      }
+
+      .callout strong {
+        color: var(--text);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        font-weight: 600;
+        padding: 0.16rem 0.52rem;
+        border-radius: 999px;
+        white-space: nowrap;
+        border: 1px solid transparent;
+      }
+
+      .badge-high {
+        background: var(--danger-soft);
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+      }
+
+      .badge-med {
+        background: var(--warn-soft);
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+      }
+
+      .badge-low {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+      }
+
+      .badge-done {
+        background: var(--ok-soft);
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+      }
+
+      .badge-defer {
+        background: var(--purple-soft);
+        color: var(--purple);
+        border-color: color-mix(in srgb, var(--purple) 30%, transparent);
+      }
+
+      .badge-neutral {
+        background: var(--surface-muted);
+        color: var(--text-muted);
+        border-color: var(--border-strong);
+      }
+
+      .accordion {
+        display: grid;
+        gap: 0.85rem;
+      }
+
+      details.item {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        overflow: clip;
+      }
+
+      details.item > summary {
+        list-style: none;
+        display: flex;
+        align-items: flex-start;
+        gap: 0.65rem;
+        padding: 1rem 1.15rem;
+        cursor: pointer;
+        font-weight: 650;
+        line-height: 1.4;
+        user-select: none;
+
+        &::-webkit-details-marker {
+          display: none;
+        }
+
+        &::before {
+          content: '';
+          inline-size: 1em;
+          block-size: 1em;
+          margin-block-start: 0.22em;
+          flex-shrink: 0;
+          background-color: var(--text-muted);
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M3.2 5.2a.75.75 0 0 1 1.06 0L8 8.94l3.74-3.74a.75.75 0 1 1 1.06 1.06l-4.27 4.27a.75.75 0 0 1-1.06 0L3.2 6.26a.75.75 0 0 1 0-1.06z'/%3E%3C/svg%3E")
+            no-repeat center / contain;
+          rotate: -90deg;
+        }
+
+        &:hover {
+          background: var(--surface-muted);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--accent);
+          outline-offset: -2px;
+        }
+      }
+
+      details.item[open] > summary::before {
+        rotate: 0deg;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        details.item > summary::before {
+          transition: rotate 0.2s ease;
+        }
+      }
+
+      .summary-body {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem 0.65rem;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .summary-title {
+        font-size: 1.02rem;
+      }
+
+      .item-content {
+        padding: 0 1.25rem 1.2rem 2.75rem;
+        border-block-start: 1px solid var(--border);
+        padding-block-start: 1rem;
+      }
+
+      @media (max-width: 640px) {
+        .item-content {
+          padding-inline: 1rem;
+        }
+      }
+
+      details.item::details-content {
+        interpolate-size: allow-keywords;
+        overflow: clip;
+        contain: layout;
+      }
+
+      details.item:not([open])::details-content {
+        block-size: 0;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        details.item::details-content {
+          transition: block-size, content-visibility, display;
+          transition-duration: 0.25s;
+          transition-timing-function: ease-in-out;
+          transition-behavior: allow-discrete;
+        }
+      }
+
+      .item-content p {
+        margin: 0 0 0.75rem;
+      }
+
+      .item-content ul,
+      .item-content ol {
+        margin: 0 0 0.85rem;
+        padding-inline-start: 1.35rem;
+      }
+
+      .item-content li {
+        margin-block-end: 0.45rem;
+      }
+
+      .item-content li:last-child,
+      .item-content p:last-child,
+      .item-content ul:last-child {
+        margin-block-end: 0;
+      }
+
+      .meta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem 1rem;
+        font-size: 0.85rem;
+        color: var(--text-muted);
+        margin-block-start: 0.85rem;
+        padding-block-start: 0.75rem;
+        border-block-start: 1px dashed var(--border);
+      }
+
+      .subphase-title {
+        margin: 1.5rem 0 0.45rem;
+        font-size: 1.12rem;
+        color: var(--text);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .subphase-objective {
+        margin: 0 0 0.9rem;
+        color: var(--text-muted);
+        font-size: 0.94rem;
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.86em;
+        background: var(--code-bg);
+        padding: 0.12em 0.38em;
+        border-radius: 5px;
+        word-break: break-word;
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.9rem;
+      }
+
+      th,
+      td {
+        text-align: start;
+        padding: 0.7rem 0.85rem;
+        border-block-end: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--surface-muted);
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+      }
+
+      tr:last-child td {
+        border-block-end: 0;
+      }
+
+      footer {
+        margin-block-start: 3rem;
+        padding-block-start: 1.25rem;
+        border-block-start: 1px solid var(--border);
+        color: var(--text-muted);
+        font-size: 0.86rem;
+      }
+
+      @media print {
+        .topbar,
+        .toc {
+          display: none;
+        }
+        .layout {
+          display: block;
+          padding: 0;
+        }
+        main {
+          max-width: none;
+        }
+        details.item {
+          break-inside: avoid;
+          box-shadow: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#contenido">Saltar al contenido principal</a>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span>Komwasai</span>
+          <span class="brand-tag">ROADMAP v1.0</span>
+        </div>
+        <div class="topbar-actions">
+          <button
+            type="button"
+            class="btn"
+            commandfor="roadmap-root"
+            command="--toggle-all"
+            aria-expanded="true"
+            id="toggle-all-btn"
+          >
+            <span class="expand">Expandir todo</span>
+            <span class="collapse">Contraer todo</span>
+          </button>
+          <button type="button" class="btn theme-toggle" id="theme-toggle-btn">
+            <span class="label-dark">Modo oscuro</span>
+            <span class="label-light">Modo claro</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="layout" id="roadmap-root">
+      <nav class="toc" aria-label="Tabla de contenidos">
+        <p class="toc-title">Contenido</p>
+        <ol>
+          <li><a href="#resumen">Resumen ejecutivo</a></li>
+          <li><a href="#antes-migracion">Antes de la migración (punto de quiebre)</a></li>
+          <li>
+            <a href="#fase-0">Fase 0 — Legalidad (LFPDPPP / SABG)</a>
+            <ol>
+              <li><a class="toc-sub" href="#fase-0-1">Sub-fase 1: Fundamentos legales</a></li>
+              <li><a class="toc-sub" href="#fase-0-2">Sub-fase 2: Derechos ARCO</a></li>
+              <li><a class="toc-sub" href="#fase-0-3">Sub-fase 3: Hardening y logs</a></li>
+              <li><a class="toc-sub" href="#fase-0-4">Sub-fase 4: Incidentes y gobernanza</a></li>
+            </ol>
+          </li>
+          <li><a href="#fase-1">Fase 1 — Integridad criptográfica</a></li>
+          <li><a href="#fase-2">Fase 2 — Forward secrecy y ciclo de llaves</a></li>
+          <li><a href="#fase-3">Fase 3 — Operabilidad y pulido v1.0</a></li>
+          <li><a href="#post-v1">Post-v1.0 (Diferido / Backlog)</a></li>
+          <li><a href="#matriz-seguridad">Matriz ROADMAP ↔ SECURITY.md</a></li>
+        </ol>
+      </nav>
+
+      <main id="contenido">
+        <section class="hero" id="resumen" aria-labelledby="titulo-principal">
+          <h1 id="titulo-principal">Hoja de Ruta — Komwasai <code>v1.0</code></h1>
+          <p>
+            Esta guía traduce y expande <code>ROADMAP.md</code> sin omitir ningún requisito ni
+            matiz. Recoge el trabajo concreto de ingeniería, criptografía, cumplimiento legal y
+            operabilidad necesario para llevar a <strong>Komwasai</strong> (<code>chat-rsa</code>)
+            desde su estado de prototipo funcional hasta una versión <code>v1.0</code> estable,
+            verificable y auditable.
+          </p>
+          <p>
+            Cada ítem de seguridad mapea directamente a un hallazgo verificado en
+            <code>SECURITY.md</code>. La base criptográfica actual opera en el navegador con Web
+            Crypto API (<code>X25519</code> para acuerdo de llaves, <code>HKDF-SHA256</code> para
+            derivación, <code>AES-256-GCM</code> para cifrado autenticado y llaves no exportables en
+            IndexedDB por usuario <code>chat-rsa.keys.&lt;userId&gt;</code>), mientras el servidor
+            almacena únicamente texto cifrado, sobres envueltos y metadatos de enrutamiento.
+          </p>
+
+          <div class="kpi-grid" aria-label="Resumen de hitos">
+            <div class="kpi">
+              <span class="kpi-value">8 ítems</span>
+              <span class="kpi-label">Punto de quiebre previo a NestJS + Angular</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">4 sub-fases</span>
+              <span class="kpi-label">Fase 0 Legalidad (LFPDPPP 2025 / SABG)</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">Fases 1–3</span>
+              <span class="kpi-label">Seguridad, Forward Secrecy y Release v1.0</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-value">3 ítems</span>
+              <span class="kpi-label"
+                >Diferidos Post-v1.0 (<code>F-07</code>, <code>F-08</code>)</span
+              >
+            </div>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- ANTES DE LA MIGRACIÓN -->
+        <!-- =============================================================== -->
+        <section class="section" id="antes-migracion" aria-labelledby="h-antes-migracion">
+          <div class="section-header">
+            <h2 id="h-antes-migracion">Antes de la migración (punto de quiebre)</h2>
+            <span class="badge badge-high">Bloqueador de migración</span>
+          </div>
+          <p class="section-intro">
+            La migración hacia <strong>NestJS + Angular</strong> no comienza hasta completar cada
+            uno de los puntos de esta sección. Todos corresponden a prerrequisitos de gobierno/rama
+            o a criptografía pura de cliente ubicada en <code>src/frontend/messaging/crypto</code> y
+            <code>src/frontend/messaging/application</code> (sin dependencias de DOM ni HTTP), que
+            se trasladará tal cual a Angular. Por eso resulta mucho más económico y seguro cerrarlos
+            y probarlos ahora que reescribirlos a mitad de la migración.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >1. Consolidar en <code>main</code> el trabajo de seguridad actual</span
+                  >
+                  <span class="badge badge-neutral">Pendiente en git</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Antes de iniciar cambios estructurales de framework, el repositorio necesita una
+                  línea base limpia, auditada y en verde en <code>main</code>.
+                </p>
+                <ul>
+                  <li>
+                    Hacer commit de la rama <code>security/patches</code> incluyendo todos los
+                    parches cerrados: <code>F-09</code> (límite de evaluación de contraseñas en
+                    worker + bucket de registro), <code>F-01</code>/<code>F-10</code> (protección de
+                    caché de <code>chainKey</code> y verificación de identidad propia en el roster),
+                    <code>F-15</code>..<code>F-19</code> (y el cierre reciente de
+                    <code>F-20</code>), más las actualizaciones de <code>README.md</code> y
+                    <code>SECURITY.md</code>.
+                  </li>
+                  <li>
+                    Abrir el Pull Request correspondiente, verificar que la suite completa pase y
+                    fusionarlo a <code>main</code> para que la migración arranque sobre un baseline
+                    estable.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Rama: <code>security/patches</code> → <code>main</code></span>
+                  <span
+                    >Alcance: <code>F-09</code>, <code>F-01</code>/<code>F-10</code>,
+                    <code>F-15</code>..<code>F-20</code></span
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >2. Levantar la prohibición de frameworks en <code>CLAUDE.md</code></span
+                  >
+                  <span class="badge badge-neutral">Prerrequisito</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Las reglas actuales del repositorio en <code>CLAUDE.md</code> prohíben agregar
+                  frameworks u ORMs y restringen el stack exclusivamente a APIs nativas de Bun.
+                </p>
+                <ul>
+                  <li>
+                    Actualizar las restricciones de stack en <code>CLAUDE.md</code> para autorizar
+                    explícitamente <strong>NestJS</strong> (backend) y <strong>Angular</strong>
+                    (frontend), evitando contradicciones con las instrucciones operativas y con los
+                    agentes durante la migración.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Archivo: <code>CLAUDE.md</code></span>
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">3. Documentar la decisión formal de migración</span>
+                  <span class="badge badge-neutral">Arquitectura</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Crear el documento de feature de la migración dentro de <code>odd/tasks/</code>
+                  antes de tocar código de frameworks, dejando por escrito tres decisiones clave:
+                </p>
+                <ul>
+                  <li>
+                    <strong>Selección de framework backend:</strong> resultado y justificación de
+                    <strong>NestJS vs. Elysia</strong>.
+                  </li>
+                  <li>
+                    <strong>Orden de migración:</strong> definir explícitamente si se migra primero
+                    el backend, primero el frontend o ambos en paralelo/fases.
+                  </li>
+                  <li>
+                    <strong>Contrato único de red:</strong> especificar cómo
+                    <code>src/shared/contracts/</code> se mantiene como la única fuente de verdad
+                    para los contratos HTTP y WebSocket entre ambos lados.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Destino: <code>odd/tasks/</code></span>
+                  <span>Contrato compartido: <code>src/shared/contracts/</code></span>
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >4. Autenticar sobres de sender-key y mensajes (<code>F-01</code>)</span
+                  >
+                  <span class="badge badge-high">High</span>
+                  <span class="badge badge-med">Parcial (firmas abiertas)</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  <strong>Problema raíz:</strong> actualmente los sobres de
+                  <code>sender-key</code> usan X25519 efímero-estático sin firma criptográfica de la
+                  identidad del remitente. Aunque ya se cerró la mitad de protección contra
+                  sobrescritura de caché y detección de conflictos (<code
+                    >{ kind: 'key-conflict' }</code
+                  >), un servidor malicioso o un miembro podría aún forjar sobres o mensajes para
+                  épocas todavía no cacheadas.
+                </p>
+                <ul>
+                  <li>
+                    Agregar un par de llaves de firma <strong>Ed25519</strong> junto al par de
+                    acuerdo de llaves <strong>X25519</strong>, almacenado como
+                    <code>extractable: false</code> en IndexedDB.
+                  </li>
+                  <li>
+                    Firmar los sobres de <code>chainKey</code> envueltos (y/o los textos cifrados
+                    por mensaje) con la llave de firma fijada (<em>pinned</em>) del remitente.
+                  </li>
+                  <li>
+                    Rechazar de forma estricta cualquier sobre que falle la verificación de firma y
+                    eliminar el fallback ciego de sobrescritura de caché al fallar el descifrado.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Hallazgo: <code>F-01</code></span>
+                  <span
+                    >Archivos: <code>messaging.crypto.sender-keys.ts</code>,
+                    <code>messaging.crypto.session.ts</code>,
+                    <code>messaging.crypto.key-store.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >5. Asignación atómica de <code>chainIndex</code> entre pestañas
+                    (<code>F-03</code>)</span
+                  >
+                  <span class="badge badge-med">Medium</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  <strong>Problema raíz:</strong> la cola de promesas en memoria serializa envíos
+                  solo dentro de una misma pestaña del navegador, mientras que
+                  <code>getNextChainIndex</code> y <code>saveNextChainIndex</code> se ejecutan en
+                  transacciones separadas de IndexedDB. Dos pestañas abiertas del mismo usuario
+                  pueden leer y reutilizar el mismo <code>chainIndex</code>.
+                </p>
+                <ul>
+                  <li>
+                    Combinar la lectura de <code>getNextChainIndex</code> y su incremento en una
+                    única transacción <code>readwrite</code> de IndexedDB (o coordinar el acceso
+                    exclusivo mediante la Web Locks API <code>navigator.locks</code>) para
+                    garantizar que pestañas concurrentes nunca colisionen en
+                    <code>chainIndex</code>.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Hallazgo: <code>F-03</code></span>
+                  <span
+                    >Archivos: <code>messaging.crypto.session.ts</code>,
+                    <code>messaging.crypto.key-store.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >6. Binding de sobres con <code>selfId</code> local e higiene de llaves
+                    (<code>F-04</code>, <code>F-05</code>)</span
+                  >
+                  <span class="badge badge-low">Low</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    <strong><code>F-04</code> (Envelope AAD binding):</strong> en
+                    <code>unwrapFor</code> / <code>unwrapChainKey</code>, pasar siempre el
+                    <code>selfId</code> local autenticado dentro de los Datos Asociados (AAD) del
+                    sobre y nunca confiar en el <code>envelope.recipientId</code> suministrado por
+                    el servidor.
+                  </li>
+                  <li>
+                    <strong><code>F-05</code> (Key hygiene):</strong> agregar los métodos
+                    <code>deleteRoomKeys</code> y <code>pruneEpochKeys</code> en
+                    <code>KeyStore</code> e invocarlos automáticamente al abandonar una sala y al
+                    rotar de época, evitando acumular <code>chainKeys</code> y
+                    <code>chainIndexes</code> obsoletos en IndexedDB.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Hallazgos: <code>F-04</code>, <code>F-05</code></span>
+                  <span
+                    >Archivos: <code>messaging.crypto.session.ts</code>,
+                    <code>messaging.crypto.key-store.ts</code>,
+                    <code>chat.controller.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >7. Aviso de clave propia cuando el roster omite
+                    <code>selfId</code> (<code>F-20</code>)</span
+                  >
+                  <span class="badge badge-low">Low</span>
+                  <span class="badge badge-done">Corregido en código (2026-12-20)</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  <strong>Requisito en <code>ROADMAP.md</code>:</strong> verificar la presencia de
+                  la entrada propia en el roster antes del chequeo de llaves publicadas faltantes en
+                  <code>EpochKeeper.ensureEpoch</code>, y añadir tests de regresión para ambas
+                  formas de roster (cuando <code>memberIds</code> incluye <code>selfId</code> y
+                  cuando también lo omite).
+                </p>
+                <div class="callout ok">
+                  <strong>Nota de estado actual:</strong> Este ítem ya quedó implementado y
+                  verificado el 2026-12-20 en <code>chat.epochs.ts</code> y
+                  <code>chat.controller.key-change.test.ts</code> (marcado como
+                  <code>fixed</code> en <code>SECURITY.md</code>). Solo queda pendiente marcar el
+                  checkbox en <code>ROADMAP.md</code> e incluirlo en el merge de
+                  <code>security/patches</code>.
+                </div>
+                <div class="meta-row">
+                  <span>Hallazgo: <code>F-20</code></span>
+                  <span
+                    >Archivos: <code>chat.epochs.ts</code>,
+                    <code>chat.controller.key-change.test.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >8. Ratchet simétrico por mensaje con HKDF (<code>F-02</code>)</span
+                  >
+                  <span class="badge badge-high">Medium-High</span>
+                  <span class="badge badge-neutral">Opcional antes de migrar</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  <strong>Contexto:</strong> hoy existe una sola <code>chainKey</code> estática por
+                  época, sin ratchet simétrico por mensaje; si un atacante compromete el dispositivo
+                  o esa clave de época, puede descifrar mensajes pasados y futuros de la misma
+                  época. Es un cambio grande, pero al ser criptografía pura sin dependencia de
+                  framework se evalúa cerrarlo antes de migrar.
+                </p>
+                <ul>
+                  <li>
+                    Derivar <code>(nextChainKey, messageKey)</code> mediante
+                    <strong>HKDF</strong> en cada paso de envío y recepción, sobrescribiendo de
+                    inmediato la <code>chainKey</code> anterior para garantizar
+                    <em>per-message forward secrecy</em>
+                    dentro de cada época.
+                  </li>
+                  <li>
+                    Soportar entrega fuera de orden (<em>out-of-order delivery</em>) de manera
+                    acotada, manteniendo una ventana limitada de llaves de mensajes saltados (<em
+                      >capped skipped-message-key window</em
+                    >) para no abrir un vector de abuso de memoria.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Hallazgo: <code>F-02</code></span>
+                  <span
+                    >Archivos: <code>messaging.crypto.sender-keys.ts</code>,
+                    <code>messaging.crypto.key-store.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- FASE 0 — LEGALIDAD -->
+        <!-- =============================================================== -->
+        <section class="section" id="fase-0" aria-labelledby="h-fase-0">
+          <div class="section-header">
+            <h2 id="h-fase-0">Fase 0 — Legalidad y Cumplimiento Normativo</h2>
+            <span class="badge badge-high">LFPDPPP 2025 / SABG / GDPR</span>
+          </div>
+          <p class="section-intro">
+            Hoja de ruta legal y de privacidad estructurada en cuatro sub-fases progresivas para
+            operar conforme a la nueva Ley Federal de Protección de Datos Personales en Posesión de
+            los Particulares (<strong>LFPDPPP</strong>, reforma 2025) en México, bajo la autoridad
+            de la <strong>Secretaría Anticorrupción y Buen Gobierno (SABG)</strong>, y con bases
+            limpias para una eventual escala internacional (GDPR).
+          </p>
+
+          <!-- Sub-fase 1 -->
+          <h3 class="subphase-title" id="fase-0-1">
+            Sub-fase 1: Fundamentos Legales y Documentación Visible
+            <span class="badge badge-high">Prioridad Alta</span>
+          </h3>
+          <p class="subphase-objective">
+            <strong>Objetivo:</strong> Cumplir con el principio de información de la nueva LFPDPPP
+            antes de recibir o escalar usuarios reales.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Publicar el Aviso de Privacidad Integral (en <code>/es</code> y
+                    <code>/en</code>)</span
+                  >
+                  <span class="badge badge-low">Art. 15 y Art. 35 LFPDPPP</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    Crear páginas estáticas <code>privacy.es.html</code> y
+                    <code>privacy.en.html</code> siguiendo la estructura actual en
+                    <code>src/frontend/</code>.
+                  </li>
+                  <li>
+                    Incluir todos los elementos obligatorios del <strong>artículo 15</strong>:
+                    identidad y domicilio del responsable; datos personales tratados (aclarando
+                    explícitamente que los mensajes van cifrados de extremo a extremo E2EE, pero que
+                    sí se almacenan metadatos de cuenta, salas, IDs, recibos de lectura y logs
+                    técnicos); finalidades específicas —
+                    <strong>sin usar frases genéricas de "fines análogos"</strong>, ya que la
+                    reforma de 2025 las eliminó —; opciones y medios para limitar el uso o
+                    divulgación; mecanismo para ejercer Derechos ARCO; y el procedimiento para
+                    comunicar cambios al aviso.
+                  </li>
+                  <li>
+                    Referenciar explícitamente a la
+                    <strong>Secretaría Anticorrupción y Buen Gobierno (SABG)</strong> y
+                    <strong>nunca al INAI</strong>.
+                  </li>
+                  <li>
+                    Informar las transferencias o encargos de tratamiento a proveedores cloud
+                    (hosting, base de datos y observabilidad como <strong>Render</strong>,
+                    <strong>Neon</strong> o <strong>Axiom</strong>) conforme al
+                    <strong>artículo 35</strong>.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Agregar el Aviso de Privacidad Simplificado en el flujo de registro</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  En <code>sign-up.es.html</code> y <code>sign-up.en.html</code>, colocar un texto
+                  breve con enlace directo al Aviso Integral que cumpla los requisitos actualizados
+                  de la ley: identidad y domicilio del responsable, datos personales que se tratan,
+                  finalidades específicas, opciones para limitar uso o divulgación y enlace visible
+                  al aviso completo.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Publicar Términos y Condiciones (<code>terms.es.html</code> /
+                    <code>terms.en.html</code>)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    Aclarar con transparencia técnica que el servicio utiliza cifrado del lado del
+                    cliente (<strong>IndexedDB</strong> y llaves locales no exportables), por lo que
+                    la pérdida de llaves, cambio de dispositivo o borrado de datos del navegador
+                    impide recuperar el historial cifrado.
+                  </li>
+                  <li>
+                    Definir reglas de uso aceptable (prohibición de abuso, spam o actividades
+                    ilícitas), limitación de responsabilidad por disponibilidad y cláusulas de
+                    propiedad intelectual.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Revisar la licencia de código abierto (<code>LICENSE</code>)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Confirmar que el archivo <code>LICENSE</code> del repositorio incluya la cláusula
+                  <strong>"AS IS"</strong> (sin garantías expresas ni implícitas) y verificar la
+                  compatibilidad de licencias de todas las dependencias declaradas en
+                  <code>package.json</code> y <code>bun.lock</code>.
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <!-- Sub-fase 2 -->
+          <h3 class="subphase-title" id="fase-0-2">
+            Sub-fase 2: Derechos ARCO y Control del Usuario en la App
+            <span class="badge badge-low">Art. 29 LFPDPPP</span>
+          </h3>
+          <p class="subphase-objective">
+            <strong>Objetivo:</strong> Permitir que el usuario ejerza sus derechos legales de forma
+            técnica, gratuita y verificable directamente desde el sistema.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Designar un canal o responsable de datos personales (Art. 29)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Configurar un correo específico (por ejemplo,
+                  <code>privacidad@tu-dominio</code>) visible en el Aviso de Privacidad para recibir
+                  y atender solicitudes de
+                  <strong>Acceso, Rectificación, Cancelación y Oposición (ARCO)</strong>.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Implementar flujo de eliminación de cuenta (Cancelación)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Agregar un endpoint dedicado y un botón en la interfaz de usuario para que el
+                  titular pueda eliminar su cuenta y sus datos asociados en
+                  <strong>PostgreSQL</strong>, invalidar inmediatamente sus sesiones activas en
+                  <strong>Valkey</strong> y limpiar su almacenamiento local en
+                  <strong>IndexedDB</strong>.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Garantizar limpieza local al cerrar sesión</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Verificar que el flujo de <code>sign-out</code> limpie o aísle correctamente las
+                  llaves criptográficas y datos sensibles en <strong>IndexedDB</strong> (con
+                  especial atención a equipos compartidos), complementando las pruebas existentes en
+                  <code>user-scoped-databases.test.ts</code>.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Implementar exportación básica de datos (Acceso)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Si el producto escala a público general o recibe usuarios en la Unión Europea
+                  (<strong>GDPR</strong>), añadir una opción para que el usuario descargue sus
+                  metadatos de cuenta en formato <strong>JSON</strong>.
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <!-- Sub-fase 3 -->
+          <h3 class="subphase-title" id="fase-0-3">
+            Sub-fase 3: Hardening Técnico, Minimización de Datos y Logs
+            <span class="badge badge-low">Art. 18 LFPDPPP</span>
+          </h3>
+          <p class="subphase-objective">
+            <strong>Objetivo:</strong> Cumplir con el artículo 18 de la LFPDPPP (medidas de
+            seguridad administrativas, técnicas y físicas proporcionales al riesgo) y prevenir
+            brechas.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Auditar <code>axiom.logger.ts</code> (minimización en logs)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    Asegurar que nunca se envíen a <strong>Axiom</strong> contraseñas, tokens JWT,
+                    encabezados <code>Cookie</code> o <code>Authorization</code>, cuerpos de
+                    mensajes cifrados ni llaves criptográficas.
+                  </li>
+                  <li>
+                    Evaluar truncar o anonimizar direcciones IP en los logs una vez aplicado el
+                    rate-limiting.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Definir política de retención de datos</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Establecer plazos explícitos de conservación para los logs en
+                  <strong>Axiom</strong>, los mensajes cifrados en <strong>PostgreSQL</strong> y las
+                  revocaciones de sesión en <strong>Valkey</strong>, evitando conservar datos
+                  indefinidamente sin una finalidad vigente.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Asegurar cookies estrictamente necesarias</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Mantener únicamente cookies de sesión y autenticación configuradas con
+                  <code>HttpOnly</code>, <code>Secure</code> y <code>SameSite</code>. Mientras no se
+                  agregue analítica de terceros ni píxeles publicitarios, la fricción regulatoria
+                  bajo GDPR y LFPDPPP se mantiene al mínimo.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Validar y documentar controles criptográficos</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Documentar en <code>SECURITY.md</code> qué algoritmos, tamaños de llave y esquema
+                  de <em>key pinning</em> emplea el cliente, junto con un correo o canal de contacto
+                  para divulgación responsable de vulnerabilidades.
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <!-- Sub-fase 4 -->
+          <h3 class="subphase-title" id="fase-0-4">
+            Sub-fase 4: Respuesta a Incidentes y Gobernanza (Operación Continua)
+          </h3>
+          <p class="subphase-objective">
+            <strong>Objetivo:</strong> Contar con protocolos y respaldos contractuales para
+            reaccionar de forma ordenada ante una brecha de seguridad o cambio regulatorio.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Plan mínimo de respuesta a vulneraciones</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Definir pasos claros ante un acceso no autorizado a <strong>PostgreSQL</strong>,
+                  <strong>Valkey</strong> o <strong>Axiom</strong>: contención inmediata (rotación
+                  de secretos JWT y credenciales de base de datos), evaluación de impacto y
+                  notificación oportuna a los usuarios afectados si se comprometen sus derechos
+                  patrimoniales o morales (así como notificación a la autoridad cuando corresponda).
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Contratos / Términos de Encargados de Tratamiento (DPA)</span
+                  >
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Descargar y archivar los <strong>Data Processing Agreements (DPA)</strong> de
+                  todos los proveedores cloud (<strong>Neon</strong>, <strong>Render</strong>,
+                  <strong>Axiom</strong>, etc.), ya que actúan legalmente como personas encargadas
+                  del tratamiento por cuenta del responsable.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Seguimiento regulatorio (DOF y SABG)</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Dado que a finales de 2026 el nuevo Reglamento de la LFPDPPP seguía pendiente de
+                  publicación oficial en el <strong>Diario Oficial de la Federación (DOF)</strong>,
+                  revisar periódicamente las actualizaciones emitidas por la <strong>SABG</strong>
+                  para ajustar plazos, avisos o formatos si llegaran a modificarse.
+                </p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- FASE 1 -->
+        <!-- =============================================================== -->
+        <section class="section" id="fase-1" aria-labelledby="h-fase-1">
+          <div class="section-header">
+            <h2 id="h-fase-1">Fase 1 — Integridad Criptográfica y Verificación de Identidad</h2>
+            <span class="badge badge-high">Bloqueadores v1.0</span>
+          </div>
+          <p class="section-intro">
+            Cerrar todos los defectos criptográficos E2EE de severidad alta y media del cliente y
+            volver verificable por humanos el modelo <em>Trust On First Use</em> (TOFU).
+          </p>
+
+          <div class="callout">
+            <strong>Reubicación previa a la migración:</strong> Los hallazgos <code>F-01</code>,
+            <code>F-03</code>, <code>F-04</code> y <code>F-05</code> fueron movidos a la sección
+            <a href="#antes-migracion">Antes de la migración (punto de quiebre)</a> por ser
+            criptografía pura independiente del framework.
+          </div>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Interfaz de Números de Seguridad / Huellas Digitales fuera de banda
+                    (<code>F-06</code>)</span
+                  >
+                  <span class="badge badge-med">Medium</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  <strong>Problema raíz:</strong> el esquema TOFU puro sin verificación fuera de
+                  banda deja indetectable un ataque MITM en la primera unión a una sala (<em
+                    >first-join MITM</em
+                  >), y obliga al usuario a aprobar cambios de llave sin poder contrastar la
+                  identidad real de su contacto.
+                </p>
+                <ul>
+                  <li>
+                    Calcular huellas digitales (<em>fingerprints</em> / <em>safety numbers</em>)
+                    deterministas y legibles por humanos a partir de las llaves públicas de
+                    identidad fijadas (<em>pinned</em>).
+                  </li>
+                  <li>
+                    Exponer una vista de verificación por miembro y por sala para que los usuarios
+                    puedan comparar códigos por un canal externo antes de aprobar un cambio de llave
+                    en TOFU.
+                  </li>
+                </ul>
+                <div class="meta-row">
+                  <span>Hallazgo: <code>F-06</code></span>
+                  <span
+                    >Ubicación: <code>chat.controller.ts</code>, <code>chat.epochs.ts</code></span
+                  >
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- FASE 2 -->
+        <!-- =============================================================== -->
+        <section class="section" id="fase-2" aria-labelledby="h-fase-2">
+          <div class="section-header">
+            <h2 id="h-fase-2">Fase 2 — Forward Secrecy y Ciclo de Vida de Llaves</h2>
+            <span class="badge badge-med">Reducción de radio de impacto</span>
+          </div>
+          <p class="section-intro">
+            Limitar el radio de impacto (<em>blast radius</em>) ante un eventual compromiso futuro
+            de un dispositivo o de una llave de época.
+          </p>
+
+          <div class="callout">
+            <strong>Reubicación previa a la migración:</strong> El hallazgo <code>F-02</code>
+            (ratchet simétrico por mensaje) fue movido como ítem opcional a
+            <a href="#antes-migracion">Antes de la migración (punto de quiebre)</a>.
+          </div>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Rotación periódica automática de épocas</span>
+                  <span class="badge badge-neutral">Ciclo de vida E2EE</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Actualmente las épocas de una sala solo rotan cuando cambia la membresía mediante
+                  el evento <code>room.rotated</code>. En salas estables de larga duración, una
+                  misma época puede permanecer activa indefinidamente.
+                </p>
+                <ul>
+                  <li>
+                    Disparar rotaciones automáticas de <code>keyEpoch</code> al alcanzar umbrales de
+                    <strong>cantidad de mensajes</strong> o de <strong>tiempo transcurrido</strong>,
+                    en adición a los cambios de membresía (<code>room.rotated</code>).
+                  </li>
+                </ul>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- FASE 3 -->
+        <!-- =============================================================== -->
+        <section class="section" id="fase-3" aria-labelledby="h-fase-3">
+          <div class="section-header">
+            <h2 id="h-fase-3">
+              Fase 3 — Operabilidad en Producción y Pulido para <code>v1.0</code>
+            </h2>
+            <span class="badge badge-low">Release readiness</span>
+          </div>
+          <p class="section-intro">
+            Endurecer la observabilidad en producción y ejecutar la verificación integral previa al
+            etiquetado oficial de <code>v1.0</code>.
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Endurecimiento de observabilidad en Axiom</span>
+                  <span class="badge badge-low">Observabilidad</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    Agregar soporte para la variable de entorno opcional
+                    <code>AXIOM_ENDPOINT</code> que permita elegir región (US / EU) sin cambios de
+                    código.
+                  </li>
+                  <li>
+                    Emitir una advertencia estructurada en <code>stderr</code> cada vez que la
+                    ingesta a Axiom devuelva <code>!res.ok</code> o expire por timeout, garantizando
+                    que las fallas de entrega de telemetría nunca pasen en silencio.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Verificación integral del release <code>v1.0</code></span
+                  >
+                  <span class="badge badge-high">Gate de lanzamiento</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <ul>
+                  <li>
+                    Ejecutar y validar en verde en CI todas las suites: pruebas unitarias, de
+                    integración, <em>End-to-End</em> (E2E) y sondas de sabotaje con
+                    <strong>k6</strong> (<em>k6 sabotage-probe suite</em>).
+                  </li>
+                  <li>
+                    Re-auditar los cambios introducidos en la Fase 1 y la Fase 2, y actualizar el
+                    registro vivo de hallazgos en <code>SECURITY.md</code>.
+                  </li>
+                </ul>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- POST-V1.0 -->
+        <!-- =============================================================== -->
+        <section class="section" id="post-v1" aria-labelledby="h-post-v1">
+          <div class="section-header">
+            <h2 id="h-post-v1">Post-v1.0 (Diferido / Backlog)</h2>
+            <span class="badge badge-defer">Fuera de alcance de v1.0</span>
+          </div>
+          <p class="section-intro">
+            Funcionalidades dejadas explícitamente fuera de <code>v1.0</code> para mantener el
+            primer lanzamiento estable pequeño, comprensible y auditable:
+          </p>
+
+          <div class="accordion">
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Respaldo y recuperación cifrada de llaves (<code>F-07</code>)</span
+                  >
+                  <span class="badge badge-defer">Post-v1.0</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Mecanismo opcional (<em>opt-in</em>) de respaldo de identidad cifrado con frase de
+                  paso del usuario utilizando <strong>Argon2id + AES-256-GCM</strong>, que permita
+                  restaurar el historial de mensajes al cambiar de navegador o dispositivo.
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title">Soporte multi-dispositivo (<code>F-07</code>)</span>
+                  <span class="badge badge-defer">Post-v1.0</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Arquitectura de sub-llaves por dispositivo bajo una sola identidad de usuario.
+                  Este hito también reemplaza la limitación actual aceptada en
+                  <code>F-18</code> (donde un dispositivo antiguo queda bloqueado en modo
+                  <em>fail-closed</em> si otro dispositivo publicó una nueva llave de identidad).
+                </p>
+              </div>
+            </details>
+
+            <details class="item" open>
+              <summary>
+                <span class="summary-body">
+                  <span class="summary-title"
+                    >Cifrado en reposo del caché de búsqueda local (<code>F-08</code>)</span
+                  >
+                  <span class="badge badge-defer">Post-v1.0</span>
+                </span>
+              </summary>
+              <div class="item-content">
+                <p>
+                  Envoltorio (<em>wrapping</em>) derivado de frase de paso para
+                  <code>LocalMessageStore</code> (que hoy almacena texto descifrado localmente para
+                  búsqueda) junto con borrado opcional de llaves al cerrar sesión.
+                </p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- MATRIZ DE REFERENCIA CRUZADA -->
+        <!-- =============================================================== -->
+        <section class="section" id="matriz-seguridad" aria-labelledby="h-matriz">
+          <div class="section-header">
+            <h2 id="h-matriz">
+              Matriz de referencia cruzada (<code>ROADMAP.md</code> ↔ <code>SECURITY.md</code>)
+            </h2>
+            <span class="badge badge-neutral">Estado al 2026-12-20</span>
+          </div>
+          <p class="section-intro">
+            Resumen consolidado de todos los hallazgos citados en el roadmap, su severidad, la fase
+            asignada y su estado actual verificado en <code>SECURITY.md</code>.
+          </p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Severidad</th>
+                  <th scope="col">Tema</th>
+                  <th scope="col">Fase en Roadmap</th>
+                  <th scope="col">Estado en SECURITY.md</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>F-01</code></td>
+                  <td><span class="badge badge-high">High</span></td>
+                  <td>Firmas Ed25519 en sobres y mensajes sender-key</td>
+                  <td>Antes de la migración</td>
+                  <td><code>fix</code> (caché/conflictos resueltos; firmas abiertas)</td>
+                </tr>
+                <tr>
+                  <td><code>F-02</code></td>
+                  <td><span class="badge badge-high">Medium-High</span></td>
+                  <td>Ratchet simétrico por mensaje con HKDF + ventana out-of-order</td>
+                  <td>Antes de la migración (opcional)</td>
+                  <td><code>fix</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-03</code></td>
+                  <td><span class="badge badge-med">Medium</span></td>
+                  <td>Asignación atómica cross-tab de <code>chainIndex</code></td>
+                  <td>Antes de la migración</td>
+                  <td><code>fix</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-04</code></td>
+                  <td><span class="badge badge-low">Low</span></td>
+                  <td>Vincular <code>selfId</code> local en AAD de <code>unwrapChainKey</code></td>
+                  <td>Antes de la migración</td>
+                  <td><code>fix</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-05</code></td>
+                  <td><span class="badge badge-low">Low</span></td>
+                  <td>Purga de llaves obsoletas al salir de sala o rotar época</td>
+                  <td>Antes de la migración</td>
+                  <td><code>fix</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-06</code></td>
+                  <td><span class="badge badge-med">Medium</span></td>
+                  <td>UI de huellas digitales / números de seguridad fuera de banda</td>
+                  <td>Fase 1 (Bloqueador v1.0)</td>
+                  <td><code>fix</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-07</code></td>
+                  <td><span class="badge badge-defer">Low</span></td>
+                  <td>Respaldo cifrado de llaves + soporte multi-dispositivo</td>
+                  <td>Post-v1.0 (Diferido)</td>
+                  <td><code>defer</code> (relacionado con <code>F-18</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>F-08</code></td>
+                  <td><span class="badge badge-defer">Low</span></td>
+                  <td>Cifrado en reposo de <code>LocalMessageStore</code></td>
+                  <td>Post-v1.0 (Diferido)</td>
+                  <td><code>defer</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-20</code></td>
+                  <td><span class="badge badge-done">Low</span></td>
+                  <td>Aviso de clave propia cuando el roster omite <code>selfId</code></td>
+                  <td>Antes de la migración</td>
+                  <td><code>fixed</code> (verificado 2026-12-20)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <footer>
+          Documento generado a partir de <code>ROADMAP.md</code> y contrastado con
+          <code>SECURITY.md</code> (Komwasai / <code>chat-rsa</code>). Autocontenido, sin
+          dependencias externas y listo para lectura local o impresión.
+        </footer>
+      </main>
+    </div>
+
+    <script>
+      const STORAGE_KEY = 'komwasai-roadmap-color-scheme';
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const themeBtn = document.getElementById('theme-toggle-btn');
+
+      function systemScheme() {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+
+      function applyScheme(value) {
+        if (!meta) return;
+        meta.content = value ?? 'light dark';
+      }
+
+      function readStoredScheme() {
+        try {
+          const val = localStorage.getItem(STORAGE_KEY);
+          return val === 'light' || val === 'dark' ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          const stored = readStoredScheme();
+          const rendered = stored ?? systemScheme();
+          const target = rendered === 'dark' ? 'light' : 'dark';
+          const sys = systemScheme();
+
+          if (target === sys) {
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+            } catch {
+              // Ignore storage restrictions.
+            }
+            applyScheme(null);
+          } else {
+            try {
+              localStorage.setItem(STORAGE_KEY, target);
+            } catch {
+              // Ignore storage restrictions.
+            }
+            applyScheme(target);
+          }
+        });
+      }
+
+      window.addEventListener('storage', (event) => {
+        if (event.key === STORAGE_KEY) {
+          applyScheme(event.newValue);
+        }
+      });
+
+      const root = document.getElementById('roadmap-root');
+      const toggleAllBtn = document.getElementById('toggle-all-btn');
+
+      function syncToggleAll() {
+        if (!root || !toggleAllBtn) return;
+        const items = root.querySelectorAll('details.item');
+        const allOpen = items.length > 0 && Array.prototype.every.call(items, (d) => d.open);
+        toggleAllBtn.setAttribute('aria-expanded', String(allOpen));
+      }
+
+      function runToggleAll() {
+        if (!root || !toggleAllBtn) return;
+        const expand = toggleAllBtn.getAttribute('aria-expanded') !== 'true';
+        for (const details of root.querySelectorAll('details.item')) {
+          details.open = expand;
+        }
+        syncToggleAll();
+      }
+
+      if (Object.hasOwn(HTMLButtonElement.prototype, 'commandForElement')) {
+        document.addEventListener(
+          'command',
+          (event) => {
+            if (event.command === '--toggle-all') {
+              runToggleAll();
+            }
+          },
+          { capture: true },
+        );
+      } else if (toggleAllBtn) {
+        toggleAllBtn.addEventListener('click', runToggleAll);
+      }
+
+      document.addEventListener(
+        'toggle',
+        (event) => {
+          if (event.target instanceof HTMLDetailsElement && event.target.matches('details.item')) {
+            syncToggleAll();
+          }
+        },
+        { capture: true },
+      );
+
+      syncToggleAll();
+    </script>
+  </body>
+</html>
