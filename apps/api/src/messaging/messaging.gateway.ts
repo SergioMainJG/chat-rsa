@@ -18,6 +18,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
@@ -32,6 +33,7 @@ import {
 
 import { SessionTokenService } from '../auth/session-token.service.js';
 import { USERS_REPOSITORY, type UsersRepository } from '../auth/users.repository.js';
+import { type Env, parseTrustedOrigins } from '../config/env.config.js';
 import {
   type MembersChangedEvent,
   MESSAGING_EVENTS,
@@ -51,7 +53,7 @@ type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 @Public()
 @SkipThrottle()
 @WebSocketGateway({
-  cors: { credentials: true, origin: true },
+  cors: false,
   path: SOCKET_IO_PATH,
 })
 export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -63,12 +65,19 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   private readonly socketsByUser = new Map<number, Set<string>>();
 
   constructor(
+    private readonly config: ConfigService<Env, true>,
     private readonly tokens: SessionTokenService,
     @Inject(USERS_REPOSITORY) private readonly users: UsersRepository,
     private readonly messaging: MessagingService,
   ) {}
 
   async handleConnection(client: TypedSocket): Promise<void> {
+    if (!this.isOriginAllowed(client)) {
+      client.emit('error', { code: 'forbidden', message: 'Origin not allowed', ref: null });
+      client.disconnect(true);
+      return;
+    }
+
     const authToken = extractHandshakeToken(client);
     const verified = authToken ? await this.tokens.verifyToken(authToken) : null;
     if (!verified) {
@@ -188,7 +197,7 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   @SubscribeMessage('message.send')
   async onMessageSend(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: MessageSendPayload,
+    @MessageBody() payload: MessageSendPayload | null | undefined,
   ): Promise<void> {
     const userId = this.sessionBySocket.get(client.id)?.userId;
     if (!userId) {
@@ -207,17 +216,17 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
         });
       }
     } catch (error: unknown) {
-      client.emit('error', mapSocketError(error, payload.idempotencyKey));
+      client.emit('error', mapSocketError(error, payload?.idempotencyKey ?? null));
     }
   }
 
   @SubscribeMessage('receipt')
   async onReceipt(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: ReceiptPayload,
+    @MessageBody() payload: null | ReceiptPayload | undefined,
   ): Promise<void> {
     const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId) {
+    if (!userId || !payload) {
       return;
     }
     try {
@@ -241,10 +250,10 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   @SubscribeMessage('room.subscribe')
   async onRoomSubscribe(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: RoomSubscribePayload,
+    @MessageBody() payload: null | RoomSubscribePayload | undefined,
   ): Promise<void> {
     const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId) {
+    if (!userId || !payload) {
       return;
     }
     try {
@@ -271,10 +280,10 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   @SubscribeMessage('typing')
   async onTyping(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: TypingPayload,
+    @MessageBody() payload: null | TypingPayload | undefined,
   ): Promise<void> {
     const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId || typeof payload.active !== 'boolean') {
+    if (!userId || typeof payload?.active !== 'boolean') {
       return;
     }
     try {
@@ -287,6 +296,27 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     } catch (error: unknown) {
       client.emit('error', mapSocketError(error, payload.roomId));
     }
+  }
+
+  private isOriginAllowed(client: TypedSocket): boolean {
+    const { origin } = client.handshake.headers;
+    if (typeof origin !== 'string' || origin.length === 0) {
+      // Non-browser clients (tests, CLI) omit Origin; cookie-less bearer handshakes are allowed.
+      return !hasSessionCookie(client.handshake.headers.cookie);
+    }
+    const trusted = parseTrustedOrigins(this.config.get('APP_ORIGINS', { infer: true }));
+    if (trusted.includes(origin)) {
+      return true;
+    }
+    const { host } = client.handshake.headers;
+    if (typeof host === 'string' && host.length > 0) {
+      try {
+        return new URL(origin).host === host;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   private onlineMembers(memberIds: readonly number[]): number[] {
@@ -319,6 +349,13 @@ function extractHandshakeToken(client: TypedSocket): string | undefined {
     }
   }
   return undefined;
+}
+
+function hasSessionCookie(cookieHeader: string | undefined): boolean {
+  if (typeof cookieHeader !== 'string') {
+    return false;
+  }
+  return cookieHeader.split(';').some((part) => part.trim().startsWith('chat_rsa_session='));
 }
 
 function mapSocketError(

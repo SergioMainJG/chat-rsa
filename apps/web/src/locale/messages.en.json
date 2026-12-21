@@ -24,6 +24,7 @@
     "chat.e2eeActive": "End-to-end encryption active",
     "chat.e2eeInitializing": "Initializing E2EE keys…",
     "chat.emptyRoom": "No encrypted messages in this room yet.",
+    "chat.encryptedFallback": "Encrypted message (no local key)",
     "chat.filterRoomsLabel": "Filter rooms",
     "chat.filterRoomsPlaceholder": "Search room…",
     "chat.loadingSession": "Checking your session…",

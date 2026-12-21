@@ -202,8 +202,14 @@ import { PublicHeader } from '../../shared/public-header';
                             <span>#{{ msg.senderId }} · E{{ msg.keyEpoch }}</span>
                             <time [attr.datetime]="msg.createdAt">{{ msg.createdAt }}</time>
                           </div>
-                          <p class="text-base-content mt-1 truncate font-mono text-xs">
-                            {{ msg.ciphertext }}
+                          <p class="text-base-content mt-1 text-sm leading-relaxed">
+                            @if (decryptedById()[msg.id]; as text) {
+                              {{ text }}
+                            } @else {
+                              <span class="text-ink-subtle italic" i18n="@@chat.encryptedFallback">
+                                Mensaje cifrado (sin clave local)
+                              </span>
+                            }
                           </p>
                         </div>
                       </article>
@@ -255,7 +261,6 @@ export class ChatPage implements OnDestroy, OnInit {
     queryFn: async () => this.api.listRooms(),
     queryKey: ['rooms'] as const,
   }));
-
   protected readonly orderedRooms = computed(() => {
     const rooms = this.roomsQuery.data() ?? [];
     const order = this.roomOrder();
@@ -270,10 +275,12 @@ export class ChatPage implements OnDestroy, OnInit {
     );
   });
   protected readonly selectedRoomId = signal<null | string>(null);
+
   protected readonly activeRoom = computed(() => {
     const id = this.selectedRoomId();
     return this.orderedRooms().find((r) => r.id === id) ?? null;
   });
+  protected readonly composeError = signal('');
   protected readonly composeModel = signal({ text: '' });
   protected readonly composeForm = form(this.composeModel, (path) => {
     required(path.text);
@@ -297,8 +304,9 @@ export class ChatPage implements OnDestroy, OnInit {
     },
   }));
   protected readonly crypto = inject(ChatCryptoService);
-
   protected readonly debouncedFilter = signal('');
+
+  protected readonly decryptedById = signal<Readonly<Record<string, string>>>({});
   protected readonly filteredRooms = computed(() => {
     const term = this.debouncedFilter();
     const rooms = this.orderedRooms();
@@ -368,6 +376,15 @@ export class ChatPage implements OnDestroy, OnInit {
         this.liveMessages.update((list) => [...list, incoming]);
       }
     });
+
+    effect(() => {
+      const user = this.auth.currentUser();
+      const list = this.messages();
+      if (!user || list.length === 0) {
+        return;
+      }
+      void this.decryptVisible(list, user.id);
+    });
   }
 
   ngOnDestroy(): void {
@@ -380,9 +397,24 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected onComposeSubmit(event: Event): void {
     event.preventDefault();
+    this.composeError.set('');
+    const room = this.activeRoom();
+    const user = this.auth.currentUser();
+    if (!room || !user) {
+      return;
+    }
     void submit(this.composeForm, async () => {
-      await Promise.resolve();
-      this.composeModel.set({ text: '' });
+      const text = this.composeModel().text.trim();
+      if (!text) {
+        return;
+      }
+      try {
+        const payload = await this.crypto.encryptForRoom(room, user.id, text);
+        this.socket.sendMessage(payload);
+        this.composeModel.set({ text: '' });
+      } catch {
+        this.composeError.set('Could not encrypt or send message.');
+      }
     });
   }
 
@@ -437,5 +469,28 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     this.socket.connect();
     await this.crypto.ensureSession(user.id).catch(() => null);
+  }
+
+  private async decryptVisible(list: readonly MessageView[], selfId: number): Promise<void> {
+    const existing = this.decryptedById();
+    const pending = list.filter((m) => !(m.id in existing));
+    if (pending.length === 0) {
+      return;
+    }
+    const entries = await Promise.all(
+      pending.map(async (msg) => {
+        const text = await this.crypto.decryptMessage(msg, selfId).catch(() => null);
+        return [msg.id, text] as const;
+      }),
+    );
+    const updates: Record<string, string> = {};
+    for (const [id, text] of entries) {
+      if (text !== null) {
+        updates[id] = text;
+      }
+    }
+    if (Object.keys(updates).length > 0) {
+      this.decryptedById.update((prev) => ({ ...prev, ...updates }));
+    }
   }
 }
