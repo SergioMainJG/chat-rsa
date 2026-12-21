@@ -97,6 +97,7 @@ export const MESSAGES_SABOTAGES = [
   'rooms-list-empty',
   'lookup-wrong-user',
   'keys-missing-member',
+  'keys-missing-signing-key',
   'join-wrong-members',
   'leave-stale-epoch',
   'sender-keys-500',
@@ -193,6 +194,12 @@ const BODY_REWRITES: Partial<Record<MessagesSabotage, BodyRewrite>> = {
   },
   'keys-missing-member': {
     body: (value) => list(value).slice(1),
+    method: 'GET',
+    path: new RegExp(`^${ROOM}/keys$`, 'u'),
+  },
+  'keys-missing-signing-key': {
+    body: (value) =>
+      list(value).map((entry) => Object.assign(object(entry), { signingPublicKey: null })),
     method: 'GET',
     path: new RegExp(`^${ROOM}/keys$`, 'u'),
   },

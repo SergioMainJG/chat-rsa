@@ -82,6 +82,7 @@ const REST: readonly Case[] = [
   ['rooms-list-empty', 'the rooms list is empty', ['rooms list includes the new room'], false],
   ['lookup-wrong-user', 'the lookup answers another id', ['user lookup returns {id, name}'], false],
   ['keys-missing-member', 'a member key is missing', ['room keys list every member'], false],
+  ['keys-missing-signing-key', 'a member signingPublicKey is missing', ['room keys list every member'], false],
   ['join-wrong-members', 'the join answer misses the new member', ['adding a member rotates the epoch'], false],
   ['leave-stale-epoch', 'the leave answer keeps the old epoch', ['leaving rotates the epoch'], false],
   [

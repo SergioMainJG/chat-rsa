@@ -104,6 +104,7 @@ function wire(recipientId: UserId): Record<string, unknown> {
     ephemeralPublicKey: bytes(32),
     iv: bytes(12),
     recipientId,
+    signature: bytes(64),
   };
 }
 

@@ -111,6 +111,7 @@ function sendInput(room: Room, idempotencyKey: string, chainIndex = 0): Record<s
     iv: bytes(12),
     keyEpoch: room.keyEpoch,
     roomId: room.id,
+    signature: bytes(64),
   };
 }
 

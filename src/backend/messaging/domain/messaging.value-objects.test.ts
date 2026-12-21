@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   ChainIndex,
   Ed25519PublicKey,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -141,6 +142,23 @@ describe('Ed25519PublicKey', () => {
     expect(Ed25519PublicKey.create(base64(33), 'signingPublicKey')).toEqual(error);
     expect(Ed25519PublicKey.create(undefined, 'signingPublicKey').ok).toBe(false);
     expect(Ed25519PublicKey.create(base64(32).replace(/[=]+$/u, ''), 'signingPublicKey').ok).toBe(false);
+  });
+});
+
+describe('Ed25519Signature', () => {
+  test('accepts exactly 64 bytes of base64 and rejects any other length (F-01)', () => {
+    const raw = base64(64);
+    const valid = Ed25519Signature.create(raw, 'signature');
+    expect(valid.ok && valid.value.toBase64()).toBe(raw);
+    expect(Ed25519Signature.create(base64(63), 'signature')).toEqual({
+      error: { field: 'signature', message: 'signature must be 64 bytes of base64' },
+      ok: false,
+    });
+    expect(Ed25519Signature.create(base64(65), 'signature')).toEqual({
+      error: { field: 'signature', message: 'signature must be 64 bytes of base64' },
+      ok: false,
+    });
+    expect(Ed25519Signature.create('', 'signature').ok).toBe(false);
   });
 });
 
