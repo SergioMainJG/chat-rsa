@@ -24,7 +24,14 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 - The T2 range (`92cab89..HEAD`) is high risk: item 5, delivery/environment. It changes the CI quality job (Node 26, `verify:api`, `verify:web`) and the `Containerfile` deps stage (workspace manifests).
 - Native review was attempted twice and stopped both times in preflight with `lens_context_budget_exceeded`. No review authority was created, so nothing needs to be abandoned or repaired. The second attempt ran after `ea3e261` untracked the committed `apps/web/.angular/` cache and still did not fit.
 - Retrying the same candidate cannot succeed. The provider's continuation is to review it as a chain of smaller commits, each under the budget. How to split it (for example contracts, api, web, CI/Containerfile) is the owner's call when publishing.
-- An independent `gentle-ai-verify` run covers S3, S5, S6, S8 and the item-5 risk in the meantime. Its verdict is not recorded here yet.
+- Independent `gentle-ai-verify` verdict: S3, S5, S6 and S8 met, no blockers. Item 5: CI met (Node set up before the frozen install, SHA-pinned). The verifier could not run `podman build` offline. The writer's own `podman build` runs after each task (`chat-rsa:t2a`, `t2b`, `t2c`) passed and the image imported the re-exported contracts. The old app was not booted in the image (it needs Postgres and Valkey).
+- The verifier's two proposed regressions were added: nested `/api` 404 for any method and SPA fallback outside `/api` (api e2e), and `src/shared/contracts/contracts.reexport.test.ts`.
+- Open advisories, left to the slices that need them:
+  - `@ark/aot` precompilation is not wired yet.
+  - `@angular/build` and `@angular/cli` are at 22.3.2 (the latest published).
+  - `OBSERVE_APP_*` is read outside the Arktype schema.
+  - The image grew from 126 MB to 190 MB because the workspaces' prod deps are installed.
+  - `@types/node` is ^24 while Node 26 is the runtime.
 - Defect found while inspecting the review scope: `dbd5a7b` committed the Angular CLI cache. It was fixed in `ea3e261` (`.angular/` is now gitignored).
 
 ## Next
