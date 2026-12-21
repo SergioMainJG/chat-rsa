@@ -21,7 +21,10 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 | T3c  | Playwright + `@axe-core/playwright` E2E & WCAG 2.0/2.1/2.2 AA suite against the built NestJS + Angular monolith; CSP `base-uri 'self'`, `inlineCritical: false`, and `routerLink="./"` fragment fixes                                                                                            | `a0c1d02`, `cc48630` |
 | T4a  | `apps/api`: `@nestjs/drizzle` (`drizzle-orm@rc`, `pg`), `@nestjs/cache-manager` + `@keyv/valkey`, `@nestjs/throttler`, `@nestjs/authentication` + `@nestjs/authorization`, `AuthModule` (`sign-up`, `sign-in`, `refresh`, `sign-out`, `GET /api/users/:name`), `HttpErrorFilter`                 | `50cd604`            |
 | T4b  | `apps/web`: Angular Signal Forms (`@angular/forms/signals`) + ArkType Standard Schema (`() => schema`), `SignInPage`, `SignUpPage`, `ChatPlaceholderPage`, `@Service()` `AuthService`, `guestOnlyGuard` / `authRequiredGuard`                                                                    | `e39213c`            |
-| T4c  | Playwright + AXE WCAG AA auth suite (`test/playwright/slice2-auth.spec.ts`): guard redirect, Signal Forms validation, zero CSP/console errors across `/es                                                                                                                                        | en/sign-in`and`/es   | en/sign-up` | `f308d50` |
+| T4c  | Playwright + AXE WCAG AA auth suite (`test/playwright/slice2-auth.spec.ts`): guard redirect, Signal Forms validation, zero CSP/console errors across `/es` & `/en` sign-in/sign-up                                                                                                               | `f308d50`            |
+| T5a  | `packages/contracts`: typed Socket.IO events (`SOCKET_IO_PATH`, `ClientToServerEvents`, `ServerToClientEvents`) added while keeping legacy `/ws` re-exports until `src/` retirement                                                                                                              | `85a89f7`            |
+| T5b  | `apps/api`: Drizzle messaging schema, `MessagingModule` (11 REST endpoints + `POST /rooms/:roomId/messages` with `@Idempotent()`), Socket.IO `MessagingGateway` (origin-validated against CSWSH), `@nestjs/event-emitter`, `@nestjs/outbox`, `@nestjs/resilience`                                | `351951a`, `490a677` |
+| T5c  | `apps/web`: ported Web Crypto E2EE (`src/frontend/messaging/crypto/` → `apps/web/src/app/messaging/crypto/`), `ChatCryptoService` (encrypt/decrypt), `ChatPage` with TanStack Query / Virtual / Pacer + `@angular/cdk/drag-drop` + Signal Forms                                                  | `cf71c18`, `490a677` |
 
 `bun run verify` runs the old app's checks plus `verify:api` (typecheck, Vitest unit + e2e) and `verify:web` (typecheck, Vitest). The `Containerfile` still ships the old Bun app; it only copies the workspace manifests so `bun install --frozen-lockfile` works.
 
@@ -34,7 +37,10 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 - The verifier's two proposed regressions were added: nested `/api` 404 for any method and SPA fallback outside `/api` (api e2e), and `src/shared/contracts/contracts.reexport.test.ts`.
 - **T3 (`8ccb7dc..cc48630`) independent verification (items 2 & 5):** initial probe caught 3 blockers (`base-uri 'none'` blocking `<base href="/es/">`, Beasties `inlineCritical` inline `<script>` blocked by `script-src 'self'`, and raw `href="#..."` resolving against `<base href>`). All 3 fixed in `cc48630` with Playwright regression assertions (zero console/pageerror, zero `media="print"` stylesheets, `/es/privacy#arco` fragment check). Focused recheck verdict: **PASS** (10/10 Playwright + AXE WCAG AA).
 - **T4 (`91dde98..f308d50`) independent verification (items 2 & 5):** verdict **PASS** (0 blockers, 3 advisories). `verify:api` (16 unit + 15 e2e), `verify:web` (8 unit), and `test:playwright` (16/16 Chromium + AXE WCAG AA) all green.
+- **T5 (`53fdadd..490a677`) independent verification (items 2, 3, 4 & 5):** initial review caught 2 blockers (Socket.IO `cors: { origin: true }` CSWSH and `ChatPage` encrypt/decrypt wiring). Both fixed in `490a677` with negative Socket.IO e2e tests (cross-origin, unauthenticated, stale epoch, duplicate idempotency, 403 non-member). Focused recheck verdict: **PASS** (0 blockers).
 - Open advisories, left to the slices that need them:
+  - Outbox & Idempotency currently use in-memory storage (`relay.enabled: false`); wire PostgreSQL/Valkey stores before production cutover.
+  - `test/load/messages.load.ts` still targets legacy `/ws` and should be updated for Socket.IO when retiring `src/`.
   - Password strength (`PasswordStrengthService`) currently runs synchronously on the main thread (bounded to 32 code points + throttled `5/60s`); can be offloaded to `worker_threads` if load tests show contention.
   - Real PostgreSQL + Valkey container integration tests for `DrizzleUsersRepository` and `KeyvValkey` should be added alongside Slice 3's messaging integration suite.
   - `clearSessionHint()` can append `; Secure` when `location.protocol === 'https:'` for consistency with prod `Set-Cookie`.
@@ -47,8 +53,10 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 
 ## Next
 
-1. **T5, slice 3**: messaging REST + Socket.IO gateway (`@nestjs/websockets`, `@nestjs/platform-socket.io`, `@nestjs/event-emitter`, `@nestjs/outbox`, `@nestjs/idempotency`, `@nestjs/resilience`), Angular chat with TanStack Query/Virtual/Pacer + `@angular/cdk` drag-and-drop wrapping the existing crypto (`src/frontend/messaging/crypto/`).
-2. Then: Containerfile/render.yaml per NestJS deployment docs, CI on Node, retire `src/`.
+1. **T6 (Cutover & Deployment)**:
+   - Update `Containerfile`, `render.yaml`, and `.containerignore` per `https://docs.nestjs.com/deployment` to ship the NestJS + Angular monolith on Node 26.
+   - Wire PostgreSQL/Valkey stores for `@nestjs/outbox` and `@nestjs/idempotency`, update `test/load/messages.load.ts` for Socket.IO, and run real Postgres + Valkey container integration tests.
+   - Retire legacy `src/` once cutover is verified.
 
 ## Notes for whoever resumes
 
