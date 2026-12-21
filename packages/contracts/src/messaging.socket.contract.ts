@@ -12,27 +12,8 @@ import type { EncryptedPayloadWire, MessageView } from './messaging.contract.ts'
  */
 export const SOCKET_IO_PATH = '/socket.io';
 
-export type MessageSendPayload = EncryptedPayloadWire & {
-  readonly chainIndex: number;
-  readonly idempotencyKey: string;
-  readonly keyEpoch: number;
-  readonly roomId: string;
-  readonly signature: string;
-};
-
-export type TypingPayload = {
-  readonly active: boolean;
-  readonly roomId: string;
-};
-
-export type ReceiptPayload = {
-  readonly kind: 'delivered' | 'read';
-  readonly messageId: string;
-  readonly roomId: string;
-};
-
-export type RoomSubscribePayload = {
-  readonly roomId: string;
+export type AuthRefreshedPayload = {
+  readonly expiresAt: string;
 };
 
 export type MessageAckPayload = {
@@ -46,38 +27,12 @@ export type MessageNewPayload = {
   readonly message: MessageView;
 };
 
-export type TypingBroadcastPayload = {
-  readonly active: boolean;
-  readonly roomId: string;
-  readonly userId: number;
-};
-
-export type ReceiptBroadcastPayload = {
-  readonly delivered: null | string;
-  readonly read: null | string;
-  readonly roomId: string;
-  readonly userId: number;
-};
-
-export type ReadyPayload = {
-  readonly expiresAt: string;
-  readonly roomIds: readonly string[];
-  readonly userId: number;
-};
-
-export type AuthRefreshedPayload = {
-  readonly expiresAt: string;
-};
-
-export type RoomRotatedPayload = {
+export type MessageSendPayload = EncryptedPayloadWire & {
+  readonly chainIndex: number;
+  readonly idempotencyKey: string;
   readonly keyEpoch: number;
   readonly roomId: string;
-};
-
-export type SenderKeysAvailablePayload = {
-  readonly keyEpoch: number;
-  readonly roomId: string;
-  readonly senderId: number;
+  readonly signature: string;
 };
 
 export type PresencePayload = {
@@ -91,11 +46,56 @@ export type PresenceSnapshotPayload = {
   readonly roomId: string;
 };
 
+export type ReadyPayload = {
+  readonly expiresAt: string;
+  readonly roomIds: readonly string[];
+  readonly userId: number;
+};
+
+export type ReceiptBroadcastPayload = {
+  readonly delivered: null | string;
+  readonly read: null | string;
+  readonly roomId: string;
+  readonly userId: number;
+};
+
+export type ReceiptPayload = {
+  readonly kind: 'delivered' | 'read';
+  readonly messageId: string;
+  readonly roomId: string;
+};
+
+export type RoomRotatedPayload = {
+  readonly keyEpoch: number;
+  readonly roomId: string;
+};
+
+export type RoomSubscribePayload = {
+  readonly roomId: string;
+};
+
+export type SenderKeysAvailablePayload = {
+  readonly keyEpoch: number;
+  readonly roomId: string;
+  readonly senderId: number;
+};
+
 export type SocketErrorPayload = {
   readonly code: SocketErrorCode;
   readonly message: string;
   /** The idempotency key or room id the error refers to, when there is one. */
   readonly ref: null | string;
+};
+
+export type TypingBroadcastPayload = {
+  readonly active: boolean;
+  readonly roomId: string;
+  readonly userId: number;
+};
+
+export type TypingPayload = {
+  readonly active: boolean;
+  readonly roomId: string;
 };
 
 /** Socket.IO events emitted by clients to the NestJS gateway. */
