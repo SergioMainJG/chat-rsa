@@ -1,0 +1,10 @@
+{
+  "errors": {
+    "forbidden": "Access denied.",
+    "internal": "Internal server error.",
+    "notFound": "Resource not found."
+  },
+  "health": {
+    "ok": "Service available."
+  }
+}

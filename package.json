@@ -9,6 +9,7 @@
   ],
   "type": "module",
   "scripts": {
+    "build:api": "bun run --cwd apps/api build",
     "build:web": "bun run --cwd apps/web build",
     "dev": "bun --hot src/backend/main.ts --hostname 0.0.0.0",
     "pod:down": "bun scripts/pod.ts down",
@@ -21,6 +22,7 @@
     "test:integration": "bun test ./test/integration --pass-with-no-tests",
     "test:load": "bun scripts/load.ts",
     "test:load:probes": "bun test ./test/load --timeout 180000 --reporter=junit --reporter-outfile=test-load-auth.xml",
+    "test:playwright": "playwright test",
     "test:unit": "bun test ./src --pass-with-no-tests",
     "typecheck": "tsc --noEmit",
     "verify": "bun fmt --check && bun lint --max-warnings 0 && bun run typecheck && bun run test:unit && bun run verify:api && bun run verify:web",
@@ -34,8 +36,10 @@
     "jose": "^6.2.17"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@neon/config": "1.16.0",
     "@neon/env": "2.1.27",
+    "@playwright/test": "1.66.1",
     "@types/bun": "^1.4.4",
     "@types/k6": "2.3.1",
     "eslint-plugin-perfectionist": "5.13.0",
