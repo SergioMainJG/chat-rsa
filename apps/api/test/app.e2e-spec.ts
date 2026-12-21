@@ -42,6 +42,16 @@ describe('API shell (e2e)', () => {
     expect(res.body).toMatchObject({ statusCode: 404 });
   });
 
+  it('an unknown nested /api route is a JSON 404 for any method', async () => {
+    const res = await request(app.getHttpServer()).post('/api/health/x').expect(404);
+    expect(res.headers['content-type']).toMatch(/application\/json/u);
+  });
+
+  it('a client-side route outside /api falls back to index.html', async () => {
+    const res = await request(app.getHttpServer()).get('/es/sign-in').expect(200);
+    expect(res.text).toContain('<title>chat-rsa</title>');
+  });
+
   it('GET / serves the frontend index.html from the static root', async () => {
     const res = await request(app.getHttpServer()).get('/').expect(200);
     expect(res.headers['content-type']).toMatch(/text\/html/u);
