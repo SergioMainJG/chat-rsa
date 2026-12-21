@@ -49,56 +49,63 @@ import { PublicHeader } from '../../shared/public-header';
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#account"
+                fragment="account"
                 i18n="@@terms.toc1"
+                routerLink="./"
                 >Tu cuenta</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#encryption"
+                fragment="encryption"
                 i18n="@@terms.toc2"
+                routerLink="./"
                 >Cifrado y claves en tu dispositivo</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#acceptable-use"
+                fragment="acceptable-use"
                 i18n="@@terms.toc3"
+                routerLink="./"
                 >Uso aceptable</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#liability"
+                fragment="liability"
                 i18n="@@terms.toc4"
+                routerLink="./"
                 >Disponibilidad y responsabilidad</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#intellectual-property"
+                fragment="intellectual-property"
                 i18n="@@terms.toc5"
+                routerLink="./"
                 >Propiedad intelectual</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#termination"
+                fragment="termination"
                 i18n="@@terms.toc6"
+                routerLink="./"
                 >Suspensión y cancelación</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#changes"
+                fragment="changes"
                 i18n="@@terms.toc7"
+                routerLink="./"
                 >Cambios y legislación aplicable</a
               >
             </li>

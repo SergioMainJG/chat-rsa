@@ -6,7 +6,9 @@ import { RouterLink } from '@angular/router';
   imports: [NgOptimizedImage, RouterLink],
   selector: 'app-public-header',
   template: `
-    <a class="skip-link" href="#main" i18n="@@a11y.skipToContent">Saltar al contenido</a>
+    <a class="skip-link" fragment="main" i18n="@@a11y.skipToContent" routerLink="./"
+      >Saltar al contenido</a
+    >
     <header class="border-field-line bg-base-100/95 sticky top-0 z-40 border-b backdrop-blur-xs">
       <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <a
