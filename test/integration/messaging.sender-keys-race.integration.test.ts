@@ -6,6 +6,7 @@ import type { UserId } from '../../src/backend/user/domain/user.value-objects.ts
 import { StoreSenderKeysUseCase } from '../../src/backend/messaging/application/messaging.keys.use-case.ts';
 import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
 import {
+  Ed25519Signature,
   EncryptedPayload,
   type KeyEpoch,
   RoomName,
@@ -50,6 +51,7 @@ function envelope(room: Room, keyEpoch: KeyEpoch, sender: UserId, recipient: Use
     recipientId: recipient,
     roomId: room.id,
     senderId: sender,
+    signature: Ed25519Signature.restore(new Uint8Array(64).fill(3)),
   };
 }
 

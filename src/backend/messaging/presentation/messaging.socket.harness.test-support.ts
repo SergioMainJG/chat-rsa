@@ -203,6 +203,7 @@ export function sendFrame(
     iv: zeros(12),
     keyEpoch: target.keyEpoch,
     roomId: target.id,
+    signature: zeros(64),
     type: 'message.send',
   };
 }

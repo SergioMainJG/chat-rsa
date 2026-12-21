@@ -14,6 +14,7 @@ import {
 import {
   type AppendOutcome,
   type HistoryQuery,
+  type IdentityKeys,
   KeyDirectory,
   MemberDirectory,
   MessageRepository,
@@ -28,16 +29,15 @@ import {
   type MessageId,
   RoomId,
   uuidV7Bound,
-  type X25519PublicKey,
 } from '../domain/messaging.value-objects.ts';
 
 /** Deterministic UUIDv7 ids: one per millisecond from a fixed start, so order is creation order. */
 let clock = Date.UTC(2026, 10, 12);
 
 export class InMemoryKeyDirectory extends KeyDirectory {
-  readonly keys = new Map<UserId, X25519PublicKey>();
+  readonly keys = new Map<UserId, IdentityKeys>();
 
-  override async find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, X25519PublicKey>> {
+  override async find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, IdentityKeys>> {
     return new Map(
       userIds.flatMap((id) => {
         const key = this.keys.get(id);
@@ -46,8 +46,8 @@ export class InMemoryKeyDirectory extends KeyDirectory {
     );
   }
 
-  override async publish(userId: UserId, key: X25519PublicKey): Promise<void> {
-    this.keys.set(userId, key);
+  override async publish(userId: UserId, keys: IdentityKeys): Promise<void> {
+    this.keys.set(userId, keys);
   }
 }
 

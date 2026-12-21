@@ -3,6 +3,7 @@ import type { Message, NewMessage, SenderKeyEnvelope } from './messaging.message
 import type { ReceiptKind, Watermarks } from './messaging.receipt.ts';
 import type { Room, RoomDraft } from './messaging.room.entity.ts';
 import type {
+  Ed25519PublicKey,
   IdempotencyKey,
   KeyEpoch,
   MessageId,
@@ -23,9 +24,20 @@ export type HistoryQuery = {
   readonly limit: number;
 };
 
+/** A user's published identity public keys. */
+export type IdentityKeys = {
+  readonly publicKey: X25519PublicKey;
+  /** Null for an identity published before signing keys existed (F-01). */
+  readonly signingPublicKey: Ed25519PublicKey | null;
+};
+
 export abstract class KeyDirectory {
-  abstract find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, X25519PublicKey>>;
-  abstract publish(userId: UserId, key: X25519PublicKey): Promise<void>;
+  abstract find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, IdentityKeys>>;
+  /** Stores (or replaces) both keys of the user's identity. */
+  abstract publish(
+    userId: UserId,
+    keys: IdentityKeys & { readonly signingPublicKey: Ed25519PublicKey },
+  ): Promise<void>;
 }
 
 /** Display names of users, for members of a room the caller belongs to. */

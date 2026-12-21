@@ -10,6 +10,7 @@ import {
 } from '../domain/messaging.repository.ts';
 import {
   ChainIndex,
+  Ed25519Signature,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -28,6 +29,7 @@ type MessageRow = {
   readonly key_epoch: number;
   readonly room_id: string;
   readonly sender_id: number;
+  readonly signature: null | Uint8Array;
 };
 
 /** SQLSTATE raised by the `messages_assert_sender_is_member` trigger. */
@@ -46,9 +48,10 @@ export class PostgresMessageRepository extends MessageRepository {
     const { payload } = message;
     try {
       const [row] = await this.sql<MessageRow[]>`
-        INSERT INTO messages (room_id, sender_id, idempotency_key, key_epoch, chain_index, ciphertext, iv, auth_tag)
+        INSERT INTO messages (room_id, sender_id, idempotency_key, key_epoch, chain_index, ciphertext, iv, auth_tag, signature)
         VALUES (${message.roomId}, ${message.senderId}, ${message.idempotencyKey}, ${message.keyEpoch},
-                ${message.chainIndex}, ${payload.ciphertext}, ${payload.iv}, ${payload.authTag})
+                ${message.chainIndex}, ${payload.ciphertext}, ${payload.iv}, ${payload.authTag},
+                ${message.signature?.bytes ?? null})
         ON CONFLICT (sender_id, idempotency_key) DO NOTHING
         RETURNING *
       `;
@@ -128,5 +131,7 @@ function toMessage(row: MessageRow): Message {
     }),
     roomId: RoomId.restore(row.room_id),
     senderId: UserId.restore(row.sender_id),
+    signature:
+      row.signature === null ? null : Ed25519Signature.restore(new Uint8Array(row.signature)),
   });
 }

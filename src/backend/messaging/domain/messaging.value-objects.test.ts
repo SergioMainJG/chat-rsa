@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   ChainIndex,
+  Ed25519PublicKey,
   EncryptedPayload,
   IdempotencyKey,
   KeyEpoch,
@@ -121,6 +122,25 @@ describe('X25519PublicKey', () => {
       error: { field: 'publicKey', message: 'publicKey must be 32 bytes of base64' },
       ok: false,
     });
+  });
+});
+
+describe('Ed25519PublicKey', () => {
+  test('accepts exactly 32 bytes of base64 and round-trips it', () => {
+    const raw = base64(32);
+    const result = Ed25519PublicKey.create(raw, 'signingPublicKey');
+    expect(result.ok && result.value.toBase64()).toBe(raw);
+  });
+
+  test('rejects any other length, a missing value and base64 without its padding', () => {
+    const error = {
+      error: { field: 'signingPublicKey', message: 'signingPublicKey must be 32 bytes of base64' },
+      ok: false,
+    } as const;
+    expect(Ed25519PublicKey.create(base64(31), 'signingPublicKey')).toEqual(error);
+    expect(Ed25519PublicKey.create(base64(33), 'signingPublicKey')).toEqual(error);
+    expect(Ed25519PublicKey.create(undefined, 'signingPublicKey').ok).toBe(false);
+    expect(Ed25519PublicKey.create(base64(32).replace(/[=]+$/u, ''), 'signingPublicKey').ok).toBe(false);
   });
 });
 

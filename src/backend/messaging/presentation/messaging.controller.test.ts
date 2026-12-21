@@ -102,7 +102,14 @@ beforeEach(() => {
 });
 
 function envelope(recipientId: number): Record<string, unknown> {
-  return { authTag: zeros(16), ciphertext: zeros(32), ephemeralPublicKey: zeros(32), iv: zeros(12), recipientId };
+  return {
+    authTag: zeros(16),
+    ciphertext: zeros(32),
+    ephemeralPublicKey: zeros(32),
+    iv: zeros(12),
+    recipientId,
+    signature: zeros(64),
+  };
 }
 
 function getRequest(path: string): Request {
@@ -264,6 +271,7 @@ describe('history and receipts', () => {
       iv: zeros(12),
       keyEpoch: room.keyEpoch,
       roomId: room.id,
+      signature: zeros(64),
     });
     if (!sent.ok) {
       throw sent.error;
@@ -313,25 +321,48 @@ describe('members', () => {
 });
 
 describe('keys', () => {
-  test('PUT /api/keys/identity publishes the key, and members read it', async () => {
+  test('PUT /api/keys/identity publishes both keys, and members read them', async () => {
     const room = await trio();
     const publicKey = zeros(32);
+    const signingPublicKey = Buffer.alloc(32, 9).toString('base64');
 
-    const published = await controller.publishIdentityKey(jsonRequest('PUT', '/api/keys/identity', { publicKey }), BOB);
+    const published = await controller.publishIdentityKey(
+      jsonRequest('PUT', '/api/keys/identity', { publicKey, signingPublicKey }),
+      BOB,
+    );
     const listed = await controller.roomKeys(getRequest(`/api/rooms/${room.id}/keys`), ALICE, room.id);
 
     expect(published.status).toBe(200);
-    expect(await published.json()).toEqual({ publicKey, userId: BOB });
-    expect(await listed.json()).toEqual([{ publicKey, userId: BOB }]);
+    expect(await published.json()).toEqual({ publicKey, signingPublicKey, userId: BOB });
+    expect(await listed.json()).toEqual([{ publicKey, signingPublicKey, userId: BOB }]);
   });
 
   test('PUT /api/keys/identity rejects an unknown key', async () => {
     const response = await controller.publishIdentityKey(
-      jsonRequest('PUT', '/api/keys/identity', { privateKey: 'x', publicKey: zeros(32) }),
+      jsonRequest('PUT', '/api/keys/identity', { privateKey: 'x', publicKey: zeros(32), signingPublicKey: zeros(32) }),
       BOB,
     );
 
     expect(response.status).toBe(400);
+  });
+
+  test('PUT /api/keys/identity without a 32-byte signing key answers 400 on that field and stores nothing', async () => {
+    const room = await trio();
+
+    const missing = await controller.publishIdentityKey(
+      jsonRequest('PUT', '/api/keys/identity', { publicKey: zeros(32) }),
+      BOB,
+    );
+    const short = await controller.publishIdentityKey(
+      jsonRequest('PUT', '/api/keys/identity', { publicKey: zeros(32), signingPublicKey: zeros(16) }),
+      BOB,
+    );
+    const listed = await controller.roomKeys(getRequest(`/api/rooms/${room.id}/keys`), ALICE, room.id);
+
+    expect(missing.status).toBe(400);
+    expect(short.status).toBe(400);
+    expect(JSON.stringify(await missing.json())).toContain('signingPublicKey');
+    expect(await listed.json()).toEqual([]);
   });
 
   test('POST sender-keys answers 201, announces the epoch, and the recipient fetches its envelope', async () => {

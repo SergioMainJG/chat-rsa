@@ -18,6 +18,8 @@ export const MAX_ENVELOPE_BYTES = 256;
 export const IV_BYTES = 12;
 export const AUTH_TAG_BYTES = 16;
 export const X25519_KEY_BYTES = 32;
+export const ED25519_KEY_BYTES = 32;
+export const ED25519_SIGNATURE_BYTES = 64;
 export const MAX_ROOM_NAME_LENGTH = 100;
 
 const MAX_INT32 = 2_147_483_647;
@@ -139,6 +141,45 @@ export class RoomName {
 
   static restore(value: string): RoomName {
     return new RoomName(brand<string, 'RoomName'>(value));
+  }
+}
+
+/** Raw Ed25519 signing public key (F-01). The server never sees a private key. */
+export class Ed25519PublicKey {
+  private constructor(readonly bytes: Uint8Array) {}
+
+  static create(raw: unknown, field: string): Result<Ed25519PublicKey, FieldError> {
+    const bytes = bytesOf(raw, field, { max: ED25519_KEY_BYTES, min: ED25519_KEY_BYTES });
+    return bytes.ok ? ok(new Ed25519PublicKey(bytes.value)) : bytes;
+  }
+
+  static restore(bytes: Uint8Array): Ed25519PublicKey {
+    return new Ed25519PublicKey(bytes);
+  }
+
+  toBase64(): string {
+    return this.bytes.toBase64();
+  }
+}
+
+/** Raw 64-byte Ed25519 signature (F-01). */
+export class Ed25519Signature {
+  private constructor(readonly bytes: Uint8Array) {}
+
+  static create(raw: unknown, field = 'signature'): Result<Ed25519Signature, FieldError> {
+    const bytes = bytesOf(raw, field, {
+      max: ED25519_SIGNATURE_BYTES,
+      min: ED25519_SIGNATURE_BYTES,
+    });
+    return bytes.ok ? ok(new Ed25519Signature(bytes.value)) : bytes;
+  }
+
+  static restore(bytes: Uint8Array): Ed25519Signature {
+    return new Ed25519Signature(bytes);
+  }
+
+  toBase64(): string {
+    return this.bytes.toBase64();
   }
 }
 

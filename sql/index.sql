@@ -10,12 +10,19 @@ ALTER TABLE users
   ADD COLUMN IF NOT EXISTS terms_version TEXT,
   ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
 
--- X25519 identity public key per user (raw 32 bytes). Private key never leaves the client.
+-- Identity public keys per user (raw 32 bytes each): X25519 for key agreement and Ed25519 for
+-- signatures (F-01). Private keys never leave the client. Rows published before signing keys
+-- existed keep a NULL signing_public_key until the client republishes.
 CREATE TABLE IF NOT EXISTS user_identity_keys (
   user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
   public_key BYTEA NOT NULL CONSTRAINT user_identity_keys_public_key_len CHECK (octet_length(public_key) = 32),
+  signing_public_key BYTEA CONSTRAINT user_identity_keys_signing_public_key_len CHECK (octet_length(signing_public_key) = 32),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE user_identity_keys
+  ADD COLUMN IF NOT EXISTS signing_public_key BYTEA
+    CONSTRAINT user_identity_keys_signing_public_key_len CHECK (octet_length(signing_public_key) = 32);
 
 CREATE TABLE IF NOT EXISTS rooms (
   id UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -41,7 +48,7 @@ CREATE TABLE IF NOT EXISTS room_members (
 CREATE INDEX IF NOT EXISTS room_members_user_idx ON room_members (user_id, room_id);
 
 -- Sender Keys: each sender's chain key for one epoch, encrypted to one recipient
--- (ephemeral X25519 ECDH -> HKDF-SHA256 -> AES-256-GCM).
+-- (ephemeral X25519 ECDH -> HKDF-SHA256 -> AES-256-GCM) and signed with Ed25519 (F-01).
 CREATE TABLE IF NOT EXISTS sender_key_envelopes (
   room_id UUID NOT NULL,
   key_epoch INTEGER NOT NULL CONSTRAINT sender_key_envelopes_epoch_nonneg CHECK (key_epoch >= 0),
@@ -51,11 +58,16 @@ CREATE TABLE IF NOT EXISTS sender_key_envelopes (
   ciphertext BYTEA NOT NULL CONSTRAINT sender_key_envelopes_ciphertext_len CHECK (octet_length(ciphertext) BETWEEN 1 AND 256),
   iv BYTEA NOT NULL CONSTRAINT sender_key_envelopes_iv_len CHECK (octet_length(iv) = 12),
   auth_tag BYTEA NOT NULL CONSTRAINT sender_key_envelopes_tag_len CHECK (octet_length(auth_tag) = 16),
+  signature BYTEA CONSTRAINT sender_key_envelopes_signature_len CHECK (octet_length(signature) = 64),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (room_id, key_epoch, sender_id, recipient_id),
   FOREIGN KEY (room_id, sender_id) REFERENCES room_members (room_id, user_id) ON DELETE CASCADE,
   FOREIGN KEY (room_id, recipient_id) REFERENCES room_members (room_id, user_id) ON DELETE CASCADE
 );
+
+ALTER TABLE sender_key_envelopes
+  ADD COLUMN IF NOT EXISTS signature BYTEA
+    CONSTRAINT sender_key_envelopes_signature_len CHECK (octet_length(signature) = 64);
 CREATE INDEX IF NOT EXISTS sender_key_envelopes_recipient_idx
   ON sender_key_envelopes (recipient_id, room_id, key_epoch);
 
@@ -70,10 +82,15 @@ CREATE TABLE IF NOT EXISTS messages (
   ciphertext BYTEA NOT NULL CONSTRAINT messages_ciphertext_len CHECK (octet_length(ciphertext) BETWEEN 1 AND 65536),
   iv BYTEA NOT NULL CONSTRAINT messages_iv_len CHECK (octet_length(iv) = 12),
   auth_tag BYTEA NOT NULL CONSTRAINT messages_tag_len CHECK (octet_length(auth_tag) = 16),
+  signature BYTEA CONSTRAINT messages_signature_len CHECK (octet_length(signature) = 64),
   created_at TIMESTAMPTZ GENERATED ALWAYS AS (uuid_extract_timestamp(id)) STORED,
   CONSTRAINT messages_idempotency_uq UNIQUE (sender_id, idempotency_key),
   CONSTRAINT messages_chain_uq UNIQUE (room_id, sender_id, key_epoch, chain_index)
 );
+
+ALTER TABLE messages
+  ADD COLUMN IF NOT EXISTS signature BYTEA
+    CONSTRAINT messages_signature_len CHECK (octet_length(signature) = 64);
 CREATE INDEX IF NOT EXISTS messages_room_id_desc_idx ON messages (room_id, id DESC);
 
 -- Member counter + key epoch bump. The UPDATE row-locks the room, serializing concurrent

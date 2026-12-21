@@ -151,6 +151,7 @@ function sendFrame(
     iv: new Uint8Array(12).toBase64(),
     keyEpoch,
     roomId,
+    signature: new Uint8Array(64).toBase64(),
     type: 'message.send',
   };
 }

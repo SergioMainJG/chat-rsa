@@ -39,7 +39,7 @@ export type MessagingController = {
   readonly listRooms: ActorHandler;
   /** `GET /api/rooms/:roomId/members`: `{ id, name }[]` of the members. */
   readonly members: RoomHandler;
-  /** `PUT /api/keys/identity`, body `{ publicKey }`. */
+  /** `PUT /api/keys/identity`, body `{ publicKey, signingPublicKey }` (both required). */
   readonly publishIdentityKey: ActorHandler;
   /** `GET /api/rooms/:roomId/receipts`: `{ userId, delivered, read }[]`. */
   readonly receipts: RoomHandler;
@@ -72,7 +72,14 @@ export type MessagingUseCases = {
 /** Handler of a `/api/rooms/:roomId/...` route; the router passes the raw path parameter. */
 export type RoomHandler = (request: Request, actor: UserId, roomId: string) => Promise<Response>;
 
-const ENVELOPE_KEYS = ['authTag', 'ciphertext', 'ephemeralPublicKey', 'iv', 'recipientId'];
+const ENVELOPE_KEYS = [
+  'authTag',
+  'ciphertext',
+  'ephemeralPublicKey',
+  'iv',
+  'recipientId',
+  'signature',
+];
 
 /**
  * REST side of messaging (history, rooms, keys). Every handler reads its body or query strictly, so
@@ -147,7 +154,7 @@ export function createMessagingController({
       }),
     publishIdentityKey: async (request, actor) =>
       respond(request, logger, async () => {
-        const body = await readJsonObject(request, ['publicKey']);
+        const body = await readJsonObject(request, ['publicKey', 'signingPublicKey']);
         return resultResponse(request, await useCases.publishIdentityKey.execute(actor, body));
       }),
     receipts: async (request, actor, roomId) =>

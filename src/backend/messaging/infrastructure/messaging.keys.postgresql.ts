@@ -4,8 +4,14 @@ import type { SenderKeyEnvelope } from '../domain/messaging.message.entity.ts';
 
 import { ConflictError, ForbiddenError } from '../../shared/domain/app.error.ts';
 import { UserId } from '../../user/domain/user.value-objects.ts';
-import { KeyDirectory, SenderKeyRepository } from '../domain/messaging.repository.ts';
 import {
+  type IdentityKeys,
+  KeyDirectory,
+  SenderKeyRepository,
+} from '../domain/messaging.repository.ts';
+import {
+  Ed25519PublicKey,
+  Ed25519Signature,
   EncryptedPayload,
   KeyEpoch,
   RoomId,
@@ -21,6 +27,7 @@ type EnvelopeRow = {
   readonly recipient_id: number;
   readonly room_id: string;
   readonly sender_id: number;
+  readonly signature: null | Uint8Array;
 };
 
 const FOREIGN_KEY_VIOLATION = '23503';
@@ -31,26 +38,42 @@ export class PostgresKeyDirectory extends KeyDirectory {
     super();
   }
 
-  override async find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, X25519PublicKey>> {
+  override async find(userIds: readonly UserId[]): Promise<ReadonlyMap<UserId, IdentityKeys>> {
     if (userIds.length === 0) {
       return new Map();
     }
-    const rows = await this.sql<Array<{ public_key: Uint8Array; user_id: number }>>`
-      SELECT user_id, public_key FROM user_identity_keys WHERE user_id IN ${this.sql(userIds)}
+    const rows = await this.sql<
+      Array<{ public_key: Uint8Array; signing_public_key: null | Uint8Array; user_id: number }>
+    >`
+      SELECT user_id, public_key, signing_public_key FROM user_identity_keys
+      WHERE user_id IN ${this.sql(userIds)}
       ORDER BY user_id
     `;
     return new Map(
       rows.map((row) => [
         UserId.restore(row.user_id),
-        X25519PublicKey.restore(new Uint8Array(row.public_key)),
+        {
+          publicKey: X25519PublicKey.restore(new Uint8Array(row.public_key)),
+          signingPublicKey:
+            row.signing_public_key === null
+              ? null
+              : Ed25519PublicKey.restore(new Uint8Array(row.signing_public_key)),
+        },
       ]),
     );
   }
 
-  override async publish(userId: UserId, key: X25519PublicKey): Promise<void> {
+  override async publish(
+    userId: UserId,
+    { publicKey, signingPublicKey }: IdentityKeys & { readonly signingPublicKey: Ed25519PublicKey },
+  ): Promise<void> {
     await this.sql`
-      INSERT INTO user_identity_keys (user_id, public_key) VALUES (${userId}, ${key.bytes})
-      ON CONFLICT (user_id) DO UPDATE SET public_key = EXCLUDED.public_key, updated_at = now()
+      INSERT INTO user_identity_keys (user_id, public_key, signing_public_key)
+      VALUES (${userId}, ${publicKey.bytes}, ${signingPublicKey.bytes})
+      ON CONFLICT (user_id) DO UPDATE SET
+        public_key = EXCLUDED.public_key,
+        signing_public_key = EXCLUDED.signing_public_key,
+        updated_at = now()
     `;
   }
 }
@@ -66,7 +89,7 @@ export class PostgresSenderKeyRepository extends SenderKeyRepository {
     keyEpoch: KeyEpoch,
   ): Promise<SenderKeyEnvelope[]> {
     const rows = await this.sql<EnvelopeRow[]>`
-      SELECT room_id, key_epoch, sender_id, recipient_id, ephemeral_public_key, ciphertext, iv, auth_tag
+      SELECT room_id, key_epoch, sender_id, recipient_id, ephemeral_public_key, ciphertext, iv, auth_tag, signature
       FROM sender_key_envelopes
       WHERE room_id = ${roomId} AND recipient_id = ${recipientId} AND key_epoch = ${keyEpoch}
       ORDER BY sender_id
@@ -97,6 +120,7 @@ export class PostgresSenderKeyRepository extends SenderKeyRepository {
       recipient_id: envelope.recipientId,
       room_id: envelope.roomId,
       sender_id: envelope.senderId,
+      signature: envelope.signature?.bytes ?? null,
     }));
     try {
       await this.sql.begin(async (tx) => {
@@ -120,7 +144,8 @@ export class PostgresSenderKeyRepository extends SenderKeyRepository {
           INSERT INTO sender_key_envelopes ${tx(rows)}
           ON CONFLICT (room_id, key_epoch, sender_id, recipient_id) DO UPDATE
           SET ephemeral_public_key = EXCLUDED.ephemeral_public_key, ciphertext = EXCLUDED.ciphertext,
-              iv = EXCLUDED.iv, auth_tag = EXCLUDED.auth_tag, created_at = now()
+              iv = EXCLUDED.iv, auth_tag = EXCLUDED.auth_tag, signature = EXCLUDED.signature,
+              created_at = now()
         `;
       });
     } catch (error) {
@@ -149,5 +174,7 @@ function toEnvelope(row: EnvelopeRow): SenderKeyEnvelope {
     recipientId: UserId.restore(row.recipient_id),
     roomId: RoomId.restore(row.room_id),
     senderId: UserId.restore(row.sender_id),
+    signature:
+      row.signature === null ? null : Ed25519Signature.restore(new Uint8Array(row.signature)),
   };
 }

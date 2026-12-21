@@ -4,6 +4,7 @@ import type {
 } from '../../../shared/contracts/messaging.contract.ts';
 import type { UserId } from '../../user/domain/user.value-objects.ts';
 import type {
+  IdentityKeys,
   KeyDirectory,
   RoomRepository,
   SenderKeyRepository,
@@ -19,6 +20,8 @@ import { err, ok, okVoid, type Result } from '../../shared/domain/result.ts';
 import { envelopeView, type SenderKeyEnvelope } from '../domain/messaging.message.entity.ts';
 import { MAX_MEMBERS, type Room } from '../domain/messaging.room.entity.ts';
 import {
+  Ed25519PublicKey,
+  Ed25519Signature,
   EncryptedPayload,
   KeyEpoch,
   MAX_ENVELOPE_BYTES,
@@ -71,22 +74,38 @@ export class ListRoomKeysUseCase {
       return room;
     }
     const keys = await this.keys.find(room.value.memberIds);
-    return ok([...keys].map(([userId, key]) => ({ publicKey: key.toBase64(), userId })));
+    return ok([...keys].map(([userId, identity]) => identityKeyView(userId, identity)));
   }
 }
 
-/** Publishes the caller's X25519 identity public key; its private key never leaves the browser. */
+/**
+ * Publishes the caller's X25519 and Ed25519 identity public keys (both required, F-01); their
+ * private keys never leave the browser.
+ */
 export class PublishIdentityKeyUseCase {
   constructor(private readonly keys: KeyDirectory) {}
 
   async execute(actor: UserId, input: Input): Promise<Result<IdentityKeyView, AppError>> {
-    const key = X25519PublicKey.create(input.publicKey, 'publicKey');
-    if (!key.ok) {
-      return err(new ValidationError([key.error]));
+    const publicKey = X25519PublicKey.create(input.publicKey, 'publicKey');
+    const signingPublicKey = Ed25519PublicKey.create(input.signingPublicKey, 'signingPublicKey');
+    if (!publicKey.ok || !signingPublicKey.ok) {
+      const errors = [publicKey, signingPublicKey].flatMap((field) =>
+        field.ok ? [] : [field.error],
+      );
+      return err(new ValidationError(errors));
     }
-    await this.keys.publish(actor, key.value);
-    return ok({ publicKey: key.value.toBase64(), userId: actor });
+    const identity = { publicKey: publicKey.value, signingPublicKey: signingPublicKey.value };
+    await this.keys.publish(actor, identity);
+    return ok(identityKeyView(actor, identity));
   }
+}
+
+function identityKeyView(userId: UserId, identity: IdentityKeys): IdentityKeyView {
+  return {
+    publicKey: identity.publicKey.toBase64(),
+    signingPublicKey: identity.signingPublicKey?.toBase64() ?? null,
+    userId,
+  };
 }
 
 /**
@@ -179,15 +198,29 @@ function envelopeOf(
   const ephemeralPublicKey = fields.take(
     X25519PublicKey.create(record.ephemeralPublicKey, `${at}.ephemeralPublicKey`),
   );
+  const signature = fields.take(Ed25519Signature.create(record.signature, `${at}.signature`));
   const payload = fields.take(prefixed(EncryptedPayload.create(record, MAX_ENVELOPE_BYTES), at));
   if (recipientId !== undefined && !room.isMember(recipientId)) {
     fields.push({ field: `${at}.recipientId`, message: 'Recipient is not a member of this room' });
     return undefined;
   }
-  if (recipientId === undefined || ephemeralPublicKey === undefined || payload === undefined) {
+  if (
+    recipientId === undefined ||
+    ephemeralPublicKey === undefined ||
+    payload === undefined ||
+    signature === undefined
+  ) {
     return undefined;
   }
-  return { ephemeralPublicKey, keyEpoch, payload, recipientId, roomId: room.id, senderId: actor };
+  return {
+    ephemeralPublicKey,
+    keyEpoch,
+    payload,
+    recipientId,
+    roomId: room.id,
+    senderId: actor,
+    signature,
+  };
 }
 
 function prefixed<T>(
