@@ -4,13 +4,14 @@
   "compileOnSave": false,
   "compilerOptions": {
     "noImplicitOverride": true,
-    "noPropertyAccessFromIndexSignature": true,
+    "noPropertyAccessFromIndexSignature": false,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "experimentalDecorators": true,
     "importHelpers": true,
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "target": "ES2022",
     "module": "preserve"
   },

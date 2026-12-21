@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@angular/aria": "22.3.4",
+    "@angular/cdk": "22.3.4",
     "@angular/common": "22.3.4",
     "@angular/compiler": "22.3.4",
     "@angular/core": "22.3.4",
@@ -22,8 +23,12 @@
     "@angular/platform-browser": "22.3.4",
     "@angular/router": "22.3.4",
     "@chat-rsa/contracts": "workspace:*",
+    "@tanstack/angular-pacer": "0.27.0",
+    "@tanstack/angular-query": "5.108.9",
+    "@tanstack/angular-virtual": "6.2.4",
     "arktype": "3.0.11",
     "rxjs": "~7.8.0",
+    "socket.io-client": "4.8.4",
     "tslib": "^2.3.0"
   },
   "devDependencies": {
