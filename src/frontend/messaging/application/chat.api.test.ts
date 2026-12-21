@@ -16,6 +16,7 @@ const MESSAGE = {
   keyEpoch: 2,
   roomId: 'r1',
   senderId: 2,
+  signature: 'sig',
 };
 
 function headersOf(call: Call | undefined): Headers {
@@ -166,7 +167,10 @@ describe('ChatApi', () => {
 
   test('receipts, keys and sender keys are parsed', async () => {
     const receipts = [{ delivered: null, read: MESSAGE.id, userId: 2 }];
-    const keys = [{ publicKey: 'pk', userId: 2 }];
+    const keys = [
+      { publicKey: 'pk', signingPublicKey: 'spk', userId: 2 },
+      { publicKey: 'pk3', signingPublicKey: null, userId: 3 },
+    ];
     const envelopes = [
       {
         authTag: 't',
@@ -177,6 +181,7 @@ describe('ChatApi', () => {
         recipientId: 1,
         roomId: 'r1',
         senderId: 2,
+        signature: 'sig',
       },
     ];
     const { api, calls } = setup(({ url }) => {
@@ -196,10 +201,13 @@ describe('ChatApi', () => {
     const { api, calls } = setup(() => new Response(null, { status: 204 }));
 
     expect(await api.uploadSenderKeys('r1', 3, [])).toEqual({ kind: 'ok', value: null });
-    expect(await api.publishIdentity('pk')).toEqual({ kind: 'ok', value: null });
+    expect(await api.publishIdentity({ publicKey: 'pk', signingPublicKey: 'spk' })).toEqual({
+      kind: 'ok',
+      value: null,
+    });
     expect(calls.map((call) => [call.init.method, call.url, call.init.body])).toEqual([
       ['POST', '/api/rooms/r1/sender-keys', JSON.stringify({ envelopes: [], keyEpoch: 3 })],
-      ['PUT', '/api/keys/identity', JSON.stringify({ publicKey: 'pk' })],
+      ['PUT', '/api/keys/identity', JSON.stringify({ publicKey: 'pk', signingPublicKey: 'spk' })],
     ]);
   });
 
@@ -213,12 +221,15 @@ describe('ChatApi', () => {
       keyEpoch: 3,
       recipientId: 7,
       roomId: 'r1',
+      signature: 'sig',
     };
 
     expect(await api.uploadSenderKeys('r1', 3, [envelope])).toEqual({ kind: 'ok', value: null });
     expect(calls[0]?.init.body).toBe(
       JSON.stringify({
-        envelopes: [{ authTag: 'tag', ciphertext: 'ct', ephemeralPublicKey: 'epk', iv: 'iv', recipientId: 7 }],
+        envelopes: [
+          { authTag: 'tag', ciphertext: 'ct', ephemeralPublicKey: 'epk', iv: 'iv', recipientId: 7, signature: 'sig' },
+        ],
         keyEpoch: 3,
       }),
     );

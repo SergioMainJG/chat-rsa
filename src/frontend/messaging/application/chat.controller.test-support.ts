@@ -11,7 +11,11 @@ import type { MessageItem, RoomHeader } from '../presentation/chat.view-model.ts
 import { FakeTimers } from '../connection/messaging.connection.test-support.ts';
 import { InMemoryOutbox } from '../connection/messaging.outbox.ts';
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
-import { exportPublicKey, generateIdentityKeyPair } from '../crypto/messaging.crypto.primitives.ts';
+import {
+  exportPublicKey,
+  generateIdentityKeyPair,
+  generateSigningKeyPair,
+} from '../crypto/messaging.crypto.primitives.ts';
 import { SenderKeySession } from '../crypto/messaging.crypto.session.ts';
 import { InMemoryLocalMessageStore } from '../search/messaging.search.ts';
 import { ChatApi } from './chat.api.ts';
@@ -24,9 +28,17 @@ import {
 
 export const SELF = { id: 1, name: 'alice' };
 
-const SELF_IDENTITY = await generateIdentityKeyPair();
+const SELF_X25519 = await generateIdentityKeyPair();
+const SELF_SIGNING = await generateSigningKeyPair();
+const SELF_IDENTITY = {
+  ...SELF_X25519,
+  signingPrivateKey: SELF_SIGNING.privateKey,
+  signingPublicKey: SELF_SIGNING.publicKey,
+};
 const SELF_PUBLIC_KEY_BYTES = await exportPublicKey(SELF_IDENTITY.publicKey);
 export const SELF_PUBLIC_KEY = SELF_PUBLIC_KEY_BYTES.toBase64();
+const SELF_SIGNING_PUBLIC_KEY_BYTES = await exportPublicKey(SELF_SIGNING.publicKey);
+export const SELF_SIGNING_PUBLIC_KEY = SELF_SIGNING_PUBLIC_KEY_BYTES.toBase64();
 
 export class RecordingView implements ChatView {
   header: null | RoomHeader = null;
@@ -157,6 +169,7 @@ export function storedMessage(overrides: Partial<MessageView>): MessageView {
     keyEpoch: 1,
     roomId: 'r1',
     senderId: 2,
+    signature: 's',
     ...overrides,
   };
 }
@@ -185,6 +198,7 @@ export function controllerHarness(
       Response.json(
         room.memberIds.map((userId) => ({
           publicKey: userId === SELF.id ? SELF_PUBLIC_KEY : `pk${userId}`,
+          signingPublicKey: userId === SELF.id ? SELF_SIGNING_PUBLIC_KEY : `spk${userId}`,
           userId,
         })),
       );
@@ -231,6 +245,7 @@ export function controllerHarness(
         ciphertext: text,
         iv: 'i',
         keyEpoch,
+        signature: 's',
       }),
       prepareEpoch: async () => [],
       pruneEpochKeys: async (roomId, keepEpoch) => pinning.pruneEpochKeys(roomId, keepEpoch),

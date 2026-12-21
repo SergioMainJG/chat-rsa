@@ -13,7 +13,7 @@ import type { ApiOutcome } from './chat.api.ts';
 import { settle } from '../connection/messaging.connection.test-support.ts';
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
 import { type SenderKeyEnvelopeUpload, SenderKeySession } from '../crypto/messaging.crypto.session.ts';
-import { controllerHarness, SELF_PUBLIC_KEY } from './chat.controller.test-support.ts';
+import { controllerHarness, SELF_PUBLIC_KEY, SELF_SIGNING_PUBLIC_KEY } from './chat.controller.test-support.ts';
 import { EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts';
 
 const ROOM = 'room-1';
@@ -21,12 +21,14 @@ const EPOCH = 2;
 const ALICE = 1;
 const BOB = 2;
 
-type Person = { readonly publicKey: string; readonly session: SenderKeySession; readonly store: InMemoryKeyStore };
+type Person = { readonly publicKey: PublicKeys; readonly session: SenderKeySession; readonly store: InMemoryKeyStore };
+
+type PublicKeys = { readonly publicKey: string; readonly signingPublicKey: string };
 
 async function person(): Promise<Person> {
   const store = new InMemoryKeyStore();
   const session = new SenderKeySession(store);
-  let publicKey = '';
+  let publicKey: PublicKeys = { publicKey: '', signingPublicKey: '' };
   await session.ensureIdentity(async (published) => {
     publicKey = published;
   });
@@ -66,12 +68,23 @@ class FakeKeyServer {
       ) ?? null;
   }
 
-  publishIdentity(userId: number, publicKey: string): void {
-    this.identities.push({ publicKey, userId });
+  publishIdentity(userId: number, keys: PublicKeys): void {
+    this.identities.push({ ...keys, userId });
   }
 
+  /** A member whose identity predates signing keys: the server lists it without one (F-01). */
+  publishLegacyIdentity(userId: number, keys: PublicKeys): void {
+    this.identities.push({ publicKey: keys.publicKey, signingPublicKey: null, userId });
+  }
+
+  /** The member republishes both keys, replacing its listed identity. */
   recipientsOf(senderId: number): number[] {
     return this.envelopes.filter((envelope) => envelope.senderId === senderId).map((envelope) => envelope.recipientId);
+  }
+
+  republishIdentity(userId: number, keys: PublicKeys): void {
+    const index = this.identities.findIndex((identity) => identity.userId === userId);
+    this.identities.splice(index, 1, { ...keys, userId });
   }
 }
 
@@ -125,6 +138,7 @@ describe('EpochKeeper with a member who publishes an identity key late', () => {
 
     expect(await keeper.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(true);
     expect(server.recipientsOf(ALICE).toSorted((left, right) => left - right)).toEqual([ALICE, BOB]);
+    await server.keeperFor(BOB, bob.session).ensureEpoch(ROOM, EPOCH, [ALICE, BOB]);
     const sent = await aliceSends(alice, 'Hello Bob!');
     expect(await bob.session.decrypt(sent, server.loaderFor(BOB), BOB)).toEqual({
       kind: 'ok',
@@ -149,6 +163,7 @@ describe('EpochKeeper with a member who publishes an identity key late', () => {
     const reloaded = server.keeperFor(ALICE, new SenderKeySession(alice.store));
 
     expect(await reloaded.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(true);
+    await server.keeperFor(BOB, bob.session).ensureEpoch(ROOM, EPOCH, [ALICE, BOB]);
     const sent = await aliceSends(alice, 'Hello Bob!');
     expect(await bob.session.decrypt(sent, server.loaderFor(BOB), BOB)).toEqual({
       kind: 'ok',
@@ -169,6 +184,26 @@ describe('EpochKeeper with a member who publishes an identity key late', () => {
 
     expect(server.recipientsOf(ALICE).toSorted((left, right) => left - right)).toEqual([ALICE, BOB]);
   });
+
+  test('a member listed without a signing key is waited for like a member without a key, then reached (F-01)', async () => {
+    const server = new FakeKeyServer();
+    const alice = await person();
+    const bob = await person();
+    server.publishIdentity(ALICE, alice.publicKey);
+    server.publishLegacyIdentity(BOB, bob.publicKey);
+    const keeper = server.keeperFor(ALICE, alice.session);
+
+    expect(await keeper.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(false);
+    expect(server.envelopes).toEqual([]);
+    expect(await alice.store.getChainKey({ keyEpoch: EPOCH, roomId: ROOM, senderId: ALICE })).toBeNull();
+    expect(keeper.changedMembers(ROOM)).toEqual([]);
+    expect(keeper.hasOwnKeyMismatch(ROOM)).toBe(false);
+
+    server.republishIdentity(BOB, bob.publicKey);
+
+    expect(await keeper.ensureEpoch(ROOM, EPOCH, [ALICE, BOB])).toBe(true);
+    expect(server.recipientsOf(ALICE).toSorted((a, b) => a - b)).toEqual([ALICE, BOB]);
+  });
 });
 
 describe('ChatController with a member who publishes an identity key late', () => {
@@ -185,11 +220,13 @@ describe('ChatController with a member who publishes an identity key late', () =
             keyEpoch,
             recipientId: userId,
             roomId,
+            signature: 's',
           })),
       },
     });
     const { connection, controller, outbox, routes, timers, view } = harness;
-    routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: SELF_PUBLIC_KEY, userId: 1 }]);
+    routes['GET /api/rooms/r1/keys'] = () =>
+      Response.json([{ publicKey: SELF_PUBLIC_KEY, signingPublicKey: SELF_SIGNING_PUBLIC_KEY, userId: 1 }]);
     routes['POST /api/rooms/r1/sender-keys'] = (body) => {
       uploads.push(body);
       return new Response(null, { status: 201 });
@@ -209,8 +246,8 @@ describe('ChatController with a member who publishes an identity key late', () =
     // Bob opens /chat and publishes his identity key; the outbox retries on its timer.
     routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: SELF_PUBLIC_KEY, userId: 1 },
-        { publicKey: 'pk2', userId: 2 },
+        { publicKey: SELF_PUBLIC_KEY, signingPublicKey: SELF_SIGNING_PUBLIC_KEY, userId: 1 },
+        { publicKey: 'pk2', signingPublicKey: 'spk2', userId: 2 },
       ]);
     timers.runNext();
     await settle();
@@ -223,6 +260,7 @@ describe('ChatController with a member who publishes an identity key late', () =
           ephemeralPublicKey: 'e',
           iv: 'i',
           recipientId,
+          signature: 's',
         })),
         keyEpoch: 1,
       },

@@ -2,6 +2,7 @@ import type { AuthResponse, PublicUser } from '../../../shared/contracts/auth.co
 import type {
   HistoryPage,
   IdentityKeyView,
+  PublishIdentityRequest,
   RoomSummary,
   SenderKeyEnvelopeView,
 } from '../../../shared/contracts/messaging.contract.ts';
@@ -110,8 +111,12 @@ export class ChatApi {
     return this.#request('GET', '/api/rooms', undefined, parseWith(arrayOf(isRoomSummary)));
   }
 
-  async publishIdentity(publicKey: string): Promise<ApiOutcome<null>> {
-    return this.#request('PUT', '/api/keys/identity', { publicKey }, ignoreBody);
+  /** Publishes both identity public keys (X25519 and Ed25519). */
+  async publishIdentity({
+    publicKey,
+    signingPublicKey,
+  }: PublishIdentityRequest): Promise<ApiOutcome<null>> {
+    return this.#request('PUT', '/api/keys/identity', { publicKey, signingPublicKey }, ignoreBody);
   }
 
   async receipts(roomId: string): Promise<ApiOutcome<RoomReceipt[]>> {
@@ -173,12 +178,13 @@ export class ChatApi {
       {
         // The server rejects unknown keys: room and epoch travel once, in the path and the body.
         envelopes: envelopes.map(
-          ({ authTag, ciphertext, ephemeralPublicKey, iv, recipientId }) => ({
+          ({ authTag, ciphertext, ephemeralPublicKey, iv, recipientId, signature }) => ({
             authTag,
             ciphertext,
             ephemeralPublicKey,
             iv,
             recipientId,
+            signature,
           }),
         ),
         keyEpoch,

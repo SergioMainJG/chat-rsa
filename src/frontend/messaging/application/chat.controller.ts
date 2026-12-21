@@ -158,7 +158,7 @@ export class ChatController {
     Map<string, { readonly keyEpoch: number; readonly senderId: number }>
   >();
   /** Plaintext of messages this browser decrypted before, by room, from the local store. */
-  readonly #localTexts = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  readonly #localTexts = new Map<string, Promise<Map<string, string>>>();
   readonly #names = new Map<number, string>();
   /**
    * The latest read receipt of every other member, by room. Kept so a message that arrives after
@@ -544,6 +544,13 @@ export class ChatController {
   }
 
   async #decrypt(message: MessageView): Promise<null | string> {
+    // Under the per-message ratchet (F-02, S6), already-decrypted messages are served from the
+    // local store without re-decrypting server ciphertext.
+    const local = await this.#localTextsOf(message.roomId);
+    const cached = local.get(message.id);
+    if (cached !== undefined) {
+      return cached;
+    }
     const outcome = await this.#deps.crypto.decrypt(message, this.#envelopes.load, this.#selfId);
     if (outcome.kind === 'ok') {
       return outcome.text;
@@ -561,8 +568,7 @@ export class ChatController {
       }
       return null;
     }
-    const local = await this.#localTextsOf(message.roomId);
-    return local.get(message.id) ?? null;
+    return null;
   }
 
   /** `EpochKeeper.ensureEpoch`, then redraws the key warnings it may have found (S5). */
@@ -965,9 +971,10 @@ export class ChatController {
     this.#renderAll();
   }
 
-  /** Keeps the decrypted text in the local store, the only place search runs (S15). */
+  /** Keeps the decrypted text in the local store, the only place search runs (S15, S6). */
   #remember(message: MessageView, text: string): void {
     const { createdAt, id, roomId, senderId } = message;
+    void this.#localTexts.get(roomId)?.then((texts) => texts.set(id, text));
     this.#deps.store.put({ createdAt, id, roomId, senderId, text }).catch(() => null);
   }
 

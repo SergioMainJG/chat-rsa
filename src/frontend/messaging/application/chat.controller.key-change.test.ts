@@ -4,11 +4,20 @@ import type { SenderKeyEnvelopeView } from '../../../shared/contracts/messaging.
 import type { ChatControllerDeps } from './chat.controller.ts';
 
 import { settle } from '../connection/messaging.connection.test-support.ts';
-import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
-import { exportPublicKey, generateIdentityKeyPair } from '../crypto/messaging.crypto.primitives.ts';
+import { InMemoryKeyStore, type SigningIdentity } from '../crypto/messaging.crypto.key-store.ts';
+import {
+  exportPublicKey,
+  generateIdentityKeyPair,
+  generateSigningKeyPair,
+} from '../crypto/messaging.crypto.primitives.ts';
 import { SenderKeySession } from '../crypto/messaging.crypto.session.ts';
 import { isSenderKeyEnvelopeView } from './chat.api.guards.ts';
-import { controllerHarness, SELF_PUBLIC_KEY, storedMessage } from './chat.controller.test-support.ts';
+import {
+  controllerHarness,
+  SELF_PUBLIC_KEY,
+  SELF_SIGNING_PUBLIC_KEY,
+  storedMessage,
+} from './chat.controller.test-support.ts';
 
 // S5 (finding 4): a member whose identity key changed pauses only that room, shows the notice, and
 // "Trust new key" re-pins the key and lets the paused messages go out.
@@ -33,6 +42,13 @@ function ack(harness: Harness, index: number, id: string): void {
 async function exportPublicKeyBase64(key: CryptoKey): Promise<string> {
   const bytes = await exportPublicKey(key);
   return bytes.toBase64();
+}
+
+/** A version 3 identity: the X25519 pair and the Ed25519 signing pair. */
+async function fullIdentity(): Promise<SigningIdentity> {
+  const identity = await generateIdentityKeyPair();
+  const signing = await generateSigningKeyPair();
+  return { ...identity, signingPrivateKey: signing.privateKey, signingPublicKey: signing.publicKey };
 }
 
 function parseUploadedEnvelopes(body: unknown, roomId: string, senderId: number): SenderKeyEnvelopeView[] {
@@ -131,11 +147,21 @@ describe('identity key pinning in the chat', () => {
     await settle();
 
     expect(harness.connection.sends().map((frame) => frame.roomId)).toEqual(['r1']);
-    expect(await harness.keys.getPinnedKey(2)).toBe('pk2');
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.spk2');
     expect(harness.view.keyWarnings).toEqual([]);
   });
 
-  test('the same pinned key keeps sending', async () => {
+  test('the same pinned keys keep sending', async () => {
+    const { harness } = await started({ 2: 'pk2.spk2' });
+
+    await harness.controller.send('hello');
+    await settle();
+
+    expect(harness.connection.sends().map((frame) => frame.roomId)).toEqual(['r1']);
+    expect(harness.view.keyWarnings).toEqual([]);
+  });
+
+  test('a pin from before signing keys with the same X25519 key keeps sending and gains the signing key (F-01)', async () => {
     const { harness } = await started({ 2: 'pk2' });
 
     await harness.controller.send('hello');
@@ -143,6 +169,54 @@ describe('identity key pinning in the chat', () => {
 
     expect(harness.connection.sends().map((frame) => frame.roomId)).toEqual(['r1']);
     expect(harness.view.keyWarnings).toEqual([]);
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.spk2');
+  });
+
+  test('a changed signing key with the same X25519 key pauses the room with the same notice (F-01)', async () => {
+    const { harness, prepared } = await started({ 2: 'pk2.old-signing-key' });
+
+    expect(harness.view.keyWarnings).toEqual([BOB_NOTICE]);
+    await harness.controller.send('to r1');
+    await settle();
+
+    expect(prepared).not.toContain('r1');
+    expect(harness.connection.sends()).toEqual([]);
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.old-signing-key');
+
+    await harness.controller.trustNewKeys('r1');
+    await settle();
+    await settle();
+
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.spk2');
+    expect(harness.view.keyWarnings).toEqual([]);
+  });
+
+  test('a substituted own signing key shows the own-key notice and blocks the room (F-10)', async () => {
+    const prepared: string[] = [];
+    const harness = controllerHarness({
+      crypto: {
+        prepareEpoch: async ({ roomId }) => {
+          prepared.push(roomId);
+          return [];
+        },
+      },
+      rooms: [R1],
+    });
+    harness.routes['GET /api/rooms/r1/keys'] = () =>
+      Response.json([
+        { publicKey: SELF_PUBLIC_KEY, signingPublicKey: 'server-substituted-signing-key', userId: 1 },
+        { publicKey: 'pk2', signingPublicKey: 'spk2', userId: 2 },
+      ]);
+    await harness.controller.start('r1');
+    harness.connection.goOnline(['r1']);
+    await settle();
+    await settle();
+
+    expect(prepared).toEqual([]);
+    expect(harness.view.keyWarnings).toEqual([]);
+    expect(harness.view.securityNotices).toEqual([
+      "Your account's key changed on another device or was replaced by the server. This device cannot send in this room.",
+    ]);
   });
 
   test('a changed key pauses only that room and shows the notice', async () => {
@@ -181,7 +255,7 @@ describe('identity key pinning in the chat', () => {
     await settle();
     await settle();
 
-    expect(await harness.keys.getPinnedKey(2)).toBe('pk2');
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.spk2');
     expect(harness.view.keyWarnings).toEqual([]);
     expect(prepared).toContain('r1');
     const sent = harness.connection.sends();
@@ -197,7 +271,7 @@ describe('identity key pinning in the chat', () => {
     await harness.controller.trustNewKeys();
     await settle();
 
-    expect(await harness.keys.getPinnedKey(2)).toBe('pk2');
+    expect(await harness.keys.getPinnedKey(2)).toBe('pk2.spk2');
     expect(harness.view.keyWarnings).toEqual([]);
   });
 
@@ -226,8 +300,8 @@ describe('identity key pinning in the chat', () => {
     });
     attacked.routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: 'server-substituted-self-key', userId: 1 },
-        { publicKey: 'pk2', userId: 2 },
+        { publicKey: 'server-substituted-self-key', signingPublicKey: SELF_SIGNING_PUBLIC_KEY, userId: 1 },
+        { publicKey: 'pk2', signingPublicKey: 'spk2', userId: 2 },
       ]);
     await attacked.controller.start('r1');
     attacked.connection.goOnline(['r1', 'r2']);
@@ -317,7 +391,8 @@ describe('identity key pinning in the chat', () => {
 
   test('a member without an identity key still holds the room back without a key warning', async () => {
     const harness = controllerHarness({ rooms: [R1] });
-    harness.routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: SELF_PUBLIC_KEY, userId: 1 }]);
+    harness.routes['GET /api/rooms/r1/keys'] = () =>
+      Response.json([{ publicKey: SELF_PUBLIC_KEY, signingPublicKey: SELF_SIGNING_PUBLIC_KEY, userId: 1 }]);
     await harness.controller.start('r1');
     harness.connection.goOnline(['r1']);
     await settle();
@@ -332,12 +407,15 @@ describe('identity key pinning in the chat', () => {
   });
 
   test('real SenderKeySession surfaces key-conflict notice and recovers after resolveKeyConflicts', async () => {
-    const aliceIdentity = await generateIdentityKeyPair();
-    const bobIdentity = await generateIdentityKeyPair();
-    const charlieIdentity = await generateIdentityKeyPair();
+    const aliceIdentity = await fullIdentity();
+    const bobIdentity = await fullIdentity();
+    const charlieIdentity = await fullIdentity();
     const alicePublicKey = await exportPublicKeyBase64(aliceIdentity.publicKey);
+    const aliceSigningKey = await exportPublicKeyBase64(aliceIdentity.signingPublicKey);
     const bobPublicKey = await exportPublicKeyBase64(bobIdentity.publicKey);
+    const bobSigningKey = await exportPublicKeyBase64(bobIdentity.signingPublicKey);
     const charliePublicKey = await exportPublicKeyBase64(charlieIdentity.publicKey);
+    const charlieSigningKey = await exportPublicKeyBase64(charlieIdentity.signingPublicKey);
 
     const aliceStore = new InMemoryKeyStore(aliceIdentity);
     const aliceSession = new SenderKeySession(aliceStore);
@@ -345,8 +423,8 @@ describe('identity key pinning in the chat', () => {
     const genuineBobSession = new SenderKeySession(new InMemoryKeyStore(bobIdentity));
 
     const r1Members = [
-      { publicKeyBase64: alicePublicKey, userId: 1 },
-      { publicKeyBase64: bobPublicKey, userId: 2 },
+      { publicKeyBase64: alicePublicKey, signingPublicKeyBase64: aliceSigningKey, userId: 1 },
+      { publicKeyBase64: bobPublicKey, signingPublicKeyBase64: bobSigningKey, userId: 2 },
     ];
     const forgedEnvelopes = await forgedBobSession.prepareEpoch({
       keyEpoch: 1,
@@ -388,13 +466,13 @@ describe('identity key pinning in the chat', () => {
     });
     harness.routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: alicePublicKey, userId: 1 },
-        { publicKey: bobPublicKey, userId: 2 },
+        { publicKey: alicePublicKey, signingPublicKey: aliceSigningKey, userId: 1 },
+        { publicKey: bobPublicKey, signingPublicKey: bobSigningKey, userId: 2 },
       ]);
     harness.routes['GET /api/rooms/r2/keys'] = () =>
       Response.json([
-        { publicKey: alicePublicKey, userId: 1 },
-        { publicKey: charliePublicKey, userId: 3 },
+        { publicKey: alicePublicKey, signingPublicKey: aliceSigningKey, userId: 1 },
+        { publicKey: charliePublicKey, signingPublicKey: charlieSigningKey, userId: 3 },
       ]);
     harness.routes['GET /api/rooms/r1/members'] = () =>
       Response.json([
@@ -454,18 +532,29 @@ describe('identity key pinning in the chat', () => {
   });
 
   test('real SenderKeySession surfaces own-key mismatch notice and fails closed on send', async () => {
-    const aliceIdentity = await generateIdentityKeyPair();
-    const replacedIdentity = await generateIdentityKeyPair();
-    const bobIdentity = await generateIdentityKeyPair();
-    const charlieIdentity = await generateIdentityKeyPair();
+    const aliceIdentity = await fullIdentity();
+    const replacedIdentity = await fullIdentity();
+    const bobIdentity = await fullIdentity();
+    const charlieIdentity = await fullIdentity();
     const alicePublicKey = await exportPublicKeyBase64(aliceIdentity.publicKey);
+    const aliceSigningKey = await exportPublicKeyBase64(aliceIdentity.signingPublicKey);
     const replacedPublicKey = await exportPublicKeyBase64(replacedIdentity.publicKey);
+    const replacedSigningKey = await exportPublicKeyBase64(replacedIdentity.signingPublicKey);
     const bobPublicKey = await exportPublicKeyBase64(bobIdentity.publicKey);
+    const bobSigningKey = await exportPublicKeyBase64(bobIdentity.signingPublicKey);
     const charliePublicKey = await exportPublicKeyBase64(charlieIdentity.publicKey);
+    const charlieSigningKey = await exportPublicKeyBase64(charlieIdentity.signingPublicKey);
 
     const aliceStore = new InMemoryKeyStore(aliceIdentity);
     const aliceSession = new SenderKeySession(aliceStore);
     const charlieSession = new SenderKeySession(new InMemoryKeyStore(charlieIdentity));
+    await charlieSession.verifyIdentityKeys({
+      members: [
+        { publicKeyBase64: alicePublicKey, signingPublicKeyBase64: aliceSigningKey, userId: 1 },
+        { publicKeyBase64: charliePublicKey, signingPublicKeyBase64: charlieSigningKey, userId: 3 },
+      ],
+      selfId: 3,
+    });
     const uploadedR2Envelopes: SenderKeyEnvelopeView[] = [];
     const harness = controllerHarness({
       crypto: realCrypto(aliceSession),
@@ -473,13 +562,13 @@ describe('identity key pinning in the chat', () => {
     });
     harness.routes['GET /api/rooms/r1/keys'] = () =>
       Response.json([
-        { publicKey: replacedPublicKey, userId: 1 },
-        { publicKey: bobPublicKey, userId: 2 },
+        { publicKey: replacedPublicKey, signingPublicKey: replacedSigningKey, userId: 1 },
+        { publicKey: bobPublicKey, signingPublicKey: bobSigningKey, userId: 2 },
       ]);
     harness.routes['GET /api/rooms/r2/keys'] = () =>
       Response.json([
-        { publicKey: alicePublicKey, userId: 1 },
-        { publicKey: charliePublicKey, userId: 3 },
+        { publicKey: alicePublicKey, signingPublicKey: aliceSigningKey, userId: 1 },
+        { publicKey: charliePublicKey, signingPublicKey: charlieSigningKey, userId: 3 },
       ]);
     harness.routes['POST /api/rooms/r2/sender-keys'] = (body) => {
       uploadedR2Envelopes.push(...parseUploadedEnvelopes(body, 'r2', 1));
@@ -532,6 +621,7 @@ describe('identity key pinning in the chat', () => {
         keyEpoch: sentR2.keyEpoch,
         roomId: sentR2.roomId,
         senderId: 1,
+        signature: sentR2.signature,
       }),
       async () => charlieEnvelope,
       3,
@@ -544,9 +634,10 @@ describe('identity key pinning in the chat', () => {
   });
 
   test('omitting selfId from the room roster shows the own-key notice and blocks sending for both roster shapes (F-20)', async () => {
-    const aliceIdentity = await generateIdentityKeyPair();
-    const bobIdentity = await generateIdentityKeyPair();
+    const aliceIdentity = await fullIdentity();
+    const bobIdentity = await fullIdentity();
     const bobPublicKey = await exportPublicKeyBase64(bobIdentity.publicKey);
+    const bobSigningKey = await exportPublicKeyBase64(bobIdentity.signingPublicKey);
     const ownNotice =
       "Your account's key changed on another device or was replaced by the server. This device cannot send in this room.";
 
@@ -564,7 +655,8 @@ describe('identity key pinning in the chat', () => {
           crypto: realCrypto(aliceSession),
           rooms: [room],
         });
-        harness.routes['GET /api/rooms/r1/keys'] = () => Response.json([{ publicKey: bobPublicKey, userId: 2 }]);
+        harness.routes['GET /api/rooms/r1/keys'] = () =>
+          Response.json([{ publicKey: bobPublicKey, signingPublicKey: bobSigningKey, userId: 2 }]);
 
         await harness.controller.start('r1');
         harness.connection.goOnline(['r1']);

@@ -8,12 +8,21 @@ import { EnvelopeCache, EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts
 
 const SELF = 1;
 const KEYS: IdentityKeyView[] = [
-  { publicKey: 'pk1', userId: 1 },
-  { publicKey: 'pk2', userId: 2 },
+  { publicKey: 'pk1', signingPublicKey: 'spk1', userId: 1 },
+  { publicKey: 'pk2', signingPublicKey: 'spk2', userId: 2 },
 ];
 
 function envelope(recipientId: number, keyEpoch = 1): SenderKeyEnvelopeUpload {
-  return { authTag: 't', ciphertext: 'c', ephemeralPublicKey: 'e', iv: 'i', keyEpoch, recipientId, roomId: 'r' };
+  return {
+    authTag: 't',
+    ciphertext: 'c',
+    ephemeralPublicKey: 'e',
+    iv: 'i',
+    keyEpoch,
+    recipientId,
+    roomId: 'r',
+    signature: 's',
+  };
 }
 
 const OK_NULL: ApiOutcome<null> = { kind: 'ok', value: null };
@@ -85,8 +94,8 @@ describe('EpochKeeper', () => {
       {
         keyEpoch: 1,
         members: [
-          { publicKeyBase64: 'pk1', userId: 1 },
-          { publicKeyBase64: 'pk2', userId: 2 },
+          { publicKeyBase64: 'pk1', signingPublicKeyBase64: 'spk1', userId: 1 },
+          { publicKeyBase64: 'pk2', signingPublicKeyBase64: 'spk2', userId: 2 },
         ],
         roomId: 'r',
         selfId: SELF,

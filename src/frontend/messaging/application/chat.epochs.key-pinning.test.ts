@@ -6,7 +6,11 @@ import type { IdentityKeyView } from '../../../shared/contracts/messaging.contra
 import type { ApiOutcome } from './chat.api.ts';
 
 import { InMemoryKeyStore } from '../crypto/messaging.crypto.key-store.ts';
-import { exportPublicKey, generateIdentityKeyPair } from '../crypto/messaging.crypto.primitives.ts';
+import {
+  exportPublicKey,
+  generateIdentityKeyPair,
+  generateSigningKeyPair,
+} from '../crypto/messaging.crypto.primitives.ts';
 import { type SenderKeyEnvelopeUpload, SenderKeySession } from '../crypto/messaging.crypto.session.ts';
 import { EnvelopeRetryQueue, EpochKeeper } from './chat.epochs.ts';
 
@@ -14,44 +18,60 @@ const ALICE = 1;
 const BOB = 2;
 const CAROL = 3;
 
-async function publicKey(): Promise<string> {
+/** A public key as the 32 raw bytes in base64 that the server lists. */
+type PublicKeys = { readonly publicKey: string; readonly signingPublicKey: string };
+
+async function base64Of(publicKey: CryptoKey): Promise<string> {
+  const raw = await exportPublicKey(publicKey);
+  return raw.toBase64();
+}
+
+async function publicKeys(): Promise<PublicKeys> {
   const pair = await generateIdentityKeyPair();
-  const bytes = await exportPublicKey(pair.publicKey);
-  return bytes.toBase64();
+  const signing = await generateSigningKeyPair();
+  return {
+    publicKey: await base64Of(pair.publicKey),
+    signingPublicKey: await base64Of(signing.publicKey),
+  };
+}
+
+/** The TOFU pin of both keys. */
+function pinOf({ publicKey, signingPublicKey }: PublicKeys): string {
+  return `${publicKey}.${signingPublicKey}`;
 }
 
 async function setup(): Promise<{
   readonly identities: Map<string, IdentityKeyView[]>;
   readonly keeper: EpochKeeper;
-  readonly keys: Record<'alice' | 'bob' | 'carol' | 'mallory', string>;
+  readonly keys: Record<'alice' | 'bob' | 'carol' | 'mallory', PublicKeys>;
   readonly store: InMemoryKeyStore;
   readonly uploads: Array<{ envelopes: readonly SenderKeyEnvelopeUpload[]; keyEpoch: number; roomId: string }>;
 }> {
   const store = new InMemoryKeyStore();
   const session = new SenderKeySession(store);
-  let aliceKey = '';
+  let aliceKeys: PublicKeys = { publicKey: '', signingPublicKey: '' };
   await session.ensureIdentity(async (published) => {
-    aliceKey = published;
+    aliceKeys = published;
   });
   const keys = {
-    alice: aliceKey,
-    bob: await publicKey(),
-    carol: await publicKey(),
-    mallory: await publicKey(),
+    alice: aliceKeys,
+    bob: await publicKeys(),
+    carol: await publicKeys(),
+    mallory: await publicKeys(),
   };
   const identities = new Map<string, IdentityKeyView[]>([
     [
       'r1',
       [
-        { publicKey: keys.alice, userId: ALICE },
-        { publicKey: keys.bob, userId: BOB },
+        { ...keys.alice, userId: ALICE },
+        { ...keys.bob, userId: BOB },
       ],
     ],
     [
       'r2',
       [
-        { publicKey: keys.alice, userId: ALICE },
-        { publicKey: keys.carol, userId: CAROL },
+        { ...keys.alice, userId: ALICE },
+        { ...keys.carol, userId: CAROL },
       ],
     ],
   ]);
@@ -80,7 +100,7 @@ describe('EpochKeeper identity key pinning', () => {
 
     expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(true);
 
-    expect(await store.getPinnedKey(BOB)).toBe(keys.bob);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
     expect(await store.getPinnedKey(ALICE)).toBeNull();
     expect(uploads.map(({ envelopes }) => envelopes.map(({ recipientId }) => recipientId))).toEqual([[ALICE, BOB]]);
     expect(keeper.changedMembers('r1')).toEqual([]);
@@ -98,8 +118,8 @@ describe('EpochKeeper identity key pinning', () => {
     const { identities, keeper, keys, store, uploads } = await setup();
     await keeper.ensureEpoch('r1', 1, [ALICE, BOB]);
     identities.set('r1', [
-      { publicKey: keys.alice, userId: ALICE },
-      { publicKey: keys.mallory, userId: BOB },
+      { ...keys.alice, userId: ALICE },
+      { ...keys.mallory, userId: BOB },
     ]);
 
     expect(await keeper.ensureEpoch('r1', 2, [ALICE, BOB])).toBe(false);
@@ -107,7 +127,7 @@ describe('EpochKeeper identity key pinning', () => {
     expect(keeper.changedMembers('r1')).toEqual([BOB]);
     expect(uploads.filter((upload) => upload.keyEpoch === 2)).toEqual([]);
     expect(await store.getChainKey({ keyEpoch: 2, roomId: 'r1', senderId: ALICE })).toBeNull();
-    expect(await store.getPinnedKey(BOB)).toBe(keys.bob);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
     expect(await keeper.ensureEpoch('r2', 1, [ALICE, CAROL])).toBe(true);
     expect(keeper.changedMembers('r2')).toEqual([]);
   });
@@ -116,40 +136,40 @@ describe('EpochKeeper identity key pinning', () => {
     const { identities, keeper, keys, store, uploads } = await setup();
     await keeper.ensureEpoch('r1', 1, [ALICE, BOB]);
     identities.set('r1', [
-      { publicKey: keys.alice, userId: ALICE },
-      { publicKey: keys.mallory, userId: BOB },
+      { ...keys.alice, userId: ALICE },
+      { ...keys.mallory, userId: BOB },
     ]);
     await keeper.ensureEpoch('r1', 2, [ALICE, BOB]);
 
     await keeper.trustChangedKeys('r1');
 
     expect(keeper.changedMembers('r1')).toEqual([]);
-    expect(await store.getPinnedKey(BOB)).toBe(keys.mallory);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.mallory));
     expect(await keeper.ensureEpoch('r1', 2, [ALICE, BOB])).toBe(true);
     expect(uploads.filter((upload) => upload.keyEpoch === 2).map(({ envelopes }) => envelopes.length)).toEqual([2]);
   });
 
   test('a key published late is a first sight: pinned without a warning (late identity key path)', async () => {
     const { identities, keeper, keys, store } = await setup();
-    identities.set('r1', [{ publicKey: keys.alice, userId: ALICE }]);
+    identities.set('r1', [{ ...keys.alice, userId: ALICE }]);
     expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
     expect(keeper.changedMembers('r1')).toEqual([]);
 
     identities.set('r1', [
-      { publicKey: keys.alice, userId: ALICE },
-      { publicKey: keys.bob, userId: BOB },
+      { ...keys.alice, userId: ALICE },
+      { ...keys.bob, userId: BOB },
     ]);
 
     expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(true);
-    expect(await store.getPinnedKey(BOB)).toBe(keys.bob);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
     expect(keeper.changedMembers('r1')).toEqual([]);
   });
 
   test('a substituted or second-device self identity key refuses to prepare the epoch without adding selfId to changedMembers (F-10)', async () => {
     const { identities, keeper, keys, store, uploads } = await setup();
     identities.set('r1', [
-      { publicKey: keys.mallory, userId: ALICE },
-      { publicKey: keys.bob, userId: BOB },
+      { ...keys.mallory, userId: ALICE },
+      { ...keys.bob, userId: BOB },
     ]);
 
     expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
@@ -166,7 +186,7 @@ describe('EpochKeeper identity key pinning', () => {
   });
 
   test('a missing local identity holds the epoch back without warning or mismatch (F-10)', async () => {
-    const keys = { alice: await publicKey(), bob: await publicKey() };
+    const keys = { alice: await publicKeys(), bob: await publicKeys() };
     const uploads: Array<{ envelopes: readonly SenderKeyEnvelopeUpload[]; keyEpoch: number; roomId: string }> = [];
     const store = new InMemoryKeyStore();
     const keeper = new EpochKeeper({
@@ -174,8 +194,8 @@ describe('EpochKeeper identity key pinning', () => {
         roomKeys: async (): Promise<ApiOutcome<IdentityKeyView[]>> => ({
           kind: 'ok',
           value: [
-            { publicKey: keys.alice, userId: ALICE },
-            { publicKey: keys.bob, userId: BOB },
+            { ...keys.alice, userId: ALICE },
+            { ...keys.bob, userId: BOB },
           ],
         }),
         uploadSenderKeys: async (roomId, keyEpoch, envelopes) => {
@@ -192,5 +212,75 @@ describe('EpochKeeper identity key pinning', () => {
     expect(keeper.changedMembers('r1')).toEqual([]);
     expect(keeper.hasOwnKeyMismatch('r1')).toBe(false);
     expect(uploads).toEqual([]);
+  });
+
+  test('a changed signing key with the same X25519 key wraps nothing and is reported (F-01)', async () => {
+    const { identities, keeper, keys, store, uploads } = await setup();
+    await keeper.ensureEpoch('r1', 1, [ALICE, BOB]);
+    identities.set('r1', [
+      { ...keys.alice, userId: ALICE },
+      { publicKey: keys.bob.publicKey, signingPublicKey: keys.mallory.signingPublicKey, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 2, [ALICE, BOB])).toBe(false);
+
+    expect(keeper.changedMembers('r1')).toEqual([BOB]);
+    expect(uploads.filter((upload) => upload.keyEpoch === 2)).toEqual([]);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
+  });
+
+  test('a pin from before signing keys upgrades without a warning when its X25519 key matches (F-01)', async () => {
+    const { keeper, keys, store } = await setup();
+    await store.savePinnedKey(BOB, keys.bob.publicKey);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(true);
+
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
+  });
+
+  test('a member listed without a signing key holds the room back without a warning until it publishes one', async () => {
+    const { identities, keeper, keys, store, uploads } = await setup();
+    identities.set('r1', [
+      { ...keys.alice, userId: ALICE },
+      { publicKey: keys.bob.publicKey, signingPublicKey: null, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(false);
+    expect(uploads).toEqual([]);
+    expect(await store.getPinnedKey(BOB)).toBeNull();
+
+    identities.set('r1', [
+      { ...keys.alice, userId: ALICE },
+      { ...keys.bob, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(true);
+    expect(await store.getPinnedKey(BOB)).toBe(pinOf(keys.bob));
+  });
+
+  test('a substituted own signing key is an own key mismatch; an own entry without one waits without a mismatch (F-10)', async () => {
+    const { identities, keeper, keys, store, uploads } = await setup();
+    identities.set('r1', [
+      { publicKey: keys.alice.publicKey, signingPublicKey: keys.mallory.signingPublicKey, userId: ALICE },
+      { ...keys.bob, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(true);
+    expect(keeper.changedMembers('r1')).toEqual([]);
+
+    identities.set('r1', [
+      { publicKey: keys.alice.publicKey, signingPublicKey: null, userId: ALICE },
+      { ...keys.bob, userId: BOB },
+    ]);
+
+    expect(await keeper.ensureEpoch('r1', 1, [ALICE, BOB])).toBe(false);
+    expect(keeper.hasOwnKeyMismatch('r1')).toBe(false);
+    expect(keeper.changedMembers('r1')).toEqual([]);
+    expect(uploads).toEqual([]);
+    expect(await store.getChainKey({ keyEpoch: 1, roomId: 'r1', senderId: ALICE })).toBeNull();
   });
 });

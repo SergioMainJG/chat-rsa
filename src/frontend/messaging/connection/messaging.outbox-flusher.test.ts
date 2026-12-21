@@ -53,6 +53,7 @@ function ack(idempotencyKey: string): ServerFrame {
       keyEpoch: 1,
       roomId: 'room-1',
       senderId: 1,
+      signature: 's',
     },
     type: 'message.ack',
   };
@@ -81,6 +82,7 @@ function setup(): Harness {
       iv: 'i',
       keyEpoch: epoch,
       roomId: item.roomId,
+      signature: 's',
       type: 'message.send',
     }),
     now: () => Date.UTC(2026, 10, 12),

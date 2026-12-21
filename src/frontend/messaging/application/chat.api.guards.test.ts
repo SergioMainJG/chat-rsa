@@ -29,6 +29,7 @@ const MESSAGE: Fixture = {
   keyEpoch: 1,
   roomId: 'r1',
   senderId: 2,
+  signature: 'sig',
 };
 const USER: Fixture = { id: 1, name: 'alice' };
 const ROOM: Fixture = { id: 'r1', keyEpoch: 1, memberIds: [1, 2], name: 'general' };
@@ -41,6 +42,7 @@ const ENVELOPE: Fixture = {
   recipientId: 1,
   roomId: 'r1',
   senderId: 2,
+  signature: 'sig',
 };
 
 /** For each guard: a valid body, and per field the values it must reject. `undefined` stands for the field being absent. */
@@ -68,8 +70,12 @@ const CASES: ReadonlyArray<{
   {
     guard: isIdentityKeyView,
     name: 'isIdentityKeyView',
-    rejects: { publicKey: [undefined, '', 1], userId: [undefined, '1', 1.5, null] },
-    valid: { publicKey: 'pk', userId: 1 },
+    rejects: {
+      publicKey: [undefined, '', 1],
+      signingPublicKey: [undefined, '', 1],
+      userId: [undefined, '1', 1.5, null],
+    },
+    valid: { publicKey: 'pk', signingPublicKey: 'spk', userId: 1 },
   },
   {
     guard: isMessageView,
@@ -85,6 +91,7 @@ const CASES: ReadonlyArray<{
       keyEpoch: [undefined, '1', 1.5],
       roomId: [undefined, '', 1],
       senderId: [undefined, '2', 2.5],
+      signature: [undefined, 1],
     },
     valid: MESSAGE,
   },
@@ -123,6 +130,7 @@ const CASES: ReadonlyArray<{
       recipientId: [undefined, '1', 1.5],
       roomId: [undefined, '', 1],
       senderId: [undefined, '2', 2.5],
+      signature: [undefined, 1],
     },
     valid: ENVELOPE,
   },
@@ -159,6 +167,8 @@ describe('response guards', () => {
   test('nullable fields accept null and strings', () => {
     expect(isRoomReceipt({ delivered: 'm1', read: null, userId: 2 })).toBe(true);
     expect(isHistoryPage({ messages: [], nextBefore: '019a0000-0000-7000-8000-000000000001' })).toBe(true);
+    // A member whose identity predates signing keys is listed without one (F-01).
+    expect(isIdentityKeyView({ publicKey: 'pk', signingPublicKey: null, userId: 2 })).toBe(true);
   });
 
   test('isRecord accepts objects and arrays only', () => {

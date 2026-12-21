@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { IndexedDbKeyStore, InMemoryKeyStore, KEY_STORES, upgradeKeyDatabase } from './messaging.crypto.key-store.ts';
-import { generateIdentityKeyPair } from './messaging.crypto.primitives.ts';
+import {
+  hasSigningKeys,
+  IndexedDbKeyStore,
+  InMemoryKeyStore,
+  KEY_STORES,
+  upgradeKeyDatabase,
+} from './messaging.crypto.key-store.ts';
+import { generateIdentityKeyPair, generateSigningKeyPair } from './messaging.crypto.primitives.ts';
 import { createChainKey } from './messaging.crypto.sender-keys.ts';
 
 const OTHER_ROOM = '019a0000-0000-7000-8000-000000000002';
@@ -104,15 +110,21 @@ function makeIdbRequest<T>(result: T): IDBRequest<T> {
   return target as IDBRequest<T>;
 }
 
-/** Minimal synchronous-request fake IDBFactory to verify IndexedDbKeyStore transactions. */
-function fakeIdbFactory(): {
+/**
+ * Minimal synchronous-request fake IDBFactory to verify IndexedDbKeyStore transactions. `seed` holds records already
+ * stored by an older version (store name to key to value); `versions` records the version each `open` asked for.
+ */
+function fakeIdbFactory(seed: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {}): {
   readonly factory: IDBFactory;
+  readonly stores: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
   readonly transactions: Array<{ readonly mode: string; readonly stores: readonly string[] }>;
+  readonly versions: Array<number | undefined>;
 } {
   const stores = new Map<string, Map<string, unknown>>();
   for (const name of KEY_STORES) {
-    stores.set(name, new Map());
+    stores.set(name, new Map(Object.entries(seed[name] ?? {})));
   }
+  const versions: Array<number | undefined> = [];
   const transactions: Array<{ readonly mode: string; readonly stores: readonly string[] }> = [];
 
   const database = {
@@ -183,13 +195,14 @@ function fakeIdbFactory(): {
     deleteDatabase(): IDBOpenDBRequest {
       throw new Error('not used');
     },
-    open(): IDBOpenDBRequest {
+    open(_name: string, version?: number): IDBOpenDBRequest {
+      versions.push(version);
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal fake IDBOpenDBRequest double
       return makeIdbRequest(database) as unknown as IDBOpenDBRequest;
     },
   };
 
-  return { factory, transactions };
+  return { factory, stores, transactions, versions };
 }
 
 describe('IndexedDbKeyStore', () => {
@@ -230,6 +243,66 @@ describe('IndexedDbKeyStore', () => {
     expect(await store.getNextChainIndex(ROOM, 2)).toBeNull();
     expect(await store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 })).toBe(otherKey);
     expect(await store.getNextChainIndex(OTHER_ROOM, 1)).toBe(5);
+  });
+});
+
+describe('IndexedDbKeyStore signing identity (F-01, version 3)', () => {
+  test('a version 2 database opens at version 3 and keeps its X25519 identity, without signing keys', async () => {
+    const identity = await generateIdentityKeyPair();
+    const { factory, versions } = fakeIdbFactory({
+      identity: { self: { privateKey: identity.privateKey, publicKey: identity.publicKey } },
+    });
+    const store = new IndexedDbKeyStore(1, factory);
+
+    const kept = await store.getIdentity();
+
+    expect(versions).toEqual([4]);
+    expect(kept?.privateKey).toBe(identity.privateKey);
+    expect(kept?.publicKey).toBe(identity.publicKey);
+    expect(kept !== null && hasSigningKeys(kept)).toBe(false);
+  });
+
+  test('saves the signing pair in the identity record and reads both pairs back', async () => {
+    const identity = await generateIdentityKeyPair();
+    const signing = await generateSigningKeyPair();
+    const { factory, stores } = fakeIdbFactory();
+    const store = new IndexedDbKeyStore(1, factory);
+
+    await store.saveIdentity({
+      ...identity,
+      signingPrivateKey: signing.privateKey,
+      signingPublicKey: signing.publicKey,
+    });
+
+    expect(stores.get('identity')?.get('self')).toEqual({
+      privateKey: identity.privateKey,
+      publicKey: identity.publicKey,
+      signingPrivateKey: signing.privateKey,
+      signingPublicKey: signing.publicKey,
+    });
+    const read = await store.getIdentity();
+    expect(read !== null && hasSigningKeys(read)).toBe(true);
+    expect(read).toEqual({
+      privateKey: identity.privateKey,
+      publicKey: identity.publicKey,
+      signingPrivateKey: signing.privateKey,
+      signingPublicKey: signing.publicKey,
+    });
+  });
+
+  test('a record with only half of the signing pair is not an identity', async () => {
+    const identity = await generateIdentityKeyPair();
+    const signing = await generateSigningKeyPair();
+    const half = { privateKey: identity.privateKey, publicKey: identity.publicKey };
+    const onlyPrivate = fakeIdbFactory({ identity: { self: { ...half, signingPrivateKey: signing.privateKey } } });
+    const onlyPublic = fakeIdbFactory({ identity: { self: { ...half, signingPublicKey: signing.publicKey } } });
+    const notAKey = fakeIdbFactory({
+      identity: { self: { ...half, signingPrivateKey: 'x', signingPublicKey: signing.publicKey } },
+    });
+
+    expect(await new IndexedDbKeyStore(1, onlyPrivate.factory).getIdentity()).toBeNull();
+    expect(await new IndexedDbKeyStore(1, onlyPublic.factory).getIdentity()).toBeNull();
+    expect(await new IndexedDbKeyStore(1, notAKey.factory).getIdentity()).toBeNull();
   });
 });
 
@@ -284,11 +357,19 @@ describe('upgradeKeyDatabase', () => {
     expect(created).toContain('pinnedKeys');
   });
 
-  test('a version 1 database keeps its stores and only gains the pinned keys store', () => {
+  test('a version 1 database keeps its stores and gains the newer stores', () => {
     const { created, database } = fakeDatabase(['chainIndexes', 'chainKeys', 'identity']);
 
     upgradeKeyDatabase(database);
 
-    expect(created).toEqual(['pinnedKeys']);
+    expect(created.toSorted()).toEqual(['pinnedKeys', 'skippedKeys']);
+  });
+
+  test('a version 2 database keeps every store: version 3 only adds fields to the identity record', () => {
+    const { created, database } = fakeDatabase([...KEY_STORES]);
+
+    upgradeKeyDatabase(database);
+
+    expect(created).toEqual([]);
   });
 });

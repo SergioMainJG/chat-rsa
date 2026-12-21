@@ -65,8 +65,9 @@ export function signInPath(): string {
 
 /**
  * Starts the chat session: without a live session hint the user goes to /sign-in; otherwise the
- * session is refreshed (which also says who the user is), and this browser's identity key is
- * created and published the first time (S13, S15). Any 401 clears the hint and redirects.
+ * session is refreshed (which also says who the user is), and this browser's identity keys are
+ * created and published the first time (S13, S15); an identity from before signing keys republishes
+ * once with its new signing key (F-01). Any 401 clears the hint and redirects.
  */
 export async function bootstrapSession(deps: BootstrapDeps): Promise<BootstrapResult> {
   const { fetch, hint, keyStoreFor, navigate } = deps;
@@ -94,8 +95,8 @@ export async function bootstrapSession(deps: BootstrapDeps): Promise<BootstrapRe
   }
   const crypto = new SenderKeySession(keyStoreFor(refreshed.value.user.id));
   try {
-    await crypto.ensureIdentity(async (publicKey) => {
-      const published = await api.publishIdentity(publicKey);
+    await crypto.ensureIdentity(async (keys) => {
+      const published = await api.publishIdentity(keys);
       if (published.kind === 'unauthorized') {
         throw new SessionEndedError();
       }

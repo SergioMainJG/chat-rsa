@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { EncryptedPayloadWire } from '../../../shared/contracts/messaging.contract.ts';
 
-import { exportPublicKey, generateIdentityKeyPair } from './messaging.crypto.primitives.ts';
+import { exportPublicKey, generateIdentityKeyPair, generateSigningKeyPair } from './messaging.crypto.primitives.ts';
 import {
   createChainKey,
   decryptMessage,
@@ -97,11 +97,17 @@ describe('message encryption with a chain key', () => {
 describe('wrapping a chain key for a recipient', () => {
   test('the recipient unwraps a key that decrypts the sender messages', async () => {
     const recipient = await generateIdentityKeyPair();
+    const signer = await generateSigningKeyPair();
     const chain = await createChainKey();
     const payload = await encryptMessage(chain.key, binding, 'for you');
 
-    const wrapped = await wrapChainKey(chain.raw, await exportPublicKey(recipient.publicKey), envelopeBinding);
-    const unwrapped = await unwrapChainKey(wrapped, recipient, envelopeBinding);
+    const wrapped = await wrapChainKey(
+      chain.raw,
+      await exportPublicKey(recipient.publicKey),
+      envelopeBinding,
+      signer.privateKey,
+    );
+    const unwrapped = await unwrapChainKey(wrapped, recipient, envelopeBinding, signer.publicKey);
 
     expect(unwrapped).not.toBeNull();
     expect(unwrapped?.extractable).toBe(false);
@@ -113,17 +119,29 @@ describe('wrapping a chain key for a recipient', () => {
   test('a wrong recipient cannot unwrap', async () => {
     const recipient = await generateIdentityKeyPair();
     const intruder = await generateIdentityKeyPair();
+    const signer = await generateSigningKeyPair();
     const chain = await createChainKey();
 
-    const wrapped = await wrapChainKey(chain.raw, await exportPublicKey(recipient.publicKey), envelopeBinding);
+    const wrapped = await wrapChainKey(
+      chain.raw,
+      await exportPublicKey(recipient.publicKey),
+      envelopeBinding,
+      signer.privateKey,
+    );
 
-    expect(await unwrapChainKey(wrapped, intruder, envelopeBinding)).toBeNull();
+    expect(await unwrapChainKey(wrapped, intruder, envelopeBinding, signer.publicKey)).toBeNull();
   });
 
   test('an envelope only unwraps under the room, epoch, sender and recipient it was made for', async () => {
     const recipient = await generateIdentityKeyPair();
+    const signer = await generateSigningKeyPair();
     const chain = await createChainKey();
-    const wrapped = await wrapChainKey(chain.raw, await exportPublicKey(recipient.publicKey), envelopeBinding);
+    const wrapped = await wrapChainKey(
+      chain.raw,
+      await exportPublicKey(recipient.publicKey),
+      envelopeBinding,
+      signer.privateKey,
+    );
 
     const swapped: EnvelopeBinding[] = [
       { ...envelopeBinding, roomId: OTHER_ROOM },
@@ -133,20 +151,52 @@ describe('wrapping a chain key for a recipient', () => {
     ];
     for (const candidate of swapped) {
       // eslint-disable-next-line no-await-in-loop -- each case is checked in order
-      expect(await unwrapChainKey(wrapped, recipient, candidate)).toBeNull();
+      expect(await unwrapChainKey(wrapped, recipient, candidate, signer.publicKey)).toBeNull();
     }
     expect(
-      await unwrapChainKey({ ...wrapped, ciphertext: tamper(wrapped.ciphertext) }, recipient, envelopeBinding),
+      await unwrapChainKey(
+        { ...wrapped, ciphertext: tamper(wrapped.ciphertext) },
+        recipient,
+        envelopeBinding,
+        signer.publicKey,
+      ),
     ).toBeNull();
+  });
+
+  test('rejects envelopes with missing, tampered, or wrong-signer signatures (F-01)', async () => {
+    const recipient = await generateIdentityKeyPair();
+    const signer = await generateSigningKeyPair();
+    const impostor = await generateSigningKeyPair();
+    const chain = await createChainKey();
+    const wrapped = await wrapChainKey(
+      chain.raw,
+      await exportPublicKey(recipient.publicKey),
+      envelopeBinding,
+      signer.privateKey,
+    );
+
+    expect(
+      await unwrapChainKey({ ...wrapped, signature: '' }, recipient, envelopeBinding, signer.publicKey),
+    ).toBeNull();
+    expect(
+      await unwrapChainKey(
+        { ...wrapped, signature: tamper(wrapped.signature) },
+        recipient,
+        envelopeBinding,
+        signer.publicKey,
+      ),
+    ).toBeNull();
+    expect(await unwrapChainKey(wrapped, recipient, envelopeBinding, impostor.publicKey)).toBeNull();
   });
 
   test('every wrap uses a fresh ephemeral key', async () => {
     const recipient = await generateIdentityKeyPair();
+    const signer = await generateSigningKeyPair();
     const publicKey = await exportPublicKey(recipient.publicKey);
     const chain = await createChainKey();
 
-    const first = await wrapChainKey(chain.raw, publicKey, envelopeBinding);
-    const second = await wrapChainKey(chain.raw, publicKey, envelopeBinding);
+    const first = await wrapChainKey(chain.raw, publicKey, envelopeBinding, signer.privateKey);
+    const second = await wrapChainKey(chain.raw, publicKey, envelopeBinding, signer.privateKey);
 
     expect(Uint8Array.fromBase64(first.ephemeralPublicKey)).toHaveLength(32);
     expect(first.ephemeralPublicKey).not.toBe(second.ephemeralPublicKey);

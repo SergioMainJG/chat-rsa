@@ -5,10 +5,13 @@ import {
   type Bytes,
   deriveAesKey,
   deriveSharedSecret,
+  ED25519_KEY_BYTES,
   exportPublicKey,
   generateIdentityKeyPair,
+  generateSigningKeyPair,
   importHkdfKey,
   importPublicKey,
+  importSigningPublicKey,
   IV_BYTES,
   open,
   randomBytes,
@@ -61,6 +64,45 @@ describe('X25519 identity', () => {
 
     expect(fromAlice).toEqual(fromBob);
     expect(fromAlice).toHaveLength(32);
+  });
+});
+
+describe('Ed25519 signing identity (F-01)', () => {
+  test('the private key is not extractable and only signs; the public key verifies', async () => {
+    const signing = await generateSigningKeyPair();
+
+    expect(signing.privateKey.extractable).toBe(false);
+    expect(signing.privateKey.algorithm.name).toBe('Ed25519');
+    expect(signing.privateKey.usages).toEqual(['sign']);
+    expect(signing.publicKey.usages).toEqual(['verify']);
+    const exported = await crypto.subtle.exportKey('pkcs8', signing.privateKey).then(
+      () => 'exported',
+      () => 'refused',
+    );
+    expect(exported).toBe('refused');
+  });
+
+  test('a public key exports as 32 raw bytes and imports back to a key that verifies', async () => {
+    const signing = await generateSigningKeyPair();
+    const data = utf8('signed');
+    const signature = new Uint8Array(await crypto.subtle.sign('Ed25519', signing.privateKey, data));
+
+    const raw = await exportPublicKey(signing.publicKey);
+    const imported = await importSigningPublicKey(raw);
+
+    expect(raw).toHaveLength(ED25519_KEY_BYTES);
+    expect(await exportPublicKey(imported)).toEqual(raw);
+    expect(imported.usages).toEqual(['verify']);
+    expect(await crypto.subtle.verify('Ed25519', imported, signature, data)).toBe(true);
+  });
+
+  test('importing a public key of the wrong length is refused', async () => {
+    const refused = await importSigningPublicKey(new Uint8Array(31)).then(
+      () => 'imported',
+      () => 'refused',
+    );
+
+    expect(refused).toBe('refused');
   });
 });
 
