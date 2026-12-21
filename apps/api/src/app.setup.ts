@@ -26,7 +26,7 @@ export function configureApp<T extends INestApplication>(app: T): T {
   app.useSecurityHeaders({
     contentSecurityPolicy: {
       directives: {
-        'base-uri': ["'none'"],
+        'base-uri': ["'self'"],
         'connect-src': ["'self'"],
         'default-src': ["'self'"],
         'font-src': ["'self'", 'data:'],

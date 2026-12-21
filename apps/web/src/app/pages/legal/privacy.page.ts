@@ -1,10 +1,11 @@
 import { Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 import { PublicFooter } from '../../shared/public-footer';
 import { PublicHeader } from '../../shared/public-header';
 
 @Component({
-  imports: [PublicFooter, PublicHeader],
+  imports: [PublicFooter, PublicHeader, RouterLink],
   selector: 'app-privacy-page',
   template: `
     <div class="bg-base-100 text-base-content flex min-h-dvh flex-col">
@@ -45,64 +46,72 @@ import { PublicHeader } from '../../shared/public-header';
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#responsible"
+                fragment="responsible"
                 i18n="@@privacy.toc1"
+                routerLink="./"
                 >Responsable</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#data"
+                fragment="data"
                 i18n="@@privacy.toc2"
+                routerLink="./"
                 >Datos personales que tratamos</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#purposes"
+                fragment="purposes"
                 i18n="@@privacy.toc3"
+                routerLink="./"
                 >Finalidades</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#processors"
+                fragment="processors"
                 i18n="@@privacy.toc4"
+                routerLink="./"
                 >Encargados y transferencias</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#limit"
+                fragment="limit"
                 i18n="@@privacy.toc5"
+                routerLink="./"
                 >Cómo limitar el uso o la divulgación</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#arco"
+                fragment="arco"
                 i18n="@@privacy.toc6"
+                routerLink="./"
                 >Derechos ARCO y revocación del consentimiento</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#cookies"
+                fragment="cookies"
                 i18n="@@privacy.toc7"
+                routerLink="./"
                 >Cookies y almacenamiento local</a
               >
             </li>
             <li>
               <a
                 class="hover:text-base-content underline-offset-4 hover:underline"
-                href="#changes"
+                fragment="changes"
                 i18n="@@privacy.toc8"
+                routerLink="./"
                 >Cambios a este aviso</a
               >
             </li>

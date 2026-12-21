@@ -51,15 +51,42 @@ test.describe('Slice 1: security headers, i18n routing, public/legal pages & AXE
     await expect(firstTrigger).toHaveAttribute('aria-expanded', 'false');
   });
 
+  test('legal TOC fragment links stay on the legal page under localized base href', async ({ page }) => {
+    await page.goto('/es/privacy');
+    await page.getByRole('link', { name: /Derechos ARCO/u }).click();
+    await expect(page).toHaveURL(/\/es\/privacy#arco$/u);
+  });
+
   for (const entry of PUBLIC_PAGES) {
-    test(`${entry.path} renders cleanly and passes AXE WCAG AA checks`, async ({ page }) => {
+    test(`${entry.path} renders cleanly with zero CSP/console errors and passes AXE WCAG AA checks`, async ({
+      page,
+    }) => {
+      const consoleErrors: string[] = [];
+      const pageErrors: string[] = [];
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') {
+          consoleErrors.push(msg.text());
+        }
+      });
+      page.on('pageerror', (err) => {
+        pageErrors.push(err.message);
+      });
+
       const response = await page.goto(entry.path);
       expect(response?.status()).toBe(200);
       expect(response?.headers()['x-frame-options']).toBe('DENY');
       expect(response?.headers()['content-security-policy']).toContain("script-src 'self'");
+      expect(response?.headers()['content-security-policy']).toContain("base-uri 'self'");
 
       await expect(page.locator('html')).toHaveAttribute('lang', entry.expectedLang);
       await expect(page).toHaveTitle(entry.expectedTitle);
+
+      // Stylesheets must be active on screen (not stuck at media="print" from CSP-blocked inline scripts).
+      const printSheets = await page.locator('link[rel="stylesheet"][media="print"]').count();
+      expect(printSheets).toBe(0);
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
 
       const results = await new AxeBuilder({ page })
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
