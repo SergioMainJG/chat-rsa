@@ -19,6 +19,14 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 
 `bun run verify` runs the old app's checks plus `verify:api` (typecheck, Vitest unit + e2e) and `verify:web` (typecheck, Vitest). The `Containerfile` still ships the old Bun app; it only copies the workspace manifests so `bun install --frozen-lockfile` works.
 
+## Review status (RDD)
+
+- The T2 range (`92cab89..HEAD`) is high risk: item 5, delivery/environment. It changes the CI quality job (Node 26, `verify:api`, `verify:web`) and the `Containerfile` deps stage (workspace manifests).
+- Native review was attempted twice and stopped both times in preflight with `lens_context_budget_exceeded`. No review authority was created, so nothing needs to be abandoned or repaired. The second attempt ran after `ea3e261` untracked the committed `apps/web/.angular/` cache and still did not fit.
+- Retrying the same candidate cannot succeed. The provider's continuation is to review it as a chain of smaller commits, each under the budget. How to split it (for example contracts, api, web, CI/Containerfile) is the owner's call when publishing.
+- An independent `gentle-ai-verify` run covers S3, S5, S6, S8 and the item-5 risk in the meantime. Its verdict is not recorded here yet.
+- Defect found while inspecting the review scope: `dbd5a7b` committed the Angular CLI cache. It was fixed in `ea3e261` (`.angular/` is now gitignored).
+
 ## Next
 
 1. **T3, slice 1**: security headers/CSP, i18n routing (`/es`, `/en`, unprefixed 302) with Angular i18n + `@nestjs/i18n`, public home and legal pages with `@angular/aria`, Playwright e2e + AXE.
