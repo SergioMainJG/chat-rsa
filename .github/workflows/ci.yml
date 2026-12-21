@@ -34,11 +34,17 @@ jobs:
         with:
           # bun lint / bun fmt are canary-only for now; move to "latest" once they ship in stable.
           bun-version: canary
+      # apps/api (NestJS) and apps/web (Angular) run on Node; Bun stays the package manager.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
       - run: bun install --frozen-lockfile
       - run: bun fmt --check
       - run: bun lint --max-warnings 0
       - run: bun run typecheck
       - run: bun run test:unit
+      - run: bun run verify:api
+      - run: bun run verify:web
 
   integration:
     name: Integration and e2e tests

@@ -1,0 +1,55 @@
+/* Tailwind CSS v4, CSS-first: no tailwind.config.*, no @tailwind directives. */
+@import 'tailwindcss';
+
+@plugin 'daisyui' {
+  themes: false;
+}
+
+/* Komwasai design tokens, carried over from src/frontend/styles.css. */
+@theme {
+  --color-field: #150e60;
+  --color-field-deep: #100a50;
+  --color-field-raised: #1e1678;
+  --color-field-line: #2c2390;
+  --color-ink: #fdfff4;
+  --color-ink-muted: #e1e0e9;
+  --color-ink-subtle: #b9b6d6;
+  --color-surface: #ffffff;
+  --color-surface-soft: #ece9fb;
+  --color-surface-line: #dddbea;
+  --color-surface-control-line: #7f7b9c;
+  --color-on-surface: #000000;
+  --color-on-surface-muted: #4a4766;
+  --color-accent: #473dc6;
+  --color-ok: #58f46c;
+  --color-danger: #ff8a80;
+  --color-danger-on-surface: #b42318;
+  --color-warning: #ffd479;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', monospace;
+  --radius-control: 12px;
+  --radius-panel: 16px;
+  --radius-pill: 999px;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* daisyUI theme mapped onto the same tokens, so components keep the original look. */
+@plugin 'daisyui/theme' {
+  name: 'komwasai';
+  default: true;
+  color-scheme: dark;
+  --color-base-100: #150e60;
+  --color-base-200: #100a50;
+  --color-base-300: #1e1678;
+  --color-base-content: #fdfff4;
+  --color-primary: #473dc6;
+  --color-primary-content: #fdfff4;
+  --color-neutral: #ffffff;
+  --color-neutral-content: #000000;
+  --color-success: #58f46c;
+  --color-warning: #ffd479;
+  --color-error: #ff8a80;
+  --radius-field: 12px;
+  --radius-box: 16px;
+  --radius-selector: 999px;
+}

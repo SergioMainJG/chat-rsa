@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "projects": {
+    "web": {
+      "files": {
+        "src/app/app.spec.ts": {
+          "failed": false,
+          "duration": 44.49116200000003,
+          "lastRun": 1797891085723
+        }
+      }
+    }
+  }
+}
