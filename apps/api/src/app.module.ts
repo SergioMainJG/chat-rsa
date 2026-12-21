@@ -7,6 +7,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { DrizzleModule } from '@nestjs/drizzle';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import {
   AcceptLanguageLocaleResolver,
   CookieLocaleResolver,
@@ -14,7 +15,10 @@ import {
   JsonI18nLoader,
   QueryLocaleResolver,
 } from '@nestjs/i18n';
+import { IdempotencyModule } from '@nestjs/idempotency';
 import { createObserveModule } from '@nestjs/observe';
+import { OutboxModule } from '@nestjs/outbox';
+import { ResilienceModule } from '@nestjs/resilience';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -28,6 +32,7 @@ import { type Env, validateEnv } from './config/env.config.js';
 import { schema } from './database/schema.js';
 import { HealthModule } from './health/health.module.js';
 import { LocaleRedirectModule } from './i18n/locale-redirect.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';
 
 export const { ObserveInstrument, ObserveModule } = createObserveModule();
 
@@ -38,6 +43,14 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
 @Module({
   imports: [
     ConfigModule.forRoot({ cache: true, isGlobal: true, validate: validateEnv }),
+    EventEmitterModule.forRoot(),
+    ResilienceModule.forRoot({
+      presets: {
+        db: { retry: 2, timeout: '5s' },
+      },
+    }),
+    IdempotencyModule.forRoot({ allowInMemoryStorage: true }),
+    OutboxModule.forRoot({ allowInMemoryStorage: true, relay: { enabled: false } }),
     DrizzleModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
@@ -102,6 +115,7 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
     AuthModule,
     HealthModule,
     LocaleRedirectModule,
+    MessagingModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: HttpErrorFilter },
