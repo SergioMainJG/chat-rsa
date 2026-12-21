@@ -673,6 +673,7 @@
           <span class="brand-tag">ROADMAP v1.0</span>
         </div>
         <div class="topbar-actions">
+          <a class="btn" href="./nestjs-angular-migration.es.html">Decisión de migración →</a>
           <button
             type="button"
             class="btn"
@@ -728,16 +729,17 @@
           <p>
             Cada ítem de seguridad mapea directamente a un hallazgo verificado en
             <code>SECURITY.md</code>. La base criptográfica actual opera en el navegador con Web
-            Crypto API (<code>X25519</code> para acuerdo de llaves, <code>HKDF-SHA256</code> para
-            derivación, <code>AES-256-GCM</code> para cifrado autenticado y llaves no exportables en
-            IndexedDB por usuario <code>chat-rsa.keys.&lt;userId&gt;</code>), mientras el servidor
-            almacena únicamente texto cifrado, sobres envueltos y metadatos de enrutamiento.
+            Crypto API (<code>X25519</code> para acuerdo de llaves, <code>Ed25519</code> para firmas
+            de sobres y mensajes, ratchet simétrico <code>HKDF-SHA256</code> por mensaje,
+            <code>AES-256-GCM</code> para cifrado autenticado y llaves no exportables en IndexedDB
+            v4 por usuario <code>chat-rsa.keys.&lt;userId&gt;</code>), mientras el servidor almacena
+            únicamente texto cifrado, sobres firmados envueltos y metadatos de enrutamiento.
           </p>
 
           <div class="kpi-grid" aria-label="Resumen de hitos">
             <div class="kpi">
-              <span class="kpi-value">8 ítems</span>
-              <span class="kpi-label">Punto de quiebre previo a NestJS + Angular</span>
+              <span class="kpi-value">8 / 8 hechos</span>
+              <span class="kpi-label">Punto de quiebre previo a NestJS + Angular completado</span>
             </div>
             <div class="kpi">
               <span class="kpi-value">4 sub-fases</span>
@@ -762,7 +764,7 @@
         <section class="section" id="antes-migracion" aria-labelledby="h-antes-migracion">
           <div class="section-header">
             <h2 id="h-antes-migracion">Antes de la migración (punto de quiebre)</h2>
-            <span class="badge badge-high">Bloqueador de migración</span>
+            <span class="badge badge-done">Completado (8 / 8) — Listo para migrar</span>
           </div>
           <p class="section-intro">
             La migración hacia <strong>NestJS + Angular</strong> no comienza hasta completar cada
@@ -780,35 +782,32 @@
                   <span class="summary-title"
                     >1. Consolidar en <code>main</code> el trabajo de seguridad actual</span
                   >
-                  <span class="badge badge-neutral">Pendiente en git</span>
+                  <span class="badge badge-done">Completado (PR #14 · 2188163)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  Antes de iniciar cambios estructurales de framework, el repositorio necesita una
+                  Antes de iniciar cambios estructurales de framework, el repositorio necesitaba una
                   línea base limpia, auditada y en verde en <code>main</code>.
                 </p>
                 <ul>
                   <li>
-                    Hacer commit de la rama <code>security/patches</code> incluyendo todos los
-                    parches cerrados: <code>F-09</code> (límite de evaluación de contraseñas en
-                    worker + bucket de registro), <code>F-01</code>/<code>F-10</code> (protección de
-                    caché de <code>chainKey</code> y verificación de identidad propia en el roster),
-                    <code>F-15</code>..<code>F-19</code> (y el cierre reciente de
-                    <code>F-20</code>), más las actualizaciones de <code>README.md</code> y
+                    Se consolidó y mergeó <code>security/patches</code> a <code>main</code> en la
+                    <strong>PR #14</strong> (<code>2188163</code>), incluyendo <code>F-09</code>,
+                    <code>F-01</code>..<code>F-05</code>, <code>F-10</code>,
+                    <code>F-15</code>..<code>F-27</code> (rondas 1 y 2 de QA adversarial), más las
+                    actualizaciones de <code>README.md</code>, <code>CLAUDE.md</code> y
                     <code>SECURITY.md</code>.
-                  </li>
-                  <li>
-                    Abrir el Pull Request correspondiente, verificar que la suite completa pase y
-                    fusionarlo a <code>main</code> para que la migración arranque sobre un baseline
-                    estable.
                   </li>
                 </ul>
                 <div class="meta-row">
-                  <span>Rama: <code>security/patches</code> → <code>main</code></span>
                   <span
-                    >Alcance: <code>F-09</code>, <code>F-01</code>/<code>F-10</code>,
-                    <code>F-15</code>..<code>F-20</code></span
+                    >Rama: <code>security/patches</code> →
+                    <code>main</code> (<code>2188163</code>)</span
+                  >
+                  <span
+                    >Alcance: <code>F-01</code>..<code>F-05</code>, <code>F-09</code>,
+                    <code>F-10</code>, <code>F-15</code>..<code>F-27</code></span
                   >
                 </div>
               </div>
@@ -820,22 +819,16 @@
                   <span class="summary-title"
                     >2. Levantar la prohibición de frameworks en <code>CLAUDE.md</code></span
                   >
-                  <span class="badge badge-neutral">Prerrequisito</span>
+                  <span class="badge badge-done">Completado</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  Las reglas actuales del repositorio en <code>CLAUDE.md</code> prohíben agregar
-                  frameworks u ORMs y restringen el stack exclusivamente a APIs nativas de Bun.
+                  Se actualizaron las restricciones de stack en <code>CLAUDE.md</code> para
+                  autorizar explícitamente <strong>NestJS</strong> (backend) y
+                  <strong>Angular</strong> (frontend) mientras el baseline actual sigue corriendo
+                  sobre nativos de Bun hasta iniciar la migración.
                 </p>
-                <ul>
-                  <li>
-                    Actualizar las restricciones de stack en <code>CLAUDE.md</code> para autorizar
-                    explícitamente <strong>NestJS</strong> (backend) y <strong>Angular</strong>
-                    (frontend), evitando contradicciones con las instrucciones operativas y con los
-                    agentes durante la migración.
-                  </li>
-                </ul>
                 <div class="meta-row">
                   <span>Archivo: <code>CLAUDE.md</code></span>
                 </div>
@@ -846,31 +839,28 @@
               <summary>
                 <span class="summary-body">
                   <span class="summary-title">3. Documentar la decisión formal de migración</span>
-                  <span class="badge badge-neutral">Arquitectura</span>
+                  <span class="badge badge-done">Completado</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  Crear el documento de feature de la migración dentro de <code>odd/tasks/</code>
-                  antes de tocar código de frameworks, dejando por escrito tres decisiones clave:
+                  Quedó registrado en <code>odd/tasks/nestjs-angular-migration.md</code> (ver
+                  <a href="./nestjs-angular-migration.es.html">versión HTML en español</a>):
                 </p>
                 <ul>
+                  <li><strong>Framework backend:</strong> <strong>NestJS</strong> sobre Elysia.</li>
                   <li>
-                    <strong>Selección de framework backend:</strong> resultado y justificación de
-                    <strong>NestJS vs. Elysia</strong>.
+                    <strong>Orden de migración:</strong> <strong>ambos</strong> (NestJS + Angular en
+                    3 slices verticales coordinados).
                   </li>
                   <li>
-                    <strong>Orden de migración:</strong> definir explícitamente si se migra primero
-                    el backend, primero el frontend o ambos en paralelo/fases.
-                  </li>
-                  <li>
-                    <strong>Contrato único de red:</strong> especificar cómo
-                    <code>src/shared/contracts/</code> se mantiene como la única fuente de verdad
-                    para los contratos HTTP y WebSocket entre ambos lados.
+                    <strong>Contrato único de red:</strong> <code>src/shared/contracts/</code> +
+                    <code>src/shared/i18n/i18n.locale.ts</code> permanecen como fuente única de
+                    verdad compartida.
                   </li>
                 </ul>
                 <div class="meta-row">
-                  <span>Destino: <code>odd/tasks/</code></span>
+                  <span>Documento: <code>odd/tasks/nestjs-angular-migration.md</code></span>
                   <span>Contrato compartido: <code>src/shared/contracts/</code></span>
                 </div>
               </div>
@@ -883,40 +873,30 @@
                     >4. Autenticar sobres de sender-key y mensajes (<code>F-01</code>)</span
                   >
                   <span class="badge badge-high">High</span>
-                  <span class="badge badge-med">Parcial (firmas abiertas)</span>
+                  <span class="badge badge-done">Completado (fixed)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  <strong>Problema raíz:</strong> actualmente los sobres de
-                  <code>sender-key</code> usan X25519 efímero-estático sin firma criptográfica de la
-                  identidad del remitente. Aunque ya se cerró la mitad de protección contra
-                  sobrescritura de caché y detección de conflictos (<code
-                    >{ kind: 'key-conflict' }</code
-                  >), un servidor malicioso o un miembro podría aún forjar sobres o mensajes para
-                  épocas todavía no cacheadas.
+                  Se agregó identidad de firma <strong>Ed25519</strong> no exportable junto a X25519
+                  (IndexedDB v3/v4, <code>user_identity_keys.signing_public_key</code>, TOFU
+                  conjunto), firmando cada sobre (<code>chat-rsa/sender-key-sig/v1</code>) y cada
+                  mensaje (<code>chat-rsa/message-sig/v1</code>). También se cerraron los follow-ups
+                  <code>F-22</code> (caché local ligada a <code>idempotencyKey</code>),
+                  <code>F-26</code> (lock de reset + guardia anti-sobrescritura en store) y
+                  <code>F-27</code> (detección de downgrade a <code>signingPublicKey: null</code> y
+                  filtrado de roster por <code>memberIds</code>); <code>F-25</code> quedó aceptado
+                  en <em>Known Limitations</em>.
                 </p>
-                <ul>
-                  <li>
-                    Agregar un par de llaves de firma <strong>Ed25519</strong> junto al par de
-                    acuerdo de llaves <strong>X25519</strong>, almacenado como
-                    <code>extractable: false</code> en IndexedDB.
-                  </li>
-                  <li>
-                    Firmar los sobres de <code>chainKey</code> envueltos (y/o los textos cifrados
-                    por mensaje) con la llave de firma fijada (<em>pinned</em>) del remitente.
-                  </li>
-                  <li>
-                    Rechazar de forma estricta cualquier sobre que falle la verificación de firma y
-                    eliminar el fallback ciego de sobrescritura de caché al fallar el descifrado.
-                  </li>
-                </ul>
                 <div class="meta-row">
-                  <span>Hallazgo: <code>F-01</code></span>
+                  <span
+                    >Hallazgo: <code>F-01</code> (y <code>F-22</code>, <code>F-26</code>,
+                    <code>F-27</code>)</span
+                  >
                   <span
                     >Archivos: <code>messaging.crypto.sender-keys.ts</code>,
                     <code>messaging.crypto.session.ts</code>,
-                    <code>messaging.crypto.key-store.ts</code></span
+                    <code>messaging.crypto.key-store.ts</code>, <code>chat.epochs.ts</code></span
                   >
                 </div>
               </div>
@@ -930,30 +910,25 @@
                     (<code>F-03</code>)</span
                   >
                   <span class="badge badge-med">Medium</span>
+                  <span class="badge badge-done">Completado (fixed)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  <strong>Problema raíz:</strong> la cola de promesas en memoria serializa envíos
-                  solo dentro de una misma pestaña del navegador, mientras que
-                  <code>getNextChainIndex</code> y <code>saveNextChainIndex</code> se ejecutan en
-                  transacciones separadas de IndexedDB. Dos pestañas abiertas del mismo usuario
-                  pueden leer y reutilizar el mismo <code>chainIndex</code>.
+                  Envíos y recepciones se serializan entre pestañas mediante Web Locks
+                  (<code>CrossTabLocks</code>, por defecto <code>navigator.locks</code>) y se
+                  persisten atómicamente por paso (<code>saveSendChainStep</code> /
+                  <code>saveReceiveChainStep</code> + <code>reserveNextChainIndex</code> en una sola
+                  transacción <code>readwrite</code>). Además se cerró <code>F-23</code> para que
+                  una segunda pestaña recargue <code>#localTexts</code> al recibir
+                  <code>undecryptable</code>.
                 </p>
-                <ul>
-                  <li>
-                    Combinar la lectura de <code>getNextChainIndex</code> y su incremento en una
-                    única transacción <code>readwrite</code> de IndexedDB (o coordinar el acceso
-                    exclusivo mediante la Web Locks API <code>navigator.locks</code>) para
-                    garantizar que pestañas concurrentes nunca colisionen en
-                    <code>chainIndex</code>.
-                  </li>
-                </ul>
                 <div class="meta-row">
-                  <span>Hallazgo: <code>F-03</code></span>
+                  <span>Hallazgos: <code>F-03</code>, <code>F-23</code></span>
                   <span
                     >Archivos: <code>messaging.crypto.session.ts</code>,
-                    <code>messaging.crypto.key-store.ts</code></span
+                    <code>messaging.crypto.key-store.ts</code>,
+                    <code>chat.controller.ts</code></span
                   >
                 </div>
               </div>
@@ -967,23 +942,21 @@
                     (<code>F-04</code>, <code>F-05</code>)</span
                   >
                   <span class="badge badge-low">Low</span>
+                  <span class="badge badge-done">Completado (fixed)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <ul>
                   <li>
-                    <strong><code>F-04</code> (Envelope AAD binding):</strong> en
-                    <code>unwrapFor</code> / <code>unwrapChainKey</code>, pasar siempre el
-                    <code>selfId</code> local autenticado dentro de los Datos Asociados (AAD) del
-                    sobre y nunca confiar en el <code>envelope.recipientId</code> suministrado por
-                    el servidor.
+                    <strong><code>F-04</code> (Envelope AAD binding):</strong>
+                    <code>SenderKeySession.unwrapFor()</code> vincula el
+                    <code>recipientId</code> del AAD estrictamente al <code>selfId</code> local.
                   </li>
                   <li>
-                    <strong><code>F-05</code> (Key hygiene):</strong> agregar los métodos
+                    <strong><code>F-05</code> (Key hygiene):</strong> se implementaron
                     <code>deleteRoomKeys</code> y <code>pruneEpochKeys</code> en
-                    <code>KeyStore</code> e invocarlos automáticamente al abandonar una sala y al
-                    rotar de época, evitando acumular <code>chainKeys</code> y
-                    <code>chainIndexes</code> obsoletos en IndexedDB.
+                    <code>KeyStore</code> y se invocan automáticamente al salir de una sala y al
+                    rotar época.
                   </li>
                 </ul>
                 <div class="meta-row">
@@ -1005,25 +978,16 @@
                     <code>selfId</code> (<code>F-20</code>)</span
                   >
                   <span class="badge badge-low">Low</span>
-                  <span class="badge badge-done">Corregido en código (2026-12-20)</span>
+                  <span class="badge badge-done">Completado (fixed)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  <strong>Requisito en <code>ROADMAP.md</code>:</strong> verificar la presencia de
-                  la entrada propia en el roster antes del chequeo de llaves publicadas faltantes en
-                  <code>EpochKeeper.ensureEpoch</code>, y añadir tests de regresión para ambas
-                  formas de roster (cuando <code>memberIds</code> incluye <code>selfId</code> y
-                  cuando también lo omite).
+                  Implementado, verificado y mergeado en <code>main</code>:
+                  <code>EpochKeeper.ensureEpoch</code> verifica
+                  <code>!published.has(selfId)</code> junto a <code>ownKeyMismatch</code> antes del
+                  chequeo de llaves faltantes, con tests de regresión para ambas formas de roster.
                 </p>
-                <div class="callout ok">
-                  <strong>Nota de estado actual:</strong> Este ítem ya quedó implementado y
-                  verificado el 2026-12-20 en <code>chat.epochs.ts</code> y
-                  <code>chat.controller.key-change.test.ts</code> (marcado como
-                  <code>fixed</code> en <code>SECURITY.md</code>). Solo queda pendiente marcar el
-                  checkbox en <code>ROADMAP.md</code> e incluirlo en el merge de
-                  <code>security/patches</code>.
-                </div>
                 <div class="meta-row">
                   <span>Hallazgo: <code>F-20</code></span>
                   <span
@@ -1041,37 +1005,29 @@
                     >8. Ratchet simétrico por mensaje con HKDF (<code>F-02</code>)</span
                   >
                   <span class="badge badge-high">Medium-High</span>
-                  <span class="badge badge-neutral">Opcional antes de migrar</span>
+                  <span class="badge badge-done">Completado (fixed)</span>
                 </span>
               </summary>
               <div class="item-content">
                 <p>
-                  <strong>Contexto:</strong> hoy existe una sola <code>chainKey</code> estática por
-                  época, sin ratchet simétrico por mensaje; si un atacante compromete el dispositivo
-                  o esa clave de época, puede descifrar mensajes pasados y futuros de la misma
-                  época. Es un cambio grande, pero al ser criptografía pura sin dependencia de
-                  framework se evalúa cerrarlo antes de migrar.
+                  Implementado y mergeado en <code>main</code>: cada paso de envío/recepción deriva
+                  <code>(nextChainKey, messageKey)</code> vía <code>HKDF-SHA256</code> con etiquetas
+                  distintas, sobrescribe de inmediato la <code>chainKey</code> previa (con borrado
+                  <code>fill(0)</code> de bytes intermedios) y mantiene una ventana acotada de
+                  llaves saltadas en IndexedDB v4 (<code>MAX_SKIPPED_MESSAGE_KEYS = 256</code>,
+                  evicción de las más viejas primero, avance máximo
+                  <code>MAX_RATCHET_ADVANCE = 2048</code> documentado como limitación aceptada en
+                  <code>F-21</code>; replay post-reset/prune documentado en <code>F-24</code>).
                 </p>
-                <ul>
-                  <li>
-                    Derivar <code>(nextChainKey, messageKey)</code> mediante
-                    <strong>HKDF</strong> en cada paso de envío y recepción, sobrescribiendo de
-                    inmediato la <code>chainKey</code> anterior para garantizar
-                    <em>per-message forward secrecy</em>
-                    dentro de cada época.
-                  </li>
-                  <li>
-                    Soportar entrega fuera de orden (<em>out-of-order delivery</em>) de manera
-                    acotada, manteniendo una ventana limitada de llaves de mensajes saltados (<em
-                      >capped skipped-message-key window</em
-                    >) para no abrir un vector de abuso de memoria.
-                  </li>
-                </ul>
                 <div class="meta-row">
-                  <span>Hallazgo: <code>F-02</code></span>
+                  <span
+                    >Hallazgos: <code>F-02</code> (limitaciones aceptadas: <code>F-21</code>,
+                    <code>F-24</code>)</span
+                  >
                   <span
                     >Archivos: <code>messaging.crypto.sender-keys.ts</code>,
-                    <code>messaging.crypto.key-store.ts</code></span
+                    <code>messaging.crypto.key-store.ts</code>,
+                    <code>messaging.crypto.session.ts</code></span
                   >
                 </div>
               </div>
@@ -1711,44 +1667,44 @@
               <tbody>
                 <tr>
                   <td><code>F-01</code></td>
-                  <td><span class="badge badge-high">High</span></td>
+                  <td><span class="badge badge-done">High</span></td>
                   <td>Firmas Ed25519 en sobres y mensajes sender-key</td>
                   <td>Antes de la migración</td>
-                  <td><code>fix</code> (caché/conflictos resueltos; firmas abiertas)</td>
+                  <td><code>fixed</code> (mergeado en PR #14 · <code>2188163</code>)</td>
                 </tr>
                 <tr>
                   <td><code>F-02</code></td>
-                  <td><span class="badge badge-high">Medium-High</span></td>
+                  <td><span class="badge badge-done">Medium-High</span></td>
                   <td>Ratchet simétrico por mensaje con HKDF + ventana out-of-order</td>
-                  <td>Antes de la migración (opcional)</td>
-                  <td><code>fix</code></td>
+                  <td>Antes de la migración</td>
+                  <td><code>fixed</code> (mergeado en PR #14 · <code>2188163</code>)</td>
                 </tr>
                 <tr>
                   <td><code>F-03</code></td>
-                  <td><span class="badge badge-med">Medium</span></td>
+                  <td><span class="badge badge-done">Medium</span></td>
                   <td>Asignación atómica cross-tab de <code>chainIndex</code></td>
                   <td>Antes de la migración</td>
-                  <td><code>fix</code></td>
+                  <td><code>fixed</code> (Web Locks + transacción atómica)</td>
                 </tr>
                 <tr>
                   <td><code>F-04</code></td>
-                  <td><span class="badge badge-low">Low</span></td>
+                  <td><span class="badge badge-done">Low</span></td>
                   <td>Vincular <code>selfId</code> local en AAD de <code>unwrapChainKey</code></td>
                   <td>Antes de la migración</td>
-                  <td><code>fix</code></td>
+                  <td><code>fixed</code></td>
                 </tr>
                 <tr>
                   <td><code>F-05</code></td>
-                  <td><span class="badge badge-low">Low</span></td>
+                  <td><span class="badge badge-done">Low</span></td>
                   <td>Purga de llaves obsoletas al salir de sala o rotar época</td>
                   <td>Antes de la migración</td>
-                  <td><code>fix</code></td>
+                  <td><code>fixed</code></td>
                 </tr>
                 <tr>
                   <td><code>F-06</code></td>
                   <td><span class="badge badge-med">Medium</span></td>
                   <td>UI de huellas digitales / números de seguridad fuera de banda</td>
-                  <td>Fase 1 (Bloqueador v1.0)</td>
+                  <td>Fase 1 (NestJS + Angular)</td>
                   <td><code>fix</code></td>
                 </tr>
                 <tr>
@@ -1762,7 +1718,7 @@
                   <td><code>F-08</code></td>
                   <td><span class="badge badge-defer">Low</span></td>
                   <td>Cifrado en reposo de <code>LocalMessageStore</code></td>
-                  <td>Post-v1.0 (Diferido)</td>
+                  <td>Post-v1.0 (Prioridad elevada)</td>
                   <td><code>defer</code></td>
                 </tr>
                 <tr>
@@ -1770,7 +1726,29 @@
                   <td><span class="badge badge-done">Low</span></td>
                   <td>Aviso de clave propia cuando el roster omite <code>selfId</code></td>
                   <td>Antes de la migración</td>
-                  <td><code>fixed</code> (verificado 2026-12-20)</td>
+                  <td><code>fixed</code></td>
+                </tr>
+                <tr>
+                  <td><code>F-21</code>, <code>F-24</code>, <code>F-25</code></td>
+                  <td><span class="badge badge-neutral">Limitación</span></td>
+                  <td>
+                    Ventana acotada del ratchet (2048/256), replay post-reset/prune y upgrade TOFU
+                    único pre-v3
+                  </td>
+                  <td>Documentado en <code>SECURITY.md</code></td>
+                  <td><code>accept</code> (tradeoffs explícitos hasta Nest + Angular / Fase 2)</td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>F-22</code>, <code>F-23</code>, <code>F-26</code>, <code>F-27</code>
+                  </td>
+                  <td><span class="badge badge-done">Medium</span></td>
+                  <td>
+                    Binding de caché local, recarga en 2.ª pestaña, lock de reset/store y downgrade
+                    TOFU / filtrado de roster
+                  </td>
+                  <td>Antes de la migración (QA rondas 1–2)</td>
+                  <td><code>fixed</code> (verificado en PR #14 · <code>2188163</code>)</td>
                 </tr>
               </tbody>
             </table>

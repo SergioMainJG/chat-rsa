@@ -1,59 +1,66 @@
 {
-  "version": 2,
   "skills": {
     "accessibility": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5",
       "skillPath": "skills/accessibility/SKILL.md",
-      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
     },
     "best-practices": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "071ad7608cf92ad980330a6b1646f6bc568f5651d615e4c4a9fde225ceb9360c",
       "skillPath": "skills/best-practices/SKILL.md",
-      "computedHash": "071ad7608cf92ad980330a6b1646f6bc568f5651d615e4c4a9fde225ceb9360c"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
     },
     "core-web-vitals": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "de50c203aa9dafa8dee9dd8c06782e3fc610704b83c1c408e4c5ee2337c4cd2a",
       "skillPath": "skills/core-web-vitals/SKILL.md",
-      "computedHash": "de50c203aa9dafa8dee9dd8c06782e3fc610704b83c1c408e4c5ee2337c4cd2a"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
+    "daisyui": {
+      "commit": "6b542047b900ec4c5a864c8397afc7486883b8be",
+      "computedHash": "1585d0a690f9507ed11b0e744b56b6fdbccd8e11ae192e0b1f71814cc312c687",
+      "skillPath": "skills/daisyui/SKILL.md",
+      "source": "saadeghi/daisyui",
+      "sourceType": "github"
     },
     "modern-web-guidance": {
-      "source": "GoogleChrome/modern-web-guidance",
-      "sourceType": "github",
+      "computedHash": "9e69ce00dc314b64f6664031b70295ea46c7de93ac682c624808df6e48e08b66",
       "skillPath": "skills/modern-web-guidance/SKILL.md",
-      "computedHash": "9e69ce00dc314b64f6664031b70295ea46c7de93ac682c624808df6e48e08b66"
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
     },
     "performance": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "06902ebc4a8b91bfb8d1a99a03f186f0535b03d1a776ef751206104ef9b86c4c",
       "skillPath": "skills/performance/SKILL.md",
-      "computedHash": "06902ebc4a8b91bfb8d1a99a03f186f0535b03d1a776ef751206104ef9b86c4c"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
     },
     "security-audit": {
-      "source": "cloudflare/security-audit-skill",
-      "sourceType": "github",
+      "computedHash": "8513eb3b2c39b8d05ef4f47b32ef4d18280b93a5efb91d8df6272f7435034af5",
       "skillPath": "skills/security-audit/SKILL.md",
-      "computedHash": "8513eb3b2c39b8d05ef4f47b32ef4d18280b93a5efb91d8df6272f7435034af5"
+      "source": "cloudflare/security-audit-skill",
+      "sourceType": "github"
     },
     "seo": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "fa30e94756c5c40663f4527e8220a985393abbe3a6256e43d02589948027467e",
       "skillPath": "skills/seo/SKILL.md",
-      "computedHash": "fa30e94756c5c40663f4527e8220a985393abbe3a6256e43d02589948027467e"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
     },
     "web-quality-audit": {
-      "source": "addyosmani/web-quality-skills",
       "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "sourceType": "github",
+      "computedHash": "fed16ecc3591b557381b15f4c1659b5536f064cecea851799c2dad4668b325b4",
       "skillPath": "skills/web-quality-audit/SKILL.md",
-      "computedHash": "fed16ecc3591b557381b15f4c1659b5536f064cecea851799c2dad4668b325b4"
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

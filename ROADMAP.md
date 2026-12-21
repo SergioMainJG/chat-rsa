@@ -8,12 +8,12 @@ This roadmap tracks the concrete engineering and cryptographic work required to 
 
 The NestJS + Angular migration does not start until every item below is checked. These items are either migration prerequisites or framework-independent client crypto (`src/frontend/messaging/crypto` and `application`, no DOM or HTTP) that moves to Angular as it is, so it is cheaper to close and test now than to rewrite during the migration.
 
-- [ ] **Land the current security work**
-  - Commit the `security/patches` branch (`F-09`, `F-01`/`F-10`, `F-15`..`F-19`, README and SECURITY updates), open its pull request and merge it to `main`, so the migration starts from a green, stable baseline.
+- [x] **Land the current security work**
+  - Commit the `security/patches` branch (`F-09`, `F-01`/`F-10`, `F-15`..`F-27`, README and SECURITY updates), open its pull request and merge it to `main` (`2188163`, PR #14), so the migration starts from a green, stable baseline.
 - [x] **Lift the framework ban**
   - Update the stack constraints in `CLAUDE.md` ("Do not add frameworks or ORMs", Bun natives only) to allow NestJS and Angular.
-- [ ] **Record the migration decision**
-  - Write the migration feature document in `odd/tasks/`: NestJS vs Elysia outcome, migration order (backend, frontend or both), and how `src/shared/contracts/` stays the single wire contract.
+- [x] **Record the migration decision**
+  - Write the migration feature document in `odd/tasks/nestjs-angular-migration.md`: NestJS vs Elysia outcome, migration order (both backend NestJS and frontend Angular in vertical slices), and how `src/shared/contracts/` stays the single wire contract.
 - [x] **Authenticate sender-key envelopes & messages (`F-01`)**
   - Add an Ed25519 signing identity keypair alongside X25519 (non-extractable in IndexedDB).
   - Sign wrapped `chainKey` envelopes (and/or per-message ciphertexts) with the sender's pinned signing key.
