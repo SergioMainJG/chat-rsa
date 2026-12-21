@@ -1,6 +1,12 @@
 import { DEFAULT_LOCALE, LOCALE_COOKIE, LOCALE_QUERY, LOCALES } from '@chat-rsa/contracts/i18n';
+import { KeyvValkey } from '@keyv/valkey';
+import { AuthenticationModule } from '@nestjs/authentication';
+import { AuthorizationModule } from '@nestjs/authorization';
+import { CacheModule } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { DrizzleModule } from '@nestjs/drizzle';
 import {
   AcceptLanguageLocaleResolver,
   CookieLocaleResolver,
@@ -10,11 +16,16 @@ import {
 } from '@nestjs/i18n';
 import { createObserveModule } from '@nestjs/observe';
 import { ServeStaticModule } from '@nestjs/serve-static';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { API_PREFIX } from './app.setup.js';
+import { AuthModule } from './auth/auth.module.js';
+import { HttpErrorFilter } from './common/filters/http-exception.filter.js';
 import { type Env, validateEnv } from './config/env.config.js';
+import { schema } from './database/schema.js';
 import { HealthModule } from './health/health.module.js';
 import { LocaleRedirectModule } from './i18n/locale-redirect.module.js';
 
@@ -27,6 +38,32 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
 @Module({
   imports: [
     ConfigModule.forRoot({ cache: true, isGlobal: true, validate: validateEnv }),
+    DrizzleModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => ({
+        connection: config.get('DATABASE_URL', { infer: true }),
+        drizzle,
+        schema,
+      }),
+    }),
+    CacheModule.registerAsync({
+      inject: [ConfigService],
+      isGlobal: true,
+      useFactory: (config: ConfigService<Env, true>): { stores?: KeyvValkey[] } => {
+        const valkeyUrl = config.get('VALKEY_URL', { infer: true });
+        return valkeyUrl ? { stores: [new KeyvValkey(valkeyUrl)] } : {};
+      },
+    }),
+    ThrottlerModule.forRoot([{ limit: 120, name: 'default', ttl: 60_000 }]),
+    // AuthenticationModule MUST be imported before AuthorizationModule so guards run in order.
+    AuthenticationModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => {
+        const logN = config.get('AUTH_PASSWORD_LOG_N', { infer: true });
+        return logN ? { password: { logN } } : {};
+      },
+    }),
+    AuthorizationModule.forRoot(),
     I18nModule.forRoot({
       defaultLocale: DEFAULT_LOCALE,
       loader: new JsonI18nLoader({ path: I18N_DIR }),
@@ -62,8 +99,13 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
         ];
       },
     }),
+    AuthModule,
     HealthModule,
     LocaleRedirectModule,
+  ],
+  providers: [
+    { provide: APP_FILTER, useClass: HttpErrorFilter },
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
   ],
 })
 export class AppModule {}

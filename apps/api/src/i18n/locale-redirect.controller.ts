@@ -8,6 +8,7 @@ import {
   negotiateLocale,
   type Page,
 } from '@chat-rsa/contracts/i18n';
+import { Public } from '@nestjs/authentication';
 import { Controller, Get, Req, RequestMethod, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -26,6 +27,7 @@ export const UNPREFIXED_PAGE_ROUTES = [
 ];
 
 @Controller()
+@Public()
 export class LocaleRedirectController {
   constructor(private readonly config: ConfigService<Env, true>) {}
 
