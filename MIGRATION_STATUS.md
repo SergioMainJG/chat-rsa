@@ -10,12 +10,15 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 
 ## Done
 
-| Task | What                                                                                                                                                                                             | Commit        |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
-| docs | Migration guide and roadmap updates committed                                                                                                                                                    | `92cab89`     |
-| T2a  | `packages/contracts` workspace; `src/shared/contracts/*` and `src/shared/i18n/i18n.locale.ts` re-export it                                                                                       | `0e665ed`     |
-| T2b  | `apps/api`: NestJS 12.7.3, Arktype env validation (fail fast), `/api` prefix, `GET /api/health` (Terminus), `ServeStaticModule` with `exclude: ['/api/{*path}']`, `@nestjs/observe` (not linked) | `94a74a7`     |
-| T2c  | `apps/web`: Angular 22.3.4 zoneless, Vitest, Tailwind v4 CSS-first + daisyUI `komwasai` theme from the original tokens, builds into `apps/api/public`                                            | see `git log` |
+| Task | What                                                                                                                                                                                                                                                                                             | Commit               |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| docs | Migration guide and roadmap updates committed                                                                                                                                                                                                                                                    | `92cab89`            |
+| T2a  | `packages/contracts` workspace; `src/shared/contracts/*` and `src/shared/i18n/i18n.locale.ts` re-export it                                                                                                                                                                                       | `0e665ed`            |
+| T2b  | `apps/api`: NestJS 12.7.3, Arktype env validation (fail fast), `/api` prefix, `GET /api/health` (Terminus), `ServeStaticModule` with `exclude: ['/api/{*path}']`, `@nestjs/observe` (not linked)                                                                                                 | `94a74a7`            |
+| T2c  | `apps/web`: Angular 22.3.4 zoneless, Vitest, Tailwind v4 CSS-first + daisyUI `komwasai` theme from the original tokens, builds into `apps/api/public`                                                                                                                                            | `dbd5a7b`            |
+| T3a  | `apps/api`: NestJS 12 `useSecurityHeaders` (CSP/HSTS/X-Frame-Options/Referrer-Policy/COOP) + `Permissions-Policy`, `enableCsrfProtection`, fail-closed `enableCors`, `AsyncLocalStorage` `X-Request-Id`, `@nestjs/i18n`, unprefixed 302 locale redirects, localized `/es` & `/en` static serving | `f7a6fd1`            |
+| T3b  | `apps/web`: `@angular/localize` (`/es/` & `/en/`), public assets, localized Home (`@angular/aria/accordion` FAQ), Privacy (8 sections) and Terms (7 sections, `data-terms-version="2026-12-18"`)                                                                                                 | `73f23f2`            |
+| T3c  | Playwright + `@axe-core/playwright` E2E & WCAG 2.0/2.1/2.2 AA suite against the built NestJS + Angular monolith; CSP `base-uri 'self'`, `inlineCritical: false`, and `routerLink="./"` fragment fixes                                                                                            | `a0c1d02`, `cc48630` |
 
 `bun run verify` runs the old app's checks plus `verify:api` (typecheck, Vitest unit + e2e) and `verify:web` (typecheck, Vitest). The `Containerfile` still ships the old Bun app; it only copies the workspace manifests so `bun install --frozen-lockfile` works.
 
@@ -26,7 +29,9 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 - Retrying the same candidate cannot succeed. The provider's continuation is to review it as a chain of smaller commits, each under the budget. How to split it (for example contracts, api, web, CI/Containerfile) is the owner's call when publishing.
 - Independent `gentle-ai-verify` verdict: S3, S5, S6 and S8 met, no blockers. Item 5: CI met (Node set up before the frozen install, SHA-pinned). The verifier could not run `podman build` offline. The writer's own `podman build` runs after each task (`chat-rsa:t2a`, `t2b`, `t2c`) passed and the image imported the re-exported contracts. The old app was not booted in the image (it needs Postgres and Valkey).
 - The verifier's two proposed regressions were added: nested `/api` 404 for any method and SPA fallback outside `/api` (api e2e), and `src/shared/contracts/contracts.reexport.test.ts`.
+- **T3 (`8ccb7dc..cc48630`) independent verification (items 2 & 5):** initial probe caught 3 blockers (`base-uri 'none'` blocking `<base href="/es/">`, Beasties `inlineCritical` inline `<script>` blocked by `script-src 'self'`, and raw `href="#..."` resolving against `<base href>`). All 3 fixed in `cc48630` with Playwright regression assertions (zero console/pageerror, zero `media="print"` stylesheets, `/es/privacy#arco` fragment check). Focused recheck verdict: **PASS** (10/10 Playwright + AXE WCAG AA).
 - Open advisories, left to the slices that need them:
+  - `@nestjs/throttler` (HTTP rate limiting) is deferred to Slice 2 (auth endpoints).
   - `@ark/aot` precompilation is not wired yet.
   - `@angular/build` and `@angular/cli` are at 22.3.2 (the latest published).
   - `OBSERVE_APP_*` is read outside the Arktype schema.
@@ -36,10 +41,9 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 
 ## Next
 
-1. **T3, slice 1**: security headers/CSP, i18n routing (`/es`, `/en`, unprefixed 302) with Angular i18n + `@nestjs/i18n`, public home and legal pages with `@angular/aria`, Playwright e2e + AXE.
-2. **T4, slice 2**: auth with `@nestjs/authentication` / `@nestjs/authorization`, Drizzle (`drizzle-orm@rc`, `pg`), Valkey cache, throttler, Signal Forms + Arktype.
-3. **T5, slice 3**: messaging REST + Socket.IO gateway, outbox, idempotency, resilience, Angular chat with TanStack Query/Virtual/Pacer wrapping the existing crypto.
-4. Then: Containerfile/render.yaml per NestJS deployment docs, CI on Node, retire `src/`.
+1. **T4, slice 2**: auth with `@nestjs/authentication` / `@nestjs/authorization`, Drizzle (`drizzle-orm@rc`, `pg`), Valkey cache, `@nestjs/throttler`, Signal Forms + Arktype.
+2. **T5, slice 3**: messaging REST + Socket.IO gateway, outbox, idempotency, resilience, Angular chat with TanStack Query/Virtual/Pacer wrapping the existing crypto.
+3. Then: Containerfile/render.yaml per NestJS deployment docs, CI on Node, retire `src/`.
 
 ## Notes for whoever resumes
 

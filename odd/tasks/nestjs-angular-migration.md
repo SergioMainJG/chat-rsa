@@ -38,16 +38,16 @@ Objective: record the architectural and sequencing decisions before starting the
 
 ## Tasks
 
-| ID  | Specs  | Route   | Status                                                                                                             | Commit |
-| --- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------ | ------ |
-| T1  | S1–S4  | inline  | done                                                                                                               | —      |
-| T2a | S3, S8 | inline  | done (Bun workspaces + `packages/contracts`, `src/shared` re-exports)                                              | —      |
-| T2b | S5, S6 | inline  | done (`apps/api` NestJS 12.7.3 scaffold: Arktype config, health, serve-static `/api` exclude)                      | —      |
-| T2c | S5, S6 | inline  | done (`apps/web` Angular 22.3.4 zoneless scaffold, Tailwind v4 + daisyUI CSS-first, built into the API's `public`) | —      |
-| T2d | S5     | inline  | done (docs: `MIGRATION_STATUS.md`, `CLAUDE.md` commands)                                                           | —      |
-| T3  | S2     | pending | pending (vertical slice 1: infra, security headers, i18n, public/legal)                                            | —      |
-| T4  | S2     | pending | pending (vertical slice 2: auth module + Angular auth views/guards)                                                | —      |
-| T5  | S2, S4 | pending | pending (vertical slice 3: messaging REST/WS + Angular chat + ported crypto)                                       | —      |
+| ID  | Specs              | Route   | Status                                                                                                                                                                                | Commit                                     |
+| --- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| T1  | S1–S4              | inline  | done                                                                                                                                                                                  | —                                          |
+| T2a | S3, S8             | inline  | done (Bun workspaces + `packages/contracts`, `src/shared` re-exports)                                                                                                                 | —                                          |
+| T2b | S5, S6             | inline  | done (`apps/api` NestJS 12.7.3 scaffold: Arktype config, health, serve-static `/api` exclude)                                                                                         | —                                          |
+| T2c | S5, S6             | inline  | done (`apps/web` Angular 22.3.4 zoneless scaffold, Tailwind v4 + daisyUI CSS-first, built into the API's `public`)                                                                    | —                                          |
+| T2d | S5                 | inline  | done (docs: `MIGRATION_STATUS.md`, `CLAUDE.md` commands)                                                                                                                              | —                                          |
+| T3  | S2, S3, S5, S6, S8 | inline  | done (vertical slice 1: security headers/CSP/CSRF/CORS, AsyncLocalStorage, `@nestjs/i18n`, 302 redirects, `@angular/localize` + `@angular/aria` public/legal pages, Playwright + AXE) | `f7a6fd1`, `73f23f2`, `a0c1d02`, `cc48630` |
+| T4  | S2                 | pending | pending (vertical slice 2: auth module + Angular auth views/guards)                                                                                                                   | —                                          |
+| T5  | S2, S4             | pending | pending (vertical slice 3: messaging REST/WS + Angular chat + ported crypto)                                                                                                          | —                                          |
 
 ## Log
 
@@ -56,3 +56,4 @@ Objective: record the architectural and sequencing decisions before starting the
 - **L3 (owner's decisions):** Runtime "Node 26 para Nest y Angular; Bun solo como package manager"; WebSocket "socket.io, como la guía (cambia el contrato)"; Layout "Workspaces: apps/api, apps/web, packages/contracts"; pending main changes "Commitearlos como primer commit docs de la rama" → `92cab89` on `feat/nestjs-angular-migration` (slice boundary: docs only, 1297 lines of owner-authored docs).
 - **L4 (evidence):** T2a–T2c verified with `bun run verify` (old app 874 unit tests, api 8 unit + 3 e2e, web 2), a manual `node dist/main.js` run (`/api/health` 200, `/api/nope` JSON 404, `/` index.html, `PORT=abc` fails fast) and `podman build` of the unchanged Bun image after each step. Slice boundary: one commit per task.
 - **L5 (evidence):** independent verify of `92cab89..ea3e261`: S3, S5, S6, S8 met; item 5 CI met, image build verified only by the writer's local `podman build`. Native review stopped three times with `lens_context_budget_exceeded` (no authority created); it needs smaller candidates, which is the owner's call. Advisories are listed in `MIGRATION_STATUS.md`.
+- **L6 (evidence):** T3 (Slice 1) verified with `bun fmt --check`, `bun lint --max-warnings 0`, `bun run verify` (old app unit tests, api 14 unit + 10 e2e, web 5 unit), `build:api`, `build:web` (`/es` & `/en`), and `bun run test:playwright` (10/10 Chromium E2E + AXE WCAG AA). Independent verifier (items 2 & 5) caught 3 CSP/fragment blockers on `8ccb7dc..a0c1d02`, all fixed in `cc48630` and confirmed **PASS** on focused recheck.
