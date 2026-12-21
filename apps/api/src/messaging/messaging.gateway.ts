@@ -1,0 +1,345 @@
+import type { Server, Socket } from 'socket.io';
+
+import {
+  type ClientToServerEvents,
+  type MessageSendPayload,
+  type ReceiptPayload,
+  type RoomSubscribePayload,
+  type ServerToClientEvents,
+  SOCKET_IO_PATH,
+  type SocketErrorCode,
+  type TypingPayload,
+} from '@chat-rsa/contracts/messaging-socket';
+import { Public } from '@nestjs/authentication';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { SkipThrottle } from '@nestjs/throttler';
+import {
+  ConnectedSocket,
+  MessageBody,
+  type OnGatewayConnection,
+  type OnGatewayDisconnect,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
+
+import { SessionTokenService } from '../auth/session-token.service.js';
+import { USERS_REPOSITORY, type UsersRepository } from '../auth/users.repository.js';
+import {
+  type MembersChangedEvent,
+  MESSAGING_EVENTS,
+  type SenderKeysAvailableEvent,
+} from './messaging.events.js';
+import { MessagingService } from './messaging.service.js';
+
+type SocketSession = {
+  readonly expiresAt: number;
+  readonly sessionId: string;
+  readonly userId: number;
+};
+
+type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
+type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+
+@Public()
+@SkipThrottle()
+@WebSocketGateway({
+  cors: { credentials: true, origin: true },
+  path: SOCKET_IO_PATH,
+})
+export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer()
+  server!: TypedServer;
+
+  private readonly sessionBySocket = new Map<string, SocketSession>();
+  /** Tracks active socket IDs per user for room presence broadcasts. */
+  private readonly socketsByUser = new Map<number, Set<string>>();
+
+  constructor(
+    private readonly tokens: SessionTokenService,
+    @Inject(USERS_REPOSITORY) private readonly users: UsersRepository,
+    private readonly messaging: MessagingService,
+  ) {}
+
+  async handleConnection(client: TypedSocket): Promise<void> {
+    const authToken = extractHandshakeToken(client);
+    const verified = authToken ? await this.tokens.verifyToken(authToken) : null;
+    if (!verified) {
+      client.emit('error', { code: 'auth_failed', message: 'Unauthorized', ref: null });
+      client.disconnect(true);
+      return;
+    }
+
+    const user = await this.users.findById(verified.userId);
+    if (!user) {
+      client.emit('error', { code: 'auth_failed', message: 'Unauthorized', ref: null });
+      client.disconnect(true);
+      return;
+    }
+
+    this.sessionBySocket.set(client.id, {
+      expiresAt: verified.expiresAt,
+      sessionId: verified.sessionId,
+      userId: user.id,
+    });
+
+    const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
+    const isFirstSocket = existing.size === 0;
+    existing.add(client.id);
+    this.socketsByUser.set(user.id, existing);
+
+    const rooms = await this.messaging.listRoomsForUser(user.id);
+    const roomIds = rooms.map((r) => r.id);
+
+    await Promise.all(rooms.map(async (room) => client.join(roomChannel(room.id))));
+
+    for (const room of rooms) {
+      if (isFirstSocket) {
+        client.to(roomChannel(room.id)).emit('presence', {
+          online: true,
+          roomId: room.id,
+          userId: user.id,
+        });
+      }
+      client.emit('presence.snapshot', {
+        online: this.onlineMembers(room.memberIds),
+        roomId: room.id,
+      });
+    }
+
+    client.emit('ready', {
+      expiresAt: new Date(verified.expiresAt * 1000).toISOString(),
+      roomIds,
+      userId: user.id,
+    });
+  }
+
+  async handleDisconnect(client: TypedSocket): Promise<void> {
+    const session = this.sessionBySocket.get(client.id);
+    this.sessionBySocket.delete(client.id);
+    if (!session) {
+      return;
+    }
+    const sockets = this.socketsByUser.get(session.userId);
+    if (!sockets) {
+      return;
+    }
+    sockets.delete(client.id);
+    if (sockets.size > 0) {
+      return;
+    }
+    this.socketsByUser.delete(session.userId);
+
+    const rooms = await this.messaging.listRoomsForUser(session.userId).catch(() => []);
+    for (const room of rooms) {
+      this.server.to(roomChannel(room.id)).emit('presence', {
+        online: false,
+        roomId: room.id,
+        userId: session.userId,
+      });
+    }
+  }
+
+  @OnEvent(MESSAGING_EVENTS.MEMBERS_CHANGED)
+  async onMembersChanged(event: MembersChangedEvent): Promise<void> {
+    const channel = roomChannel(event.room.id);
+    if (event.addedUserId !== null) {
+      const socketIds = this.socketsByUser.get(event.addedUserId);
+      if (socketIds && socketIds.size > 0) {
+        const sockets = [...socketIds]
+          .map((id) => this.server.sockets.sockets.get(id))
+          .filter((s): s is TypedSocket => s !== undefined);
+        await Promise.all(sockets.map(async (sock) => sock.join(channel)));
+        for (const sock of sockets) {
+          sock.emit('presence.snapshot', {
+            online: this.onlineMembers(event.room.memberIds),
+            roomId: event.room.id,
+          });
+        }
+        this.server.to(channel).emit('presence', {
+          online: true,
+          roomId: event.room.id,
+          userId: event.addedUserId,
+        });
+      }
+    }
+    if (event.removedUserId !== null) {
+      const socketIds = this.socketsByUser.get(event.removedUserId);
+      if (socketIds) {
+        const sockets = [...socketIds]
+          .map((id) => this.server.sockets.sockets.get(id))
+          .filter((s): s is TypedSocket => s !== undefined);
+        await Promise.all(sockets.map(async (sock) => sock.leave(channel)));
+      }
+    }
+    this.server.to(channel).emit('room.rotated', {
+      keyEpoch: event.room.keyEpoch,
+      roomId: event.room.id,
+    });
+  }
+
+  @SubscribeMessage('message.send')
+  async onMessageSend(
+    @ConnectedSocket() client: TypedSocket,
+    @MessageBody() payload: MessageSendPayload,
+  ): Promise<void> {
+    const userId = this.sessionBySocket.get(client.id)?.userId;
+    if (!userId) {
+      return;
+    }
+    try {
+      const result = await this.messaging.sendMessage(userId, payload);
+      client.emit('message.ack', {
+        duplicate: result.duplicate,
+        idempotencyKey: result.message.idempotencyKey,
+        message: result.message,
+      });
+      if (!result.duplicate) {
+        client.to(roomChannel(result.message.roomId)).emit('message.new', {
+          message: result.message,
+        });
+      }
+    } catch (error: unknown) {
+      client.emit('error', mapSocketError(error, payload.idempotencyKey));
+    }
+  }
+
+  @SubscribeMessage('receipt')
+  async onReceipt(
+    @ConnectedSocket() client: TypedSocket,
+    @MessageBody() payload: ReceiptPayload,
+  ): Promise<void> {
+    const userId = this.sessionBySocket.get(client.id)?.userId;
+    if (!userId) {
+      return;
+    }
+    try {
+      const updated = await this.messaging.recordReceipt(
+        userId,
+        payload.roomId,
+        payload.kind,
+        payload.messageId,
+      );
+      this.server.to(roomChannel(payload.roomId)).emit('receipt', {
+        delivered: updated.delivered,
+        read: updated.read,
+        roomId: payload.roomId,
+        userId,
+      });
+    } catch (error: unknown) {
+      client.emit('error', mapSocketError(error, payload.roomId));
+    }
+  }
+
+  @SubscribeMessage('room.subscribe')
+  async onRoomSubscribe(
+    @ConnectedSocket() client: TypedSocket,
+    @MessageBody() payload: RoomSubscribePayload,
+  ): Promise<void> {
+    const userId = this.sessionBySocket.get(client.id)?.userId;
+    if (!userId) {
+      return;
+    }
+    try {
+      const room = await this.messaging.getRoomForMember(userId, payload.roomId);
+      await client.join(roomChannel(room.id));
+      client.emit('presence.snapshot', {
+        online: this.onlineMembers(room.memberIds),
+        roomId: room.id,
+      });
+    } catch (error: unknown) {
+      client.emit('error', mapSocketError(error, payload.roomId));
+    }
+  }
+
+  @OnEvent(MESSAGING_EVENTS.SENDER_KEYS_AVAILABLE)
+  onSenderKeysAvailable(event: SenderKeysAvailableEvent): void {
+    this.server.to(roomChannel(event.roomId)).emit('sender-keys.available', {
+      keyEpoch: event.keyEpoch,
+      roomId: event.roomId,
+      senderId: event.senderId,
+    });
+  }
+
+  @SubscribeMessage('typing')
+  async onTyping(
+    @ConnectedSocket() client: TypedSocket,
+    @MessageBody() payload: TypingPayload,
+  ): Promise<void> {
+    const userId = this.sessionBySocket.get(client.id)?.userId;
+    if (!userId || typeof payload.active !== 'boolean') {
+      return;
+    }
+    try {
+      const room = await this.messaging.getRoomForMember(userId, payload.roomId);
+      client.to(roomChannel(room.id)).emit('typing', {
+        active: payload.active,
+        roomId: room.id,
+        userId,
+      });
+    } catch (error: unknown) {
+      client.emit('error', mapSocketError(error, payload.roomId));
+    }
+  }
+
+  private onlineMembers(memberIds: readonly number[]): number[] {
+    return memberIds.filter((id) => (this.socketsByUser.get(id)?.size ?? 0) > 0);
+  }
+}
+
+function extractHandshakeToken(client: TypedSocket): string | undefined {
+  const authRecord: unknown = client.handshake.auth;
+  if (
+    typeof authRecord === 'object' &&
+    authRecord !== null &&
+    'token' in authRecord &&
+    typeof authRecord.token === 'string' &&
+    authRecord.token.length > 0
+  ) {
+    return authRecord.token;
+  }
+  const authHeader = client.handshake.headers.authorization;
+  const cookieHeader = client.handshake.headers.cookie;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice('Bearer '.length).trim();
+  }
+  if (typeof cookieHeader === 'string') {
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx !== -1 && part.slice(0, idx).trim() === 'chat_rsa_session') {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function mapSocketError(
+  error: unknown,
+  ref: null | string,
+): { readonly code: SocketErrorCode; readonly message: string; readonly ref: null | string } {
+  if (error instanceof ForbiddenException) {
+    return { code: 'forbidden', message: error.message, ref };
+  }
+  if (error instanceof NotFoundException) {
+    return { code: 'not_found', message: error.message, ref };
+  }
+  if (error instanceof ConflictException) {
+    return { code: 'conflict', message: error.message, ref };
+  }
+  if (error instanceof BadRequestException) {
+    return { code: 'validation', message: error.message, ref };
+  }
+  return { code: 'internal', message: 'An unexpected error occurred', ref };
+}
+
+function roomChannel(roomId: string): string {
+  return `room:${roomId}`;
+}
