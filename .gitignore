@@ -40,3 +40,6 @@ test-load-auth.xml
 .atl
 # Angular build served by apps/api
 apps/api/public/
+
+# Angular CLI cache
+.angular/
