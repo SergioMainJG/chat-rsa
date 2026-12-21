@@ -1,0 +1,98 @@
+import type { PublicUser } from '@chat-rsa/contracts/auth';
+import type {
+  HistoryPage,
+  IdentityKeyView,
+  MessageView,
+  PublishIdentityRequest,
+  RoomSummary,
+  SenderKeyEnvelopeView,
+} from '@chat-rsa/contracts/messaging';
+
+import { HttpClient } from '@angular/common/http';
+import { inject, Service } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+@Service()
+export class MessagingApiService {
+  private readonly http = inject(HttpClient);
+
+  async addMember(roomId: string, userId: number): Promise<RoomSummary> {
+    return firstValueFrom(
+      this.http.post<RoomSummary>(
+        `/api/rooms/${roomId}/members`,
+        { userId },
+        { withCredentials: true },
+      ),
+    );
+  }
+
+  async createRoom(name: string, memberIds: readonly number[]): Promise<RoomSummary> {
+    return firstValueFrom(
+      this.http.post<RoomSummary>('/api/rooms', { memberIds, name }, { withCredentials: true }),
+    );
+  }
+
+  async listIdentityKeys(roomId: string): Promise<IdentityKeyView[]> {
+    return firstValueFrom(
+      this.http.get<IdentityKeyView[]>(`/api/rooms/${roomId}/keys`, { withCredentials: true }),
+    );
+  }
+
+  async listMembers(roomId: string): Promise<PublicUser[]> {
+    return firstValueFrom(
+      this.http.get<PublicUser[]>(`/api/rooms/${roomId}/members`, { withCredentials: true }),
+    );
+  }
+
+  async listMessages(roomId: string, before?: string): Promise<HistoryPage> {
+    const query = before ? `?before=${encodeURIComponent(before)}` : '';
+    return firstValueFrom(
+      this.http.get<HistoryPage>(`/api/rooms/${roomId}/messages${query}`, {
+        withCredentials: true,
+      }),
+    );
+  }
+
+  async listRooms(): Promise<RoomSummary[]> {
+    return firstValueFrom(this.http.get<RoomSummary[]>('/api/rooms', { withCredentials: true }));
+  }
+
+  async listSenderKeys(roomId: string, keyEpoch?: number): Promise<SenderKeyEnvelopeView[]> {
+    const query = keyEpoch === undefined ? '' : `?keyEpoch=${keyEpoch}`;
+    return firstValueFrom(
+      this.http.get<SenderKeyEnvelopeView[]>(`/api/rooms/${roomId}/sender-keys${query}`, {
+        withCredentials: true,
+      }),
+    );
+  }
+
+  async lookupUser(name: string): Promise<PublicUser> {
+    return firstValueFrom(
+      this.http.get<PublicUser>(`/api/users/${encodeURIComponent(name)}`, {
+        withCredentials: true,
+      }),
+    );
+  }
+
+  async publishIdentityKey(payload: PublishIdentityRequest): Promise<IdentityKeyView> {
+    return firstValueFrom(
+      this.http.put<IdentityKeyView>('/api/keys/identity', payload, { withCredentials: true }),
+    );
+  }
+
+  async sendMessageRest(
+    roomId: string,
+    payload: Omit<MessageView, 'createdAt' | 'id' | 'roomId' | 'senderId'>,
+  ): Promise<{ readonly duplicate: boolean; readonly message: MessageView }> {
+    return firstValueFrom(
+      this.http.post<{ readonly duplicate: boolean; readonly message: MessageView }>(
+        `/api/rooms/${roomId}/messages`,
+        payload,
+        {
+          headers: { 'Idempotency-Key': payload.idempotencyKey },
+          withCredentials: true,
+        },
+      ),
+    );
+  }
+}

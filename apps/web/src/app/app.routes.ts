@@ -33,8 +33,8 @@ export const routes: Routes = [
   {
     canActivate: [authRequiredGuard],
     loadComponent: async (): Promise<Type<unknown>> => {
-      const { ChatPlaceholderPage } = await import('./pages/chat/chat-placeholder.page');
-      return ChatPlaceholderPage;
+      const { ChatPage } = await import('./pages/chat/chat.page');
+      return ChatPage;
     },
     path: 'chat',
     title: () => $localize`:@@title.chat:Chat · Komwasai`,
