@@ -22,6 +22,7 @@
     "@angular/platform-browser": "22.3.4",
     "@angular/router": "22.3.4",
     "@chat-rsa/contracts": "workspace:*",
+    "arktype": "3.0.11",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },
