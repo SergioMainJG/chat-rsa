@@ -244,6 +244,52 @@ describe('IndexedDbKeyStore', () => {
     expect(await store.getChainKey({ keyEpoch: 1, roomId: OTHER_ROOM, senderId: 1 })).toBe(otherKey);
     expect(await store.getNextChainIndex(OTHER_ROOM, 1)).toBe(5);
   });
+
+  test('saveReceiveChainStep refuses to overwrite a different signature or rewind index and evicts oldest skipped keys (F-21, F-23, F-26)', async () => {
+    const { factory } = fakeIdbFactory();
+    const store = new IndexedDbKeyStore(1, factory);
+    const { key: k1 } = await createChainKey();
+    const { key: k2 } = await createChainKey();
+    const { key: kOther } = await createChainKey();
+    const { key: s0 } = await createChainKey();
+    const { key: s1 } = await createChainKey();
+    const { key: s2 } = await createChainKey();
+    const id = { keyEpoch: 1, roomId: ROOM, senderId: 2 };
+
+    await store.saveReceiveChainStep(
+      id,
+      { chainKey: k1, envelopeSignature: 'sig-A', index: 3 },
+      [
+        { id: { ...id, chainIndex: 0 }, key: s0 },
+        { id: { ...id, chainIndex: 1 }, key: s1 },
+        { id: { ...id, chainIndex: 2 }, key: s2 },
+      ],
+      2,
+    );
+    // Oldest skipped key (0) evicted; newest (1, 2) kept.
+    expect(await store.getSkippedMessageKey({ ...id, chainIndex: 0 })).toBeNull();
+    expect(await store.getSkippedMessageKey({ ...id, chainIndex: 1 })).toBe(s1);
+    expect(await store.getSkippedMessageKey({ ...id, chainIndex: 2 })).toBe(s2);
+
+    // Rewinding index (2 <= 3) is ignored.
+    await store.saveReceiveChainStep(id, { chainKey: k2, envelopeSignature: 'sig-A', index: 2 }, [], 2);
+    const afterRewind = await store.getChainState(id);
+    expect(afterRewind?.index).toBe(3);
+
+    // Overwriting with a different envelope signature is refused (F-26).
+    await store.saveReceiveChainStep(id, { chainKey: kOther, envelopeSignature: 'sig-B', index: 9 }, [], 2);
+    const kept = await store.getChainState(id);
+    expect(kept?.envelopeSignature).toBe('sig-A');
+    expect(kept?.chainKey).toBe(k1);
+    expect(kept?.index).toBe(3);
+
+    // saveSendChainStep updates both chainKeys and chainIndexes in one transaction.
+    const ownId = { keyEpoch: 1, roomId: ROOM, senderId: 1 };
+    await store.saveSendChainStep(ownId, { chainKey: k2, envelopeSignature: 'own-sig', index: 4 });
+    const ownState = await store.getChainState(ownId);
+    expect(ownState?.index).toBe(4);
+    expect(await store.getNextChainIndex(ROOM, 1)).toBe(4);
+  });
 });
 
 describe('IndexedDbKeyStore signing identity (F-01, version 3)', () => {
@@ -371,5 +417,13 @@ describe('upgradeKeyDatabase', () => {
     upgradeKeyDatabase(database);
 
     expect(created).toEqual([]);
+  });
+
+  test('a version 3 database gains only the skippedKeys store on upgrade to version 4 (F-02)', () => {
+    const { created, database } = fakeDatabase(['chainIndexes', 'chainKeys', 'identity', 'pinnedKeys']);
+
+    upgradeKeyDatabase(database);
+
+    expect(created).toEqual(['skippedKeys']);
   });
 });

@@ -6,9 +6,12 @@ import { exportPublicKey, generateIdentityKeyPair, generateSigningKeyPair } from
 import {
   createChainKey,
   decryptMessage,
+  decryptWithMessageKey,
   encryptMessage,
+  encryptWithMessageKey,
   type EnvelopeBinding,
   type MessageBinding,
+  ratchetStep,
   unwrapChainKey,
   wrapChainKey,
 } from './messaging.crypto.sender-keys.ts';
@@ -200,5 +203,21 @@ describe('wrapping a chain key for a recipient', () => {
 
     expect(Uint8Array.fromBase64(first.ephemeralPublicKey)).toHaveLength(32);
     expect(first.ephemeralPublicKey).not.toBe(second.ephemeralPublicKey);
+  });
+
+  test('ratchetStep advances to a distinct nextChainKey that cannot decrypt the prior step (F-02)', async () => {
+    const { key: step0Chain } = await createChainKey();
+    const step0 = await ratchetStep(step0Chain, { chainIndex: 0, keyEpoch: 1, roomId: ROOM, senderId: 7 });
+    const step1 = await ratchetStep(step0.nextChainKey, { chainIndex: 1, keyEpoch: 1, roomId: ROOM, senderId: 7 });
+
+    const payload0 = await encryptWithMessageKey(step0.messageKey, { ...binding, chainIndex: 0 }, 'msg-0');
+    const payload1 = await encryptWithMessageKey(step1.messageKey, { ...binding, chainIndex: 1 }, 'msg-1');
+
+    expect(await decryptWithMessageKey(step0.messageKey, { ...binding, chainIndex: 0 }, payload0)).toBe('msg-0');
+    expect(await decryptWithMessageKey(step1.messageKey, { ...binding, chainIndex: 1 }, payload1)).toBe('msg-1');
+    const wrongStep0 = await ratchetStep(step0.nextChainKey, { chainIndex: 0, keyEpoch: 1, roomId: ROOM, senderId: 7 });
+    expect(await decryptWithMessageKey(wrongStep0.messageKey, { ...binding, chainIndex: 0 }, payload0)).toBeNull();
+    const wrongStep1 = await ratchetStep(step0Chain, { chainIndex: 1, keyEpoch: 1, roomId: ROOM, senderId: 7 });
+    expect(await decryptWithMessageKey(wrongStep1.messageKey, { ...binding, chainIndex: 1 }, payload1)).toBeNull();
   });
 });

@@ -55,7 +55,12 @@ export type WrappedChainKey = EncryptedPayloadWire & {
 };
 
 export const CHAIN_KEY_BYTES = 32;
-/** Maximum skipped message keys kept per (room, epoch, sender) for out-of-order delivery (F-02). */
+/** Maximum ratchet steps allowed in a single decrypt jump (CPU DoS bound, F-21). */
+export const MAX_RATCHET_ADVANCE = 2048;
+/**
+ * Maximum skipped message keys retained per (room, epoch, sender) for out-of-order delivery (F-02,
+ * F-21).
+ */
 export const MAX_SKIPPED_MESSAGE_KEYS = 256;
 
 const ENVELOPE_INFO = 'chat-rsa/sender-key/v1';

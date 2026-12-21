@@ -169,6 +169,35 @@ describe('EpochKeeper', () => {
 
     expect(crypto.calls).toHaveLength(2);
   });
+
+  test('ignores extra keys returned by the server that are not in memberIds (F-27)', async () => {
+    const crypto = fakeCrypto();
+    const keeper = new EpochKeeper({
+      api: {
+        roomKeys: async () => ({
+          kind: 'ok',
+          value: [...KEYS, { publicKey: 'pk-extra', signingPublicKey: 'spk-extra', userId: 99 }],
+        }),
+        uploadSenderKeys: async () => OK_NULL,
+      },
+      crypto,
+      queue: new EnvelopeRetryQueue(),
+      selfId: SELF,
+    });
+
+    expect(await keeper.ensureEpoch('r', 1, [1, 2])).toBe(true);
+    expect(crypto.calls).toEqual([
+      {
+        keyEpoch: 1,
+        members: [
+          { publicKeyBase64: 'pk1', signingPublicKeyBase64: 'spk1', userId: 1 },
+          { publicKeyBase64: 'pk2', signingPublicKeyBase64: 'spk2', userId: 2 },
+        ],
+        roomId: 'r',
+        selfId: SELF,
+      },
+    ]);
+  });
 });
 
 function view(senderId: number): SenderKeyEnvelopeView {

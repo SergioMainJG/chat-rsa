@@ -63,6 +63,17 @@ export type KeyStore = {
   /** Pins (or, when the user trusts a new key, re-pins) another user's identity public keys. */
   savePinnedKey: (userId: number, pin: string) => Promise<void>;
   /**
+   * Atomically updates a peer's receive chain state and skipped message keys in one readwrite
+   * transaction without rewinding `index`, evicting the oldest skipped keys past `maxSkipped`
+   * (F-21, F-23).
+   */
+  saveReceiveChainStep: (
+    id: ChainKeyId,
+    nextState: ChainState,
+    skipped: ReadonlyArray<{ readonly id: SkippedKeyId; readonly key: CryptoKey }>,
+    maxSkipped: number,
+  ) => Promise<void>;
+  /**
    * Replaces the own sending chain state and updates `chainIndexes` in a single readwrite
    * transaction so no two sends can ever reuse a step (F-02, F-03).
    */
@@ -264,6 +275,50 @@ export class InMemoryKeyStore implements KeyStore {
     this.pinnedKeys.set(userId, pin);
   }
 
+  async saveReceiveChainStep(
+    id: ChainKeyId,
+    nextState: ChainState,
+    skipped: ReadonlyArray<{ readonly id: SkippedKeyId; readonly key: CryptoKey }>,
+    maxSkipped: number,
+  ): Promise<void> {
+    const chainId = chainKeyIdOf(id);
+    const existing = this.chainKeys.get(chainId);
+    // Never overwrite a cached chain with a different envelope signature or rewind its index (F-01, F-23, F-26).
+    if (
+      existing !== undefined &&
+      (existing.envelopeSignature !== nextState.envelopeSignature ||
+        nextState.index <= existing.index)
+    ) {
+      return;
+    }
+    this.chainKeys.set(chainId, nextState);
+    for (const entry of skipped) {
+      this.skippedKeys.set(skippedKeyIdOf(entry.id), entry.key);
+    }
+    const owned: Array<{ readonly chainIndex: number; readonly rawKey: string }> = [];
+    for (const rawKey of this.skippedKeys.keys()) {
+      const parsed = parseSkippedKey(rawKey);
+      if (
+        parsed !== null &&
+        parsed.roomId === id.roomId &&
+        parsed.keyEpoch === id.keyEpoch &&
+        parsed.senderId === id.senderId
+      ) {
+        owned.push({ chainIndex: parsed.chainIndex, rawKey });
+      }
+    }
+    if (owned.length > maxSkipped) {
+      owned.sort((a, b) => a.chainIndex - b.chainIndex);
+      const excess = owned.length - maxSkipped;
+      for (let i = 0; i < excess; i += 1) {
+        const drop = owned[i];
+        if (drop) {
+          this.skippedKeys.delete(drop.rawKey);
+        }
+      }
+    }
+  }
+
   async saveSendChainStep(id: ChainKeyId, nextState: ChainState): Promise<void> {
     this.chainKeys.set(chainKeyIdOf(id), nextState);
     this.chainIndexes.set(epochIdOf(id.roomId, id.keyEpoch), nextState.index);
@@ -413,6 +468,64 @@ export class IndexedDbKeyStore implements KeyStore {
 
   async savePinnedKey(userId: number, pin: string): Promise<void> {
     await this.put(PINNED_KEYS, String(userId), pin);
+  }
+
+  async saveReceiveChainStep(
+    id: ChainKeyId,
+    nextState: ChainState,
+    skipped: ReadonlyArray<{ readonly id: SkippedKeyId; readonly key: CryptoKey }>,
+    maxSkipped: number,
+  ): Promise<void> {
+    const database = await this.open();
+    const transaction = database.transaction([CHAIN_KEYS, SKIPPED_KEYS], 'readwrite');
+    const done = transactionDone(transaction);
+    const chainStore = transaction.objectStore(CHAIN_KEYS);
+    const skippedStore = transaction.objectStore(SKIPPED_KEYS);
+    const chainId = chainKeyIdOf(id);
+    const [existingRaw, existingSkippedKeys] = await Promise.all([
+      requestResult<unknown>(chainStore.get(chainId)),
+      requestResult(skippedStore.getAllKeys()),
+    ]);
+    const existing = toChainState(existingRaw);
+    // Never overwrite a cached chain with a different envelope signature or rewind its index (F-01, F-23, F-26).
+    if (
+      existing !== null &&
+      (existing.envelopeSignature !== nextState.envelopeSignature ||
+        nextState.index <= existing.index)
+    ) {
+      await done;
+      return;
+    }
+    chainStore.put(nextState, chainId);
+    const owned = new Map<string, number>();
+    for (const rawKey of existingSkippedKeys) {
+      const parsed = parseSkippedKey(rawKey);
+      if (
+        typeof rawKey === 'string' &&
+        parsed !== null &&
+        parsed.roomId === id.roomId &&
+        parsed.keyEpoch === id.keyEpoch &&
+        parsed.senderId === id.senderId
+      ) {
+        owned.set(rawKey, parsed.chainIndex);
+      }
+    }
+    for (const entry of skipped) {
+      const rawKey = skippedKeyIdOf(entry.id);
+      skippedStore.put(entry.key, rawKey);
+      owned.set(rawKey, entry.id.chainIndex);
+    }
+    if (owned.size > maxSkipped) {
+      const sorted = [...owned.entries()].toSorted((a, b) => a[1] - b[1]);
+      const excess = sorted.length - maxSkipped;
+      for (let i = 0; i < excess; i += 1) {
+        const drop = sorted[i];
+        if (drop) {
+          skippedStore.delete(drop[0]);
+        }
+      }
+    }
+    await done;
   }
 
   async saveSendChainStep(id: ChainKeyId, nextState: ChainState): Promise<void> {
@@ -573,6 +686,33 @@ function parseSenderKey(key: unknown): ChainKeyId | null {
       typeof parsed[2] === 'number'
     ) {
       return { keyEpoch: parsed[1], roomId: parsed[0], senderId: parsed[2] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseSkippedKey(key: unknown): null | SkippedKeyId {
+  if (typeof key !== 'string') {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length >= 4 &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'number' &&
+      typeof parsed[2] === 'number' &&
+      typeof parsed[3] === 'number'
+    ) {
+      return {
+        chainIndex: parsed[3],
+        keyEpoch: parsed[1],
+        roomId: parsed[0],
+        senderId: parsed[2],
+      };
     }
     return null;
   } catch {

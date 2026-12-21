@@ -184,11 +184,14 @@ export class EpochKeeper {
         if (keys.kind !== 'ok') {
           return false;
         }
-        const members = keys.value.map(({ publicKey, signingPublicKey, userId }) => ({
-          publicKeyBase64: publicKey,
-          signingPublicKeyBase64: signingPublicKey,
-          userId,
-        }));
+        const allowedMembers = memberIds.length > 0 ? new Set(memberIds) : null;
+        const members = keys.value
+          .filter(({ userId }) => allowedMembers === null || allowedMembers.has(userId))
+          .map(({ publicKey, signingPublicKey, userId }) => ({
+            publicKeyBase64: publicKey,
+            signingPublicKeyBase64: signingPublicKey,
+            userId,
+          }));
         const verification = await this.#deps.crypto.verifyIdentityKeys({
           members,
           selfId: this.#deps.selfId,

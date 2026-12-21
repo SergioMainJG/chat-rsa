@@ -8,6 +8,8 @@ export type LocalMessage = {
   /** Server time (ISO 8601). */
   readonly createdAt: string;
   readonly id: string;
+  /** Client idempotency key bound to the message (F-22). */
+  readonly idempotencyKey?: string;
   readonly roomId: string;
   readonly senderId: number;
   readonly text: string;

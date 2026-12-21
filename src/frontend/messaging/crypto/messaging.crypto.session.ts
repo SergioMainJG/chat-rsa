@@ -27,6 +27,7 @@ import {
   createChainKey,
   decryptWithMessageKey,
   encryptWithMessageKey,
+  MAX_RATCHET_ADVANCE,
   MAX_SKIPPED_MESSAGE_KEYS,
   type MessageBinding,
   ratchetStep,
@@ -87,10 +88,33 @@ export type PublishedIdentityKeys = {
   readonly signingPublicKey: string;
 };
 
+/** Optional Web Locks adapter (defaults to `navigator.locks` when present; injectable for tests). */
+export type CrossTabLocks = {
+  readonly request: <T>(
+    name: string,
+    options: { readonly mode: LockMode },
+    callback: () => Promise<T>,
+  ) => Promise<T>;
+};
+
+type LockMode = 'exclusive' | 'shared';
+
+/**
+ * In-process readers/writer state of one room lock: the last writer, the readers since it, and how
+ * many holders are queued or running (the entry is dropped when none is left).
+ */
+type RoomLockState = { holders: number; readers: Set<Promise<unknown>>; writer: Promise<unknown> };
+
 /** Separates the two base64 keys of a pin; base64 never contains it. */
 const PIN_SEPARATOR = '.';
-/** Serializes send ratchet steps across multiple SenderKeySession instances in one process. */
-const SEND_LOCKS = new Map<string, Promise<unknown>>();
+/** Serializes send/receive ratchet steps across multiple SenderKeySession instances in one process. */
+const CHAIN_LOCKS = new Map<string, Promise<unknown>>();
+/**
+ * Room-wide readers/writer locks in one process: ratchet steps of a room hold it shared, and
+ * deleting or pruning the room's keys holds it exclusive, so no step writes deleted keys back
+ * (F-28).
+ */
+const ROOM_LOCKS = new Map<string, RoomLockState>();
 
 /** The TOFU pin of a member: both identity public keys (S5, F-01). */
 function pinOf(publicKeyBase64: string, signingPublicKeyBase64: string): string {
@@ -104,7 +128,10 @@ export class SenderKeySession {
   /** Serializes chain key creation and chain index reservation within this tab. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly store: KeyStore) {}
+  constructor(
+    private readonly store: KeyStore,
+    private readonly locks?: CrossTabLocks,
+  ) {}
 
   /**
    * Decrypts a stored message under the per-message HKDF ratchet (F-02) after verifying the
@@ -156,9 +183,11 @@ export class SenderKeySession {
 
   /** Removes every chain key, chain index, and skipped message key stored for `roomId` (F-05). */
   async deleteRoomKeys(roomId: string): Promise<void> {
-    await this.exclusive(async () => {
-      await this.store.deleteRoomKeys(roomId);
-    });
+    await this.withRoomLock(roomId, 'exclusive', async () =>
+      this.exclusive(async () => {
+        await this.store.deleteRoomKeys(roomId);
+      }),
+    );
   }
 
   /**
@@ -180,36 +209,38 @@ export class SenderKeySession {
     readonly text: string;
   }): Promise<EncryptedMessageFields> {
     const ownId: ChainKeyId = { keyEpoch, roomId, senderId: selfId };
-    const { chainIndex, messageKey, signingPrivateKey } = await this.withSendLock(
+    const { chainIndex, messageKey, signingPrivateKey } = await this.withRoomLock(
       roomId,
-      keyEpoch,
+      'shared',
       async () =>
-        this.exclusive(async () => {
-          const identity = await this.store.getIdentity();
-          if (identity === null || !hasSigningKeys(identity)) {
-            throw new Error('Local signing identity is not ready');
-          }
-          const state = await this.store.getChainState(ownId);
-          if (state === null) {
-            throw new Error(
-              `No own chain key for room ${roomId} epoch ${keyEpoch}; call prepareEpoch first`,
+        this.withChainLock(`chat-rsa.send.${roomId}.${keyEpoch}`, async () =>
+          this.exclusive(async () => {
+            const identity = await this.store.getIdentity();
+            if (identity === null || !hasSigningKeys(identity)) {
+              throw new Error('Local signing identity is not ready');
+            }
+            const state = await this.store.getChainState(ownId);
+            if (state === null) {
+              throw new Error(
+                `No own chain key for room ${roomId} epoch ${keyEpoch}; call prepareEpoch first`,
+              );
+            }
+            const { messageKey: derivedMessageKey, nextChainKey } = await ratchetStep(
+              state.chainKey,
+              { ...ownId, chainIndex: state.index },
             );
-          }
-          const { messageKey: derivedMessageKey, nextChainKey } = await ratchetStep(
-            state.chainKey,
-            { ...ownId, chainIndex: state.index },
-          );
-          await this.store.saveSendChainStep(ownId, {
-            chainKey: nextChainKey,
-            envelopeSignature: state.envelopeSignature,
-            index: state.index + 1,
-          });
-          return {
-            chainIndex: state.index,
-            messageKey: derivedMessageKey,
-            signingPrivateKey: identity.signingPrivateKey,
-          };
-        }),
+            await this.store.saveSendChainStep(ownId, {
+              chainKey: nextChainKey,
+              envelopeSignature: state.envelopeSignature,
+              index: state.index + 1,
+            });
+            return {
+              chainIndex: state.index,
+              messageKey: derivedMessageKey,
+              signingPrivateKey: identity.signingPrivateKey,
+            };
+          }),
+        ),
     );
     const binding: MessageBinding = {
       chainIndex,
@@ -253,9 +284,11 @@ export class SenderKeySession {
 
   /** Removes chain keys and chain indexes for epochs older than `keepEpoch` in `roomId` (F-05). */
   async pruneEpochKeys(roomId: string, keepEpoch: number): Promise<void> {
-    await this.exclusive(async () => {
-      await this.store.pruneEpochKeys(roomId, keepEpoch);
-    });
+    await this.withRoomLock(roomId, 'exclusive', async () =>
+      this.exclusive(async () => {
+        await this.store.pruneEpochKeys(roomId, keepEpoch);
+      }),
+    );
   }
 
   /**
@@ -277,7 +310,7 @@ export class SenderKeySession {
     if (senderId === selfId) {
       return;
     }
-    await this.exclusive(async () => {
+    await this.withChainLock(`chat-rsa.recv.${roomId}.${keyEpoch}.${senderId}`, async () => {
       await this.store.deleteChainKey({ keyEpoch, roomId, senderId });
     });
   }
@@ -331,11 +364,17 @@ export class SenderKeySession {
           }
           return null;
         }
+        const pinned = await this.store.getPinnedKey(userId);
         if (signingPublicKeyBase64 === null) {
-          return null;
+          // A pinned peer downgraded to null signing key or swapped X25519 key must trigger TOFU (F-27).
+          if (pinned === null) {
+            return null;
+          }
+          const separator = pinned.indexOf(PIN_SEPARATOR);
+          const pinnedX25519 = separator === -1 ? pinned : pinned.slice(0, separator);
+          return separator !== -1 || pinnedX25519 !== publicKeyBase64 ? userId : null;
         }
         const pin = pinOf(publicKeyBase64, signingPublicKeyBase64);
-        const pinned = await this.store.getPinnedKey(userId);
         if (pinned === null || (!pinned.includes(PIN_SEPARATOR) && pinned === publicKeyBase64)) {
           await this.store.savePinnedKey(userId, pin);
           return null;
@@ -367,51 +406,56 @@ export class SenderKeySession {
     readonly roomId: string;
     readonly selfId: number;
   }): Promise<SenderKeyEnvelopeUpload[]> {
-    return this.exclusive(async () => {
-      const own = await this.ownPublicKeysBase64();
-      const selfMembers = members.filter(({ userId }) => userId === selfId);
-      if (
-        own === null ||
-        selfMembers.length === 0 ||
-        selfMembers.some(
-          ({ publicKeyBase64, signingPublicKeyBase64 }) =>
-            publicKeyBase64 !== own.publicKey || signingPublicKeyBase64 !== own.signingPublicKey,
-        )
-      ) {
-        throw new Error('Own identity key in roster does not match local identity');
-      }
-      const identity = await this.store.getIdentity();
-      if (identity === null || !hasSigningKeys(identity)) {
-        throw new Error('Local signing identity is not ready');
-      }
-      if ((await this.store.getChainKey({ keyEpoch, roomId, senderId: selfId })) !== null) {
-        return [];
-      }
-      const chain = await createChainKey();
-      const envelopes = await Promise.all(
-        members.map(async ({ publicKeyBase64, userId }): Promise<SenderKeyEnvelopeUpload> => {
-          const wrapped = await wrapChainKey(
-            chain.raw,
-            Uint8Array.fromBase64(publicKeyBase64),
-            {
-              keyEpoch,
-              recipientId: userId,
-              roomId,
-              senderId: selfId,
-            },
-            identity.signingPrivateKey,
-          );
-          return { ...wrapped, keyEpoch, recipientId: userId, roomId };
-        }),
-      );
-      chain.raw.fill(0);
-      const ownEnvelope = envelopes.find((envelope) => envelope.recipientId === selfId);
-      await this.store.saveSendChainStep(
-        { keyEpoch, roomId, senderId: selfId },
-        { chainKey: chain.key, envelopeSignature: ownEnvelope?.signature ?? null, index: 0 },
-      );
-      return envelopes;
-    });
+    return this.withRoomLock(roomId, 'shared', async () =>
+      this.exclusive(async () => {
+        const own = await this.ownPublicKeysBase64();
+        const selfMembers = members.filter(({ userId }) => userId === selfId);
+        if (
+          own === null ||
+          selfMembers.length === 0 ||
+          selfMembers.some(
+            ({ publicKeyBase64, signingPublicKeyBase64 }) =>
+              publicKeyBase64 !== own.publicKey || signingPublicKeyBase64 !== own.signingPublicKey,
+          )
+        ) {
+          throw new Error('Own identity key in roster does not match local identity');
+        }
+        if (members.some(({ signingPublicKeyBase64 }) => signingPublicKeyBase64 === null)) {
+          throw new Error('Every member in roster must have a signing key');
+        }
+        const identity = await this.store.getIdentity();
+        if (identity === null || !hasSigningKeys(identity)) {
+          throw new Error('Local signing identity is not ready');
+        }
+        if ((await this.store.getChainKey({ keyEpoch, roomId, senderId: selfId })) !== null) {
+          return [];
+        }
+        const chain = await createChainKey();
+        const envelopes = await Promise.all(
+          members.map(async ({ publicKeyBase64, userId }): Promise<SenderKeyEnvelopeUpload> => {
+            const wrapped = await wrapChainKey(
+              chain.raw,
+              Uint8Array.fromBase64(publicKeyBase64),
+              {
+                keyEpoch,
+                recipientId: userId,
+                roomId,
+                senderId: selfId,
+              },
+              identity.signingPrivateKey,
+            );
+            return { ...wrapped, keyEpoch, recipientId: userId, roomId };
+          }),
+        );
+        chain.raw.fill(0);
+        const ownEnvelope = envelopes.find((envelope) => envelope.recipientId === selfId);
+        await this.store.saveSendChainStep(
+          { keyEpoch, roomId, senderId: selfId },
+          { chainKey: chain.key, envelopeSignature: ownEnvelope?.signature ?? null, index: 0 },
+        );
+        return envelopes;
+      }),
+    );
   }
 
   private async decryptOwn(
@@ -421,10 +465,26 @@ export class SenderKeySession {
     loadEnvelope: EnvelopeLoader,
     selfId: number,
   ): Promise<DecryptResult> {
-    if (message.chainIndex > MAX_SKIPPED_MESSAGE_KEYS) {
+    const ownState = await this.store.getChainState(id);
+    if (
+      ownState !== null &&
+      message.chainIndex >= ownState.index &&
+      message.chainIndex - ownState.index <= MAX_RATCHET_ADVANCE
+    ) {
+      const { messageKey } = await ratchetTo(
+        ownState.chainKey,
+        ownState.index,
+        message.chainIndex,
+        id,
+      );
+      const fromOwn = await decryptWithMessageKey(messageKey, binding, message);
+      if (fromOwn !== null) {
+        return { kind: 'ok', text: fromOwn };
+      }
+    }
+    if (message.chainIndex > MAX_RATCHET_ADVANCE) {
       return { kind: 'undecryptable' };
     }
-    const ownState = await this.store.getChainState(id);
     const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
     if (fresh === null) {
       return { kind: 'undecryptable' };
@@ -456,59 +516,48 @@ export class SenderKeySession {
     loadEnvelope: EnvelopeLoader,
     selfId: number,
   ): Promise<DecryptResult> {
-    const skippedId: SkippedKeyId = { ...id, chainIndex: message.chainIndex };
-    const fromSkipped = await this.trySkippedKey(skippedId, binding, message);
-    if (fromSkipped !== null) {
-      return { kind: 'ok', text: fromSkipped };
-    }
+    return this.withRoomLock(id.roomId, 'shared', async () =>
+      this.withChainLock(`chat-rsa.recv.${id.roomId}.${id.keyEpoch}.${id.senderId}`, async () => {
+        const skippedId: SkippedKeyId = { ...id, chainIndex: message.chainIndex };
+        const fromSkipped = await this.trySkippedKey(skippedId, binding, message);
+        if (fromSkipped !== null) {
+          return { kind: 'ok', text: fromSkipped };
+        }
 
-    const state = await this.store.getChainState(id);
-    if (state !== null) {
-      const advanced = await this.tryAdvanceState(state, message, binding, id);
-      if (advanced !== null) {
-        return advanced;
-      }
-      return this.probeConflict(state, message, binding, id, loadEnvelope, selfId);
-    }
+        const state = await this.store.getChainState(id);
+        if (state !== null) {
+          const advanced = await this.tryAdvanceState(state, message, binding, id);
+          if (advanced !== null) {
+            return advanced;
+          }
+          return this.probeConflict(state, message, binding, id, loadEnvelope, selfId);
+        }
 
-    if (message.chainIndex > MAX_SKIPPED_MESSAGE_KEYS) {
-      return { kind: 'undecryptable' };
-    }
-    const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
-    if (fresh === null) {
-      return { kind: 'undecryptable' };
-    }
-    const derived = await ratchetTo(fresh.chainKey, 0, message.chainIndex, id);
-    const plain = await decryptWithMessageKey(derived.messageKey, binding, message);
-    if (plain === null) {
-      return { kind: 'undecryptable' };
-    }
-    return this.exclusive(async (): Promise<DecryptResult> => {
-      const existing = await this.store.getChainState(id);
-      if (existing === null) {
-        await this.store.saveSkippedMessageKeys(derived.skipped);
-        await this.store.saveChainState(id, {
-          chainKey: derived.nextChainKey,
-          envelopeSignature: fresh.signature,
-          index: message.chainIndex + 1,
-        });
+        if (message.chainIndex > MAX_RATCHET_ADVANCE) {
+          return { kind: 'undecryptable' };
+        }
+        const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
+        if (fresh === null) {
+          return { kind: 'undecryptable' };
+        }
+        const derived = await ratchetTo(fresh.chainKey, 0, message.chainIndex, id);
+        const plain = await decryptWithMessageKey(derived.messageKey, binding, message);
+        if (plain === null) {
+          return { kind: 'undecryptable' };
+        }
+        await this.store.saveReceiveChainStep(
+          id,
+          {
+            chainKey: derived.nextChainKey,
+            envelopeSignature: fresh.signature,
+            index: message.chainIndex + 1,
+          },
+          derived.skipped,
+          MAX_SKIPPED_MESSAGE_KEYS,
+        );
         return { kind: 'ok', text: plain };
-      }
-      if (existing.envelopeSignature !== fresh.signature) {
-        return {
-          keyEpoch: message.keyEpoch,
-          kind: 'key-conflict',
-          roomId: message.roomId,
-          senderId: message.senderId,
-        };
-      }
-      const racedSkipped = await this.trySkippedKey(skippedId, binding, message);
-      if (racedSkipped !== null) {
-        return { kind: 'ok', text: racedSkipped };
-      }
-      const raced = await this.tryAdvanceStateLocked(existing, message, binding, id);
-      return raced ?? { kind: 'undecryptable' };
-    });
+      }),
+    );
   }
 
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -525,11 +574,19 @@ export class SenderKeySession {
     loadEnvelope: EnvelopeLoader,
     selfId: number,
   ): Promise<DecryptResult> {
-    if (message.chainIndex > MAX_SKIPPED_MESSAGE_KEYS) {
+    // Legacy pre-v3 chain records had no stored envelope signature; never raise a false
+    // key-conflict on replays of already-consumed indexes (F-24).
+    if (state.envelopeSignature === null && message.chainIndex < state.index) {
+      return { kind: 'undecryptable' };
+    }
+    if (message.chainIndex > MAX_RATCHET_ADVANCE) {
       return { kind: 'undecryptable' };
     }
     const fresh = await this.unwrapFor(message, loadEnvelope, selfId);
-    if (fresh === null || fresh.signature === state.envelopeSignature) {
+    if (
+      fresh === null ||
+      (state.envelopeSignature !== null && fresh.signature === state.envelopeSignature)
+    ) {
       return { kind: 'undecryptable' };
     }
     const derived = await ratchetTo(fresh.chainKey, 0, message.chainIndex, id);
@@ -554,9 +611,7 @@ export class SenderKeySession {
     if (message.chainIndex < state.index) {
       return null;
     }
-    const existingSkipped = await this.store.countSkippedMessageKeys(id);
-    const skip = message.chainIndex - state.index;
-    if (existingSkipped + skip > MAX_SKIPPED_MESSAGE_KEYS) {
+    if (message.chainIndex - state.index > MAX_RATCHET_ADVANCE) {
       return null;
     }
     const derived = await ratchetTo(state.chainKey, state.index, message.chainIndex, id);
@@ -564,56 +619,16 @@ export class SenderKeySession {
     if (plain === null) {
       return null;
     }
-    return this.exclusive(async (): Promise<DecryptResult | null> => {
-      const latest = await this.store.getChainState(id);
-      if (latest === null) {
-        return null;
-      }
-      if (latest.index === state.index && latest.envelopeSignature === state.envelopeSignature) {
-        await this.store.saveSkippedMessageKeys(derived.skipped);
-        await this.store.saveChainState(id, {
-          chainKey: derived.nextChainKey,
-          envelopeSignature: state.envelopeSignature,
-          index: message.chainIndex + 1,
-        });
-        return { kind: 'ok', text: plain };
-      }
-      const racedSkipped = await this.trySkippedKey(
-        { ...id, chainIndex: message.chainIndex },
-        binding,
-        message,
-      );
-      if (racedSkipped !== null) {
-        return { kind: 'ok', text: racedSkipped };
-      }
-      return this.tryAdvanceStateLocked(latest, message, binding, id);
-    });
-  }
-
-  private async tryAdvanceStateLocked(
-    state: ChainState,
-    message: MessageView,
-    binding: MessageBinding,
-    id: ChainKeyId,
-  ): Promise<DecryptResult | null> {
-    if (message.chainIndex < state.index) {
-      return null;
-    }
-    const existingSkipped = await this.store.countSkippedMessageKeys(id);
-    if (existingSkipped + (message.chainIndex - state.index) > MAX_SKIPPED_MESSAGE_KEYS) {
-      return null;
-    }
-    const derived = await ratchetTo(state.chainKey, state.index, message.chainIndex, id);
-    const plain = await decryptWithMessageKey(derived.messageKey, binding, message);
-    if (plain === null) {
-      return null;
-    }
-    await this.store.saveSkippedMessageKeys(derived.skipped);
-    await this.store.saveChainState(id, {
-      chainKey: derived.nextChainKey,
-      envelopeSignature: state.envelopeSignature,
-      index: message.chainIndex + 1,
-    });
+    await this.store.saveReceiveChainStep(
+      id,
+      {
+        chainKey: derived.nextChainKey,
+        envelopeSignature: state.envelopeSignature,
+        index: message.chainIndex + 1,
+      },
+      derived.skipped,
+      MAX_SKIPPED_MESSAGE_KEYS,
+    );
     return { kind: 'ok', text: plain };
   }
 
@@ -634,27 +649,77 @@ export class SenderKeySession {
     return null;
   }
 
-  private async withSendLock<T>(
-    roomId: string,
-    keyEpoch: number,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    const lockName = `chat-rsa.send.${roomId}.${keyEpoch}`;
+  private async withChainLock<T>(lockName: string, work: () => Promise<T>): Promise<T> {
     const runInProcess = async (): Promise<T> => {
-      const previous = SEND_LOCKS.get(lockName) ?? Promise.resolve();
+      const previous = CHAIN_LOCKS.get(lockName) ?? Promise.resolve();
       const next = previous.then(work, work);
       const settled = next.catch(() => null);
-      SEND_LOCKS.set(lockName, settled);
+      CHAIN_LOCKS.set(lockName, settled);
       try {
         return await next;
       } finally {
-        if (SEND_LOCKS.get(lockName) === settled) {
-          SEND_LOCKS.delete(lockName);
+        if (CHAIN_LOCKS.get(lockName) === settled) {
+          CHAIN_LOCKS.delete(lockName);
         }
       }
     };
-    if (typeof navigator !== 'undefined' && typeof navigator.locks === 'object') {
-      return navigator.locks.request(lockName, runInProcess);
+    const crossTab: CrossTabLocks | null =
+      this.locks ??
+      (typeof navigator !== 'undefined' && typeof navigator.locks === 'object'
+        ? navigator.locks
+        : null);
+    if (crossTab !== null) {
+      return crossTab.request(lockName, { mode: 'exclusive' }, runInProcess);
+    }
+    return runInProcess();
+  }
+
+  /**
+   * Runs `work` under the room-wide lock `chat-rsa.room.<roomId>`, across tabs through Web Locks
+   * and within this process through `ROOM_LOCKS` (F-28). Shared holders run together; an exclusive
+   * holder waits for every earlier holder, and later holders wait for it. Never nest it.
+   */
+  private async withRoomLock<T>(
+    roomId: string,
+    mode: LockMode,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const lockName = `chat-rsa.room.${roomId}`;
+    const runInProcess = async (): Promise<T> => {
+      const state = ROOM_LOCKS.get(lockName) ?? {
+        holders: 0,
+        readers: new Set(),
+        writer: Promise.resolve(),
+      };
+      ROOM_LOCKS.set(lockName, state);
+      state.holders += 1;
+      const waitFor =
+        mode === 'shared' ? state.writer : Promise.all([state.writer, ...state.readers]);
+      const run = waitFor.then(work, work);
+      const settled = run.catch(() => null);
+      if (mode === 'shared') {
+        state.readers.add(settled);
+      } else {
+        state.writer = settled;
+        state.readers = new Set();
+      }
+      try {
+        return await run;
+      } finally {
+        state.readers.delete(settled);
+        state.holders -= 1;
+        if (state.holders === 0 && ROOM_LOCKS.get(lockName) === state) {
+          ROOM_LOCKS.delete(lockName);
+        }
+      }
+    };
+    const crossTab: CrossTabLocks | null =
+      this.locks ??
+      (typeof navigator !== 'undefined' && typeof navigator.locks === 'object'
+        ? navigator.locks
+        : null);
+    if (crossTab !== null) {
+      return crossTab.request(lockName, { mode }, runInProcess);
     }
     return runInProcess();
   }
@@ -740,13 +805,16 @@ async function ratchetTo(
   readonly nextChainKey: CryptoKey;
   readonly skipped: ReadonlyArray<{ readonly id: SkippedKeyId; readonly key: CryptoKey }>;
 }> {
+  const keepFrom = Math.max(startIndex, targetIndex - MAX_SKIPPED_MESSAGE_KEYS);
   const skipped: Array<{ readonly id: SkippedKeyId; readonly key: CryptoKey }> = [];
   let current = startChainKey;
   for (let index = startIndex; index < targetIndex; index += 1) {
     // Sequential by definition of a hash ratchet: step i + 1 depends on step i.
     // eslint-disable-next-line no-await-in-loop
     const step = await ratchetStep(current, { ...id, chainIndex: index });
-    skipped.push({ id: { ...id, chainIndex: index }, key: step.messageKey });
+    if (index >= keepFrom) {
+      skipped.push({ id: { ...id, chainIndex: index }, key: step.messageKey });
+    }
     current = step.nextChainKey;
   }
   const finalStep = await ratchetStep(current, { ...id, chainIndex: targetIndex });
