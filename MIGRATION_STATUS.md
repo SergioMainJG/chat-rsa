@@ -19,6 +19,9 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 | T3a  | `apps/api`: NestJS 12 `useSecurityHeaders` (CSP/HSTS/X-Frame-Options/Referrer-Policy/COOP) + `Permissions-Policy`, `enableCsrfProtection`, fail-closed `enableCors`, `AsyncLocalStorage` `X-Request-Id`, `@nestjs/i18n`, unprefixed 302 locale redirects, localized `/es` & `/en` static serving | `f7a6fd1`            |
 | T3b  | `apps/web`: `@angular/localize` (`/es/` & `/en/`), public assets, localized Home (`@angular/aria/accordion` FAQ), Privacy (8 sections) and Terms (7 sections, `data-terms-version="2026-12-18"`)                                                                                                 | `73f23f2`            |
 | T3c  | Playwright + `@axe-core/playwright` E2E & WCAG 2.0/2.1/2.2 AA suite against the built NestJS + Angular monolith; CSP `base-uri 'self'`, `inlineCritical: false`, and `routerLink="./"` fragment fixes                                                                                            | `a0c1d02`, `cc48630` |
+| T4a  | `apps/api`: `@nestjs/drizzle` (`drizzle-orm@rc`, `pg`), `@nestjs/cache-manager` + `@keyv/valkey`, `@nestjs/throttler`, `@nestjs/authentication` + `@nestjs/authorization`, `AuthModule` (`sign-up`, `sign-in`, `refresh`, `sign-out`, `GET /api/users/:name`), `HttpErrorFilter`                 | `50cd604`            |
+| T4b  | `apps/web`: Angular Signal Forms (`@angular/forms/signals`) + ArkType Standard Schema (`() => schema`), `SignInPage`, `SignUpPage`, `ChatPlaceholderPage`, `@Service()` `AuthService`, `guestOnlyGuard` / `authRequiredGuard`                                                                    | `e39213c`            |
+| T4c  | Playwright + AXE WCAG AA auth suite (`test/playwright/slice2-auth.spec.ts`): guard redirect, Signal Forms validation, zero CSP/console errors across `/es                                                                                                                                        | en/sign-in`and`/es   | en/sign-up` | `f308d50` |
 
 `bun run verify` runs the old app's checks plus `verify:api` (typecheck, Vitest unit + e2e) and `verify:web` (typecheck, Vitest). The `Containerfile` still ships the old Bun app; it only copies the workspace manifests so `bun install --frozen-lockfile` works.
 
@@ -30,8 +33,11 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 - Independent `gentle-ai-verify` verdict: S3, S5, S6 and S8 met, no blockers. Item 5: CI met (Node set up before the frozen install, SHA-pinned). The verifier could not run `podman build` offline. The writer's own `podman build` runs after each task (`chat-rsa:t2a`, `t2b`, `t2c`) passed and the image imported the re-exported contracts. The old app was not booted in the image (it needs Postgres and Valkey).
 - The verifier's two proposed regressions were added: nested `/api` 404 for any method and SPA fallback outside `/api` (api e2e), and `src/shared/contracts/contracts.reexport.test.ts`.
 - **T3 (`8ccb7dc..cc48630`) independent verification (items 2 & 5):** initial probe caught 3 blockers (`base-uri 'none'` blocking `<base href="/es/">`, Beasties `inlineCritical` inline `<script>` blocked by `script-src 'self'`, and raw `href="#..."` resolving against `<base href>`). All 3 fixed in `cc48630` with Playwright regression assertions (zero console/pageerror, zero `media="print"` stylesheets, `/es/privacy#arco` fragment check). Focused recheck verdict: **PASS** (10/10 Playwright + AXE WCAG AA).
+- **T4 (`91dde98..f308d50`) independent verification (items 2 & 5):** verdict **PASS** (0 blockers, 3 advisories). `verify:api` (16 unit + 15 e2e), `verify:web` (8 unit), and `test:playwright` (16/16 Chromium + AXE WCAG AA) all green.
 - Open advisories, left to the slices that need them:
-  - `@nestjs/throttler` (HTTP rate limiting) is deferred to Slice 2 (auth endpoints).
+  - Password strength (`PasswordStrengthService`) currently runs synchronously on the main thread (bounded to 32 code points + throttled `5/60s`); can be offloaded to `worker_threads` if load tests show contention.
+  - Real PostgreSQL + Valkey container integration tests for `DrizzleUsersRepository` and `KeyvValkey` should be added alongside Slice 3's messaging integration suite.
+  - `clearSessionHint()` can append `; Secure` when `location.protocol === 'https:'` for consistency with prod `Set-Cookie`.
   - `@ark/aot` precompilation is not wired yet.
   - `@angular/build` and `@angular/cli` are at 22.3.2 (the latest published).
   - `OBSERVE_APP_*` is read outside the Arktype schema.
@@ -41,9 +47,8 @@ Branch: `feat/nestjs-angular-migration`. Guide: [`migration_specification.md`](m
 
 ## Next
 
-1. **T4, slice 2**: auth with `@nestjs/authentication` / `@nestjs/authorization`, Drizzle (`drizzle-orm@rc`, `pg`), Valkey cache, `@nestjs/throttler`, Signal Forms + Arktype.
-2. **T5, slice 3**: messaging REST + Socket.IO gateway, outbox, idempotency, resilience, Angular chat with TanStack Query/Virtual/Pacer wrapping the existing crypto.
-3. Then: Containerfile/render.yaml per NestJS deployment docs, CI on Node, retire `src/`.
+1. **T5, slice 3**: messaging REST + Socket.IO gateway (`@nestjs/websockets`, `@nestjs/platform-socket.io`, `@nestjs/event-emitter`, `@nestjs/outbox`, `@nestjs/idempotency`, `@nestjs/resilience`), Angular chat with TanStack Query/Virtual/Pacer + `@angular/cdk` drag-and-drop wrapping the existing crypto (`src/frontend/messaging/crypto/`).
+2. Then: Containerfile/render.yaml per NestJS deployment docs, CI on Node, retire `src/`.
 
 ## Notes for whoever resumes
 
