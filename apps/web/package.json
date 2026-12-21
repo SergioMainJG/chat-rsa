@@ -1,0 +1,38 @@
+{
+  "name": "@chat-rsa/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Angular frontend, built into apps/api/public and served by the NestJS API.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "ng build",
+    "start": "ng serve",
+    "test": "ng test --watch=false",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.spec.json",
+    "watch": "ng build --watch --configuration development"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/forms": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/router": "22.3.4",
+    "@chat-rsa/contracts": "workspace:*",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "22.3.2",
+    "@angular/cli": "22.3.2",
+    "@angular/compiler-cli": "22.3.4",
+    "@tailwindcss/postcss": "4.3.5",
+    "daisyui": "5.8.3",
+    "jsdom": "^31.0.0",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
+  }
+}

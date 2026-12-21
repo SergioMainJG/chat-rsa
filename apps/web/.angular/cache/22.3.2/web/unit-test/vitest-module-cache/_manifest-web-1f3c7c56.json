@@ -1,0 +1,23 @@
+{
+  "name": "web",
+  "root": "/home/sergioa/soft-dev/personal-projects/chat-rsa/apps/web",
+  "modules": {
+    "client": {
+      "/init-compiler.js": "904cdd9efd794e066fe73cebddf76ca4c26f6523",
+      "/init-testbed.js": "d1963791b7aa0a14f1041842dbf8924bca916557",
+      "/chunk-CGZBV6BD.js": "0c216866b83017c319df9cb37a750947e0747e69",
+      "/vitest-mock-patch.js": "b5e7488b5e7d795363ba9ae80a26ffb7a2488bdf",
+      "/src/app/app.spec.ts": "621a9def458726eaf620bf1094db2f967593bc9c"
+    }
+  },
+  "externalized": {
+    "client": {
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+compiler@22.3.4/node_modules/@angular/compiler/fesm2022/compiler.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+compiler@22.3.4/node_modules/@angular/compiler/fesm2022/compiler.mjs",
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/core.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/core.mjs",
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/testing.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/testing.mjs",
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+platform-browser@22.3.4+e68cd9a6a7991aec/node_modules/@angular/platform-browser/fesm2022/testing.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+platform-browser@22.3.4+e68cd9a6a7991aec/node_modules/@angular/platform-browser/fesm2022/testing.mjs",
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+common@22.3.4+f1939f9de6a2e603/node_modules/@angular/common/fesm2022/common.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+common@22.3.4+f1939f9de6a2e603/node_modules/@angular/common/fesm2022/common.mjs",
+      "/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+router@22.3.4+02c09726c2e13e33/node_modules/@angular/router/fesm2022/router.mjs": "/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+router@22.3.4+02c09726c2e13e33/node_modules/@angular/router/fesm2022/router.mjs"
+    }
+  }
+}

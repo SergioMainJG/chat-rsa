@@ -1,0 +1,86 @@
+const __vite_ssr_import_0__ = await __vite_ssr_import__("/chunk-CGZBV6BD.js");
+const __vite_ssr_import_1__ = await __vite_ssr_import__("/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/testing.mjs", {"importedNames":["TestBed"]});
+const __vite_ssr_import_2__ = await __vite_ssr_import__("/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+router@22.3.4+02c09726c2e13e33/node_modules/@angular/router/fesm2022/router.mjs", {"importedNames":["provideRouter"]});
+const __vite_ssr_import_3__ = await __vite_ssr_import__("/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/core.mjs", {"importedNames":["Component"]});
+const __vite_ssr_import_4__ = await __vite_ssr_import__("/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+router@22.3.4+02c09726c2e13e33/node_modules/@angular/router/fesm2022/router.mjs", {"importedNames":["RouterOutlet"]});
+const __vite_ssr_import_5__ = await __vite_ssr_import__("/@fs/home/sergioa/soft-dev/personal-projects/chat-rsa/node_modules/.bun/@angular+core@22.3.4+6f07b50d977da28a/node_modules/@angular/core/fesm2022/core.mjs");
+
+// src/app/app.spec.ts
+
+
+// src/app/app.ts
+
+
+
+var App = class _App {
+	static ɵfac = function App_Factory(__ngFactoryType__) {
+		return new (__ngFactoryType__ || _App)();
+	};
+	static ɵcmp = /* @__PURE__ */ __vite_ssr_import_5__.ɵɵdefineComponent({
+		type: _App,
+		selectors: [["app-root"]],
+		decls: 2,
+		vars: 0,
+		consts: [[
+			"id",
+			"main",
+			"tabindex",
+			"-1",
+			1,
+			"min-h-dvh"
+		]],
+		template: function App_Template(rf, ctx) {
+			if (rf & 1) {
+				__vite_ssr_import_5__.ɵɵelementStart(0, "main", 0);
+				__vite_ssr_import_5__.ɵɵelement(1, "router-outlet");
+				__vite_ssr_import_5__.ɵɵelementEnd();
+			}
+		},
+		dependencies: [__vite_ssr_import_4__.RouterOutlet],
+		encapsulation: 2
+	});
+};
+(() => {
+	(typeof ngDevMode === "undefined" || ngDevMode) && __vite_ssr_import_5__.ɵsetClassMetadata(App, [{
+		type: __vite_ssr_import_3__.Component,
+		args: [{
+			imports: [__vite_ssr_import_4__.RouterOutlet],
+			selector: "app-root",
+			template: `<main class="min-h-dvh" id="main" tabindex="-1"><router-outlet /></main>`
+		}]
+	}], null, null);
+})();
+(() => {
+	(typeof ngDevMode === "undefined" || ngDevMode) && __vite_ssr_import_5__.ɵsetClassDebugInfo(App, {
+		className: "App",
+		filePath: "src/app/app.ts",
+		lineNumber: 10
+	});
+})();
+// src/app/app.spec.ts
+describe("App shell", () => {
+	beforeEach(async () => {
+		await __vite_ssr_import_1__.TestBed.configureTestingModule({
+			imports: [App],
+			providers: [(0,__vite_ssr_import_2__.provideRouter)([])]
+		}).compileComponents();
+	});
+	it("renders one main landmark that hosts the routed page", async () => {
+		const fixture = __vite_ssr_import_1__.TestBed.createComponent(App);
+		await fixture.whenStable();
+		const root = fixture.nativeElement;
+		const main = root.querySelectorAll("main#main");
+		expect(main).toHaveLength(1);
+		expect(main[0]?.querySelector("router-outlet")).not.toBeNull();
+	});
+	it("keeps the scaffold placeholder out of the page", async () => {
+		const fixture = __vite_ssr_import_1__.TestBed.createComponent(App);
+		await fixture.whenStable();
+		expect(fixture.nativeElement.textContent).not.toContain("Hello, web");
+	});
+});
+//# debugId=c96a1d8d-40ce-51c3-abfc-e77b4d0a8237
+//# sourceMappingURL=spec-app-app.js.map
+
+//# vitestCache=W3siZmlsZSI6IjEiLCJpZCI6IjEiLCJpbXBvcnRzIjoiMiIsIm1hcHBpbmdzIjpmYWxzZSwiZGVwcyI6IjMiLCJkeW5hbWljRGVwcyI6IjQiLCJzdGF0aWNNb2NrcyI6bnVsbCwiaGFzQ292ZXJhZ2VEYXRhIjpmYWxzZX0sIi9ob21lL3Nlcmdpb2Evc29mdC1kZXYvcGVyc29uYWwtcHJvamVjdHMvY2hhdC1yc2EvYXBwcy93ZWIvc3JjL2FwcC9hcHAuc3BlYy50cyIseyJ1cmxzIjoiNSIsImlkcyI6IjYifSxbIjciLCI4IiwiOSIsIjEwIl0sW10sWyI3IiwiOCIsIjkiLCIxMCJdLHt9LCIvY2h1bmstQ0daQlY2QkQuanMiLCIvQGZzL2hvbWUvc2VyZ2lvYS9zb2Z0LWRldi9wZXJzb25hbC1wcm9qZWN0cy9jaGF0LXJzYS9ub2RlX21vZHVsZXMvLmJ1bi9AYW5ndWxhcitjb3JlQDIyLjMuNCs2ZjA3YjUwZDk3N2RhMjhhL25vZGVfbW9kdWxlcy9AYW5ndWxhci9jb3JlL2Zlc20yMDIyL3Rlc3RpbmcubWpzIiwiL0Bmcy9ob21lL3Nlcmdpb2Evc29mdC1kZXYvcGVyc29uYWwtcHJvamVjdHMvY2hhdC1yc2Evbm9kZV9tb2R1bGVzLy5idW4vQGFuZ3VsYXIrcm91dGVyQDIyLjMuNCswMmMwOTcyNmMyZTEzZTMzL25vZGVfbW9kdWxlcy9AYW5ndWxhci9yb3V0ZXIvZmVzbTIwMjIvcm91dGVyLm1qcyIsIi9AZnMvaG9tZS9zZXJnaW9hL3NvZnQtZGV2L3BlcnNvbmFsLXByb2plY3RzL2NoYXQtcnNhL25vZGVfbW9kdWxlcy8uYnVuL0Bhbmd1bGFyK2NvcmVAMjIuMy40KzZmMDdiNTBkOTc3ZGEyOGEvbm9kZV9tb2R1bGVzL0Bhbmd1bGFyL2NvcmUvZmVzbTIwMjIvY29yZS5tanMiXQ==
+//# vitestSourceMap={"version":3,"mappings":"AAAA,CAAA;AAAA;AACA;ACDA;AACA;;;;;;;;;;AAQM,IAAO,MAAP,MAAO,KAAG;;mCAAH,MAAG;CAAA;;QAAH;EAAG;EAAA;EAAA;EAAA;GAAA;GAAA;GAAA;GAAA;GAAA;GAAA;EAAA;EAAA;GAAA;IAFH,sBAAAA,eAAA;IAAgD,sBAAAC,UAAA;IAAiB,sBAAAC,aAAA;;;iBAFlE,kCAAY;EAAA;CAAA;;;4FAIX,KAAG;QALf;SAAU;GACT,SAAS,CAAC,kCAAY;GACtB,UAAU;GACV,UAAU;GACX;;;;6FACY,KAAG;EAAA;EAAA;EAAA;CAAA;AAAA;;ADJhB,SAAS,mBAAmB;CAC1B,WAAW,YAAY;EACrB,MAAM,8BAAQ,uBAAuB;GAAE,SAAS,CAAC,GAAG;GAAG,WAAW,CAAC,wCAAc,CAAC,CAAC,CAAC;EAAE,CAAC,EAAE,kBAAkB;CAC7G,CAAC;CAED,GAAG,wDAAwD,YAAY;EACrE,MAAM,UAAU,8BAAQ,gBAAgB,GAAG;EAC3C,MAAM,QAAQ,WAAW;EACzB,MAAM,OAAO,QAAQ;EACrB,MAAM,OAAO,KAAK,iBAAiB,WAAW;EAC9C,OAAO,IAAI,EAAE,aAAa,CAAC;EAC3B,OAAO,KAAK,EAAC,EAAG,cAAc,eAAe,CAAC,EAAE,IAAI,SAAS;CAC/D,CAAC;CAED,GAAG,kDAAkD,YAAY;EAC/D,MAAM,UAAU,8BAAQ,gBAAgB,GAAG;EAC3C,MAAM,QAAQ,WAAW;EACzB,OAAQ,QAAQ,cAA8B,WAAW,EAAE,IAAI,UAAU,YAAY;CACvF,CAAC;AACH,CAAC","names":["\\u0275\\u0275elementStart","\\u0275\\u0275element","\\u0275\\u0275elementEnd"],"ignoreList":[],"sources":["app.spec.ts","app.ts"],"sourcesContent":["import { TestBed } from '@angular/core/testing';\nimport { provideRouter } from '@angular/router';\n\nimport { App } from './app';\n\ndescribe('App shell', () => {\n  beforeEach(async () => {\n    await TestBed.configureTestingModule({ imports: [App], providers: [provideRouter([])] }).compileComponents();\n  });\n\n  it('renders one main landmark that hosts the routed page', async () => {\n    const fixture = TestBed.createComponent(App);\n    await fixture.whenStable();\n    const root = fixture.nativeElement as HTMLElement;\n    const main = root.querySelectorAll('main#main');\n    expect(main).toHaveLength(1);\n    expect(main[0]?.querySelector('router-outlet')).not.toBeNull();\n  });\n\n  it('keeps the scaffold placeholder out of the page', async () => {\n    const fixture = TestBed.createComponent(App);\n    await fixture.whenStable();\n    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Hello, web');\n  });\n});\n","import { Component } from '@angular/core';\nimport { RouterOutlet } from '@angular/router';\n\n/** Application shell: one `main` landmark that hosts the routed page. */\n@Component({\n  imports: [RouterOutlet],\n  selector: 'app-root',\n  template: `<main class=\"min-h-dvh\" id=\"main\" tabindex=\"-1\"><router-outlet /></main>`,\n})\nexport class App {}\n"],"file":"/src/app/app.spec.ts"}
