@@ -23,6 +23,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 ## Backend Rules
 
 ### Configuration, Validation & Serialization
+
 - Load environment variables with `@nestjs/config` and validate them with **Arktype**. Fail fast on startup if the schema is not satisfied.
 - Validate all I/O with **Arktype** (do NOT use `class-validator` or `class-transformer`).
 - Serialize all outgoing responses with **Arktype** to prevent leaking sensitive fields.
@@ -30,6 +31,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 - Manage backend internationalization with `@nestjs/i18n`.
 
 ### Data, Messaging & Reliability
+
 - **ORM:** `@nestjs/drizzle` (`drizzle-orm@rc`, `pg`).
 - **Cache:** `@nestjs/cache-manager` (`cache-manager`) backed by **Valkey**.
 - **Internal Events:** `@nestjs/event-emitter` to decouple secondary effects (e.g., HTTP handlers from WebSockets).
@@ -40,11 +42,13 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 - **Health Checks:** `@nestjs/terminus` for service readiness/liveness probes.
 
 ### Security, Auth & Sessions
+
 - **Authentication & Sessions:** Use `@nestjs/authentication` as the single source of truth for session management, password hashing, and rehashing. Do NOT stack a second overlapping session layer with `express-session` unless a specific plugin requires it; if `express-session` is required, wire it directly to a dedicated Valkey `SessionStore` client rather than going through `@nestjs/cache-manager`.
 - **Authorization:** `@nestjs/authorization` to control access to chats, rooms, and resources.
 - **HTTP Protection:** Enable `securityHeaders`, `enableCors`, `enableCsrfProtection`, and rate limiting with `@nestjs/throttler`.
 
 ### Observability, Docs & Deployment
+
 - **Observability:** `@nestjs/observe`.
 - **Private API Docs:** `@nestjs/swagger` + `@scalar/nestjs-api-reference` (`https://scalar.com/products/api-references/integrations/nestjs`). Mount ONLY when `NODE_ENV !== 'production'` or protect behind an internal auth guard / private network check so docs are never exposed publicly.
 - **Deployment:** Follow `https://docs.nestjs.com/deployment` when updating `/Containerfile`, `/render.yaml`, and `/.containerignore`.
@@ -52,6 +56,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 ## Frontend Rules
 
 ### Reactivity, State & Data
+
 - Prefer **Signals** over RxJS for reactive state.
 - Use **TanStack Query** for declarative, race-safe switching between chats/rooms.
 - Use **debounced signals** (or TanStack Pacer) for message search, user search (avoiding API overload), typing indicators, IndexedDB draft autosave, and filters.
@@ -59,6 +64,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 - Use **Angular Signal Forms** (`@angular/forms/signals`) for all forms, validating with **Arktype** via Standard Schema.
 
 ### UI, Styling & Accessibility
+
 - **Tailwind CSS v4 (CSS-first) + daisyUI** (preserving the project's original visual style):
   - Do NOT create `tailwind.config.js` or `tailwind.config.ts`.
   - Do NOT use v3 directives (`@tailwind base;`, `@tailwind components;`, `@tailwind utilities;`).
@@ -76,6 +82,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 ### Angular Best Practices
 
 #### General
+
 - Always use standalone components over `NgModules`.
 - Do NOT set `standalone: true` inside Angular decorators (default in Angular v20+).
 - Do NOT set `changeDetection: ChangeDetectionStrategy.OnPush` explicitly (`OnPush` is the default in Angular v22+).
@@ -84,6 +91,7 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 - Use `NgOptimizedImage` for all static images (note: it does not work with inline base64 images).
 
 #### Components
+
 - Keep components small and focused on a single responsibility.
 - Use `input()` and `output()` functions instead of decorators.
 - Use `model()` for two-way bound properties (`[(prop)]`) instead of pairing `input()` with `output()`.
@@ -94,17 +102,20 @@ You are an expert in TypeScript, NestJS, Angular, and scalable web application d
 - When not using Signal Forms, prefer Reactive Forms over Template-Driven Forms.
 
 #### State Management
+
 - Use signals for local component state and `computed()` for derived state.
 - Keep state transformations pure and predictable.
 - Do NOT use `mutate` on signals; use `update` or `set` instead.
 
 #### Templates
+
 - Keep templates simple and avoid complex logic.
 - Use native control flow (`@if`, `@for`, `@switch`) instead of `*ngIf`, `*ngFor`, `*ngSwitch`.
 - Use the `async` pipe when consuming observables.
 - Do not assume globals (such as `new Date()`) are available in templates.
 
 #### Services
+
 - Design services around a single responsibility.
 - Prefer `@Service` over `@Injectable({ providedIn: 'root' })` for new singleton services (Angular v22+).
 - Use `inject()` instead of constructor injection.

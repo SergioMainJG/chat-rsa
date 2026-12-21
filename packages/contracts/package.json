@@ -1,0 +1,15 @@
+{
+  "name": "@chat-rsa/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Single wire contract (HTTP + WebSocket payloads) and locale negotiation shared by apps/api and apps/web.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./auth": "./src/auth.contract.ts",
+    "./error": "./src/error.contract.ts",
+    "./i18n": "./src/i18n.locale.ts",
+    "./messaging": "./src/messaging.contract.ts",
+    "./messaging-socket": "./src/messaging.socket.contract.ts"
+  }
+}
