@@ -426,15 +426,83 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
       expect(delivered.message.roomId).toBe(roomId);
       expect(delivered.message.senderId).toBe(aliceId);
 
+      // Duplicate idempotencyKey returns duplicate: true with original message
+      const dupAckPromise = new Promise<{ duplicate: boolean; idempotencyKey: string }>((resolve) => {
+        aliceSocket.once('message.ack', resolve);
+      });
+      aliceSocket.emit('message.send', {
+        authTag: b64(16),
+        chainIndex: 0,
+        ciphertext: b64(32),
+        idempotencyKey,
+        iv: b64(12),
+        keyEpoch: 1,
+        roomId,
+        signature: b64(64),
+      });
+      const dupAck = await dupAckPromise;
+      expect(dupAck.duplicate).toBe(true);
+
+      // Stale keyEpoch returns conflict error
+      const staleErrPromise = new Promise<{ code: string }>((resolve) => {
+        aliceSocket.once('error', resolve);
+      });
+      aliceSocket.emit('message.send', {
+        authTag: b64(16),
+        chainIndex: 1,
+        ciphertext: b64(32),
+        idempotencyKey: randomUUID(),
+        iv: b64(12),
+        keyEpoch: 99,
+        roomId,
+        signature: b64(64),
+      });
+      const staleErr = await staleErrPromise;
+      expect(staleErr.code).toBe('conflict');
+
       // History REST endpoint returns the persisted message
       const history = await request(app.getHttpServer())
         .get(`/api/rooms/${roomId}/messages`)
         .set('Cookie', bobCookie)
         .expect(200);
       expect(history.body.messages).toHaveLength(1);
+
+      // Non-member or unknown room returns 403
+      await request(app.getHttpServer())
+        .get(`/api/rooms/${randomUUID()}/messages`)
+        .set('Cookie', bobCookie)
+        .expect(403);
     } finally {
       aliceSocket.disconnect();
       bobSocket.disconnect();
+    }
+  });
+
+  it('rejects untrusted cross-origin and unauthenticated Socket.IO handshakes', async () => {
+    const unauthSocket: Socket<ServerToClientEvents, ClientToServerEvents> = io(baseUrl, {
+      path: SOCKET_IO_PATH,
+      transports: ['websocket'],
+    });
+    const crossOriginSocket: Socket<ServerToClientEvents, ClientToServerEvents> = io(baseUrl, {
+      extraHeaders: { origin: 'https://evil.example' },
+      path: SOCKET_IO_PATH,
+      transports: ['websocket'],
+    });
+
+    try {
+      const [unauthErr, crossErr] = await Promise.all([
+        new Promise<{ code: string }>((resolve) => {
+          unauthSocket.once('error', resolve);
+        }),
+        new Promise<{ code: string }>((resolve) => {
+          crossOriginSocket.once('error', resolve);
+        }),
+      ]);
+      expect(unauthErr.code).toBe('auth_failed');
+      expect(crossErr.code).toBe('forbidden');
+    } finally {
+      unauthSocket.disconnect();
+      crossOriginSocket.disconnect();
     }
   });
 });

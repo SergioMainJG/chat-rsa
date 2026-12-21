@@ -95,4 +95,18 @@ export class MessagingApiService {
       ),
     );
   }
+
+  async uploadSenderKeys(
+    roomId: string,
+    keyEpoch: number,
+    envelopes: ReadonlyArray<Omit<SenderKeyEnvelopeView, 'keyEpoch' | 'roomId' | 'senderId'>>,
+  ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+    return firstValueFrom(
+      this.http.post<{ readonly keyEpoch: number; readonly stored: number }>(
+        `/api/rooms/${roomId}/sender-keys`,
+        { envelopes, keyEpoch },
+        { withCredentials: true },
+      ),
+    );
+  }
 }
