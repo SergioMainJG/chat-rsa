@@ -155,8 +155,7 @@ export class InMemoryKeyStore implements KeyStore {
     for (const key of this.skippedKeys.keys()) {
       const parsed = parseSenderKey(key);
       if (
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
@@ -171,8 +170,7 @@ export class InMemoryKeyStore implements KeyStore {
     for (const key of this.skippedKeys.keys()) {
       const parsed = parseSenderKey(key);
       if (
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
@@ -230,19 +228,19 @@ export class InMemoryKeyStore implements KeyStore {
   async pruneEpochKeys(roomId: string, keepEpoch: number): Promise<void> {
     for (const key of this.chainKeys.keys()) {
       const parsed = parseRoomEpochKey(key);
-      if (parsed !== null && parsed.roomId === roomId && parsed.keyEpoch < keepEpoch) {
+      if (parsed?.roomId === roomId && parsed.keyEpoch < keepEpoch) {
         this.chainKeys.delete(key);
       }
     }
     for (const key of this.chainIndexes.keys()) {
       const parsed = parseRoomEpochKey(key);
-      if (parsed !== null && parsed.roomId === roomId && parsed.keyEpoch < keepEpoch) {
+      if (parsed?.roomId === roomId && parsed.keyEpoch < keepEpoch) {
         this.chainIndexes.delete(key);
       }
     }
     for (const key of this.skippedKeys.keys()) {
       const parsed = parseRoomEpochKey(key);
-      if (parsed !== null && parsed.roomId === roomId && parsed.keyEpoch < keepEpoch) {
+      if (parsed?.roomId === roomId && parsed.keyEpoch < keepEpoch) {
         this.skippedKeys.delete(key);
       }
     }
@@ -299,8 +297,7 @@ export class InMemoryKeyStore implements KeyStore {
     for (const rawKey of this.skippedKeys.keys()) {
       const parsed = parseSkippedKey(rawKey);
       if (
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
@@ -352,8 +349,7 @@ export class IndexedDbKeyStore implements KeyStore {
     for (const key of keys) {
       const parsed = parseSenderKey(key);
       if (
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
@@ -372,8 +368,7 @@ export class IndexedDbKeyStore implements KeyStore {
     for (const key of skippedKeys) {
       const parsed = parseSenderKey(key);
       if (
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
@@ -502,8 +497,7 @@ export class IndexedDbKeyStore implements KeyStore {
       const parsed = parseSkippedKey(rawKey);
       if (
         typeof rawKey === 'string' &&
-        parsed !== null &&
-        parsed.roomId === id.roomId &&
+        parsed?.roomId === id.roomId &&
         parsed.keyEpoch === id.keyEpoch &&
         parsed.senderId === id.senderId
       ) {
