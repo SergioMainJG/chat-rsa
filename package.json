@@ -22,7 +22,8 @@
     "test:load:probes": "bun test ./test/load --timeout 180000 --reporter=junit --reporter-outfile=test-load-auth.xml",
     "test:unit": "bun test ./src --pass-with-no-tests",
     "typecheck": "tsc --noEmit",
-    "verify": "bun fmt --check && bun lint --max-warnings 0 && bun run typecheck && bun run test:unit"
+    "verify": "bun fmt --check && bun lint --max-warnings 0 && bun run typecheck && bun run test:unit && bun run verify:api",
+    "verify:api": "bun run --cwd apps/api typecheck && bun run --cwd apps/api test && bun run --cwd apps/api test:e2e"
   },
   "dependencies": {
     "@upstash/redis": "1.41.1",
