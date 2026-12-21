@@ -45,6 +45,9 @@ jobs:
       - run: bun run test:unit
       - run: bun run verify:api
       - run: bun run verify:web
+      - run: bun run build:api && bun run build:web
+      - run: bunx playwright install chromium --with-deps
+      - run: bun run test:playwright
 
   integration:
     name: Integration and e2e tests

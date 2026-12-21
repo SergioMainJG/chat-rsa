@@ -1,16 +1,25 @@
-# Only package.json, bun.lock, bunfig.toml, tsconfig.json, sql/, public/ and src/ are copied;
-# this keeps everything else (and every secret) out of the build context.
+# Build context includes workspace manifests, packages/contracts, apps/api, and apps/web;
+# everything else (secrets, build outputs, caches, legacy src/, tests) stays out.
 .git/
 .github/
 .env
 .env.*
 node_modules/
+**/node_modules/
 dist/
+**/dist/
+apps/api/public/
+.angular/
+**/.angular/
 coverage/
+playwright-report/
+test-results/
 reports/
 bugs/
 odd/
 docs/
+src/
+public/
 test/
 scripts/
 logs/
@@ -23,5 +32,6 @@ test-load-*.xml
 .atl/
 .idea/
 .vscode/
+**/*.spec.ts
 **/*.test.ts
 **/*.test-support.ts
