@@ -2,7 +2,7 @@ import type { IdentityKeyView, MessageView, RoomSummary, SenderKeyEnvelopeView }
 
 import { Injector, runInInjectionContext } from '@angular/core';
 
-import { ChatCryptoService, RoomKeysNotReadyError } from './chat-crypto.service';
+import { ChatCryptoService, IdentityKeyChangedError, RoomKeysNotReadyError } from './chat-crypto.service';
 import { MessagingApiService } from './messaging-api.service';
 
 type FakeMessagingApi = Pick<
@@ -115,5 +115,33 @@ describe('ChatCryptoService two-browser E2EE exchange', () => {
       senderId: 2,
     };
     expect(await edgeClient.decryptMessage(replyMsg, 1)).toBe('Hola desde Zen');
+  });
+
+  it('blocks sending on TOFU identity key change until explicitly trusted (S5)', async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+
+    // Pin Zen's initial identity key by sending in epoch 1.
+    await edgeClient.encryptForRoom(room, 1, 'initial pin');
+    expect(edgeClient.changedMembersByRoom()[room.id]).toBeUndefined();
+
+    // Simulate Zen clearing its browser / rotating identity keys on a new device.
+    const zenNewDevice = createCryptoService(server.apiFor(2));
+    await zenNewDevice.ensureSession(2);
+
+    // Next epoch preparation must fail closed with IdentityKeyChangedError and expose warning state.
+    const nextEpochRoom: RoomSummary = { ...room, keyEpoch: 2 };
+    await expect(edgeClient.encryptForRoom(nextEpochRoom, 1, 'blocked')).rejects.toThrow(IdentityKeyChangedError);
+    expect(edgeClient.changedMembersByRoom()[room.id]).toEqual([2]);
+
+    // Explicitly trusting the changed key unblocks sending and clears the warning.
+    await edgeClient.trustChangedKeys(room.id, 1);
+    expect(edgeClient.changedMembersByRoom()[room.id]).toBeUndefined();
+    const unblocked = await edgeClient.encryptForRoom(nextEpochRoom, 1, 'trusted now');
+    expect(unblocked.keyEpoch).toBe(2);
   });
 });

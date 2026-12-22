@@ -7,7 +7,11 @@ import type { MessageSendPayload } from '@chat-rsa/contracts/messaging-socket';
 
 import { inject, Service, signal } from '@angular/core';
 
-import { RoomKeysNotReadyError } from './chat-crypto.errors';
+import {
+  IdentityKeyChangedError,
+  OwnIdentityKeyMismatchError,
+  RoomKeysNotReadyError,
+} from './chat-crypto.errors';
 import {
   IndexedDbKeyStore,
   InMemoryKeyStore,
@@ -27,7 +31,15 @@ const PLAINTEXT_STORE_NAME = 'plaintexts';
 
 @Service()
 export class ChatCryptoService {
+  /** Other members (by roomId) whose identity key changed since TOFU pinning (S5). */
+  readonly changedMembersByRoom = signal<Readonly<Record<string, readonly number[] | undefined>>>(
+    {},
+  );
   readonly identityReady = signal(false);
+  /** Senders (by roomId) whose server envelope conflicted with a cached chain key (F-01). */
+  readonly keyConflictsByRoom = signal<Readonly<Record<string, readonly number[] | undefined>>>({});
+  /** Rooms where the server roster's key for selfId differs from this device's identity (F-10). */
+  readonly ownKeyMismatchRooms = signal<Readonly<Record<string, true | undefined>>>({});
 
   private activeUserId: null | number = null;
   private readonly api = inject(MessagingApiService);
@@ -43,6 +55,8 @@ export class ChatCryptoService {
       readonly roomId: string;
     }
   >();
+  /** Exact keys that triggered a TOFU change warning, so trustChangedKeys pins only what was shown. */
+  private readonly pendingTrustMembers = new Map<string, readonly EpochMember[]>();
   private readonly plaintextById = new Map<string, string>();
   private readonly plaintextByIdempotency = new Map<string, string>();
   private plaintextDb: IDBDatabase | null = null;
@@ -51,9 +65,9 @@ export class ChatCryptoService {
   private sessionPromise: null | Promise<SenderKeySession> = null;
 
   /**
-   * Decrypts a single MessageView sequentially through the local E2EE SenderKeySession. Refetches
-   * envelopes whenever the sender's envelope is missing from cache, and persists decrypted
-   * plaintexts in user-scoped IndexedDB so history survives page reloads.
+   * Decrypts a single MessageView sequentially through the local E2EE SenderKeySession. Verifies
+   * TOFU pins (never auto-trusting changed keys), refetches envelopes on cache miss, records
+   * key-conflict notices (F-01), and persists plaintexts in user-scoped IndexedDB.
    */
   async decryptMessage(message: MessageView, selfId: number): Promise<null | string> {
     const cachedById = this.plaintextById.get(message.id);
@@ -83,7 +97,7 @@ export class ChatCryptoService {
 
       const session = await this.ensureSession(selfId);
       const members = await this.loadEpochMembers(message.roomId);
-      await session.trustIdentityKeys({ members, selfId });
+      await this.verifyAndRecordIdentityKeys(session, message.roomId, members, selfId);
 
       const result = await session.decrypt(
         message,
@@ -103,6 +117,13 @@ export class ChatCryptoService {
         });
         return result.text;
       }
+      if (result.kind === 'key-conflict') {
+        this.keyConflictsByRoom.update((map) => {
+          const current = new Set(map[result.roomId] ?? []);
+          current.add(result.senderId);
+          return { ...map, [result.roomId]: [...current] };
+        });
+      }
       return null;
     });
   }
@@ -119,23 +140,25 @@ export class ChatCryptoService {
         this.preparedEpochs.delete(key);
       }
     }
+    this.pendingTrustMembers.delete(roomId);
     await this.session?.deleteRoomKeys(roomId);
   }
 
   /**
-   * Encrypts a message for `room` using the per-message HKDF ratchet. Refuses to prepare a new
-   * epoch until every member in `room.memberIds` has published both X25519 and Ed25519 public keys,
-   * so no member is ever locked out of decrypting the epoch.
+   * Encrypts a message for `room` using the per-message HKDF ratchet. Blocks when any member has
+   * not published identity keys yet, when a member's pinned key changed (S5), or on own-key
+   * mismatch (F-10).
    */
   async encryptForRoom(
     room: RoomSummary,
     selfId: number,
     text: string,
+    existingIdempotencyKey?: string,
   ): Promise<MessageSendPayload> {
     const session = await this.ensureSession(selfId);
     await this.prepareRoomEpoch(room, selfId);
 
-    const idempotencyKey = crypto.randomUUID();
+    const idempotencyKey = existingIdempotencyKey ?? crypto.randomUUID();
     const encrypted = await session.encrypt({
       idempotencyKey,
       keyEpoch: room.keyEpoch,
@@ -194,7 +217,7 @@ export class ChatCryptoService {
 
   /**
    * Prepares and uploads this user's sender-key envelopes for `room`'s current epoch once every
-   * member has published their identity + signing public keys.
+   * member has published their identity + signing public keys and passed TOFU verification.
    */
   async prepareRoomEpoch(room: RoomSummary, selfId: number): Promise<void> {
     const session = await this.ensureSession(selfId);
@@ -217,13 +240,20 @@ export class ChatCryptoService {
     }
 
     const members = await this.loadEpochMembers(room.id);
+    const verification = await this.verifyAndRecordIdentityKeys(session, room.id, members, selfId);
+    if (verification.ownKeyMismatch) {
+      throw new OwnIdentityKeyMismatchError();
+    }
+    if (verification.changed.length > 0) {
+      throw new IdentityKeyChangedError(verification.changed);
+    }
+
     const readyIds = new Set(members.map((m) => m.userId));
     const allReady = room.memberIds.every((id) => readyIds.has(id));
     if (!allReady) {
       throw new RoomKeysNotReadyError();
     }
 
-    await session.trustIdentityKeys({ members, selfId });
     const envelopes = await session.prepareEpoch({
       keyEpoch: room.keyEpoch,
       members,
@@ -250,18 +280,49 @@ export class ChatCryptoService {
     this.preparedEpochs.add(epochKey);
   }
 
+  /** Drops stale epoch caches and local chain keys below `activeEpoch` after `room.rotated`. */
+  async pruneOldEpochs(roomId: string, activeEpoch: number): Promise<void> {
+    for (const key of this.envelopesCache.keys()) {
+      if (key.startsWith(`${roomId}:`) && Number(key.split(':')[1]) < activeEpoch) {
+        this.envelopesCache.delete(key);
+      }
+    }
+    for (const key of this.preparedEpochs) {
+      if (key.startsWith(`${roomId}:`) && Number(key.split(':')[1]) < activeEpoch) {
+        this.preparedEpochs.delete(key);
+      }
+    }
+    await this.session?.pruneEpochKeys(roomId, activeEpoch);
+  }
+
   reset(): void {
     this.session = null;
     this.sessionPromise = null;
     this.activeUserId = null;
     this.envelopesCache.clear();
     this.pendingEnvelopeUploads.clear();
+    this.pendingTrustMembers.clear();
     this.plaintextById.clear();
     this.plaintextByIdempotency.clear();
     this.preparedEpochs.clear();
     this.plaintextDb?.close();
     this.plaintextDb = null;
+    this.changedMembersByRoom.set({});
+    this.ownKeyMismatchRooms.set({});
+    this.keyConflictsByRoom.set({});
     this.identityReady.set(false);
+  }
+
+  /** Explicitly re-pins the changed member keys that triggered the TOFU warning for `roomId`. */
+  async trustChangedKeys(roomId: string, selfId: number): Promise<void> {
+    const members = this.pendingTrustMembers.get(roomId);
+    if (!members || members.length === 0) {
+      return;
+    }
+    const session = await this.ensureSession(selfId);
+    await session.trustIdentityKeys({ members, selfId });
+    this.pendingTrustMembers.delete(roomId);
+    this.changedMembersByRoom.update((map) => omitKey(map, roomId));
   }
 
   private async enqueueDecrypt<T>(work: () => Promise<T>): Promise<T> {
@@ -296,7 +357,6 @@ export class ChatCryptoService {
     if (hit) {
       return hit;
     }
-    // Always refetch on miss so newly uploaded envelopes are discovered immediately.
     const fresh = await this.api.listSenderKeys(roomId, keyEpoch);
     if (fresh.length > 0) {
       this.envelopesCache.set(key, fresh);
@@ -360,9 +420,38 @@ export class ChatCryptoService {
       // Non-fatal: plaintext stays in memory for this session.
     }
   }
+
+  private async verifyAndRecordIdentityKeys(
+    session: SenderKeySession,
+    roomId: string,
+    members: readonly EpochMember[],
+    selfId: number,
+  ): Promise<{ readonly changed: readonly number[]; readonly ownKeyMismatch: boolean }> {
+    const verification = await session.verifyIdentityKeys({ members, selfId });
+    if (verification.ownKeyMismatch) {
+      this.ownKeyMismatchRooms.update((map) => ({ ...map, [roomId]: true }));
+    } else if (this.ownKeyMismatchRooms()[roomId]) {
+      this.ownKeyMismatchRooms.update((map) => omitKey(map, roomId));
+    }
+    if (verification.changed.length > 0) {
+      this.pendingTrustMembers.set(
+        roomId,
+        members.filter((m) => verification.changed.includes(m.userId)),
+      );
+      this.changedMembersByRoom.update((map) => ({ ...map, [roomId]: verification.changed }));
+    } else if (this.changedMembersByRoom()[roomId]) {
+      this.pendingTrustMembers.delete(roomId);
+      this.changedMembersByRoom.update((map) => omitKey(map, roomId));
+    }
+    return verification;
+  }
 }
 
-export { RoomKeysNotReadyError } from './chat-crypto.errors';
+export {
+  IdentityKeyChangedError,
+  OwnIdentityKeyMismatchError,
+  RoomKeysNotReadyError,
+} from './chat-crypto.errors';
 
 function isStoredPlaintext(value: unknown): value is StoredPlaintext {
   return (
@@ -377,6 +466,13 @@ function isStoredPlaintext(value: unknown): value is StoredPlaintext {
     'text' in value &&
     typeof value.text === 'string'
   );
+}
+
+function omitKey<T>(
+  record: Readonly<Record<string, T>>,
+  keyToRemove: string,
+): Readonly<Record<string, T>> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => key !== keyToRemove));
 }
 
 async function openPlaintextDb(userId: number): Promise<IDBDatabase> {
