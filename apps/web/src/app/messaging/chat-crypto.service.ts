@@ -107,6 +107,21 @@ export class ChatCryptoService {
     });
   }
 
+  /** Removes local ratchet keys for a room after leaving it. */
+  async deleteRoomKeys(roomId: string): Promise<void> {
+    for (const key of this.envelopesCache.keys()) {
+      if (key.startsWith(`${roomId}:`)) {
+        this.envelopesCache.delete(key);
+      }
+    }
+    for (const key of this.preparedEpochs) {
+      if (key.startsWith(`${roomId}:`)) {
+        this.preparedEpochs.delete(key);
+      }
+    }
+    await this.session?.deleteRoomKeys(roomId);
+  }
+
   /**
    * Encrypts a message for `room` using the per-message HKDF ratchet. Refuses to prepare a new
    * epoch until every member in `room.memberIds` has published both X25519 and Ed25519 public keys,

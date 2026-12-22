@@ -373,9 +373,14 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                     </button>
                   </form>
 
-                  <div class="border-field-line mt-4 border-t pt-4">
+                  <div class="border-field-line mt-4 grid gap-2 border-t pt-4">
+                    @if (leaveRoomError()) {
+                      <p class="text-danger text-xs font-medium" role="alert">
+                        {{ leaveRoomError() }}
+                      </p>
+                    }
                     <button
-                      class="border-danger/55 text-danger hover:bg-danger/15 min-h-11 cursor-pointer rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors"
+                      class="border-danger/55 text-danger hover:bg-danger/15 min-h-11 cursor-pointer justify-self-start rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors"
                       type="button"
                       [disabled]="leaveRoomMutation.isPending()"
                       (click)="onLeaveRoom(room.id)"
@@ -649,9 +654,11 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected readonly decryptedById = signal<Readonly<Record<string, string>>>({});
 
+  protected readonly leaveRoomError = signal('');
   protected readonly leaveRoomMutation = injectMutation(() => ({
     mutationFn: async (roomId: string) => this.api.leaveRoom(roomId),
-    onSuccess: async () => {
+    onSuccess: async (_room: RoomSummary, roomId: string) => {
+      await this.crypto.deleteRoomKeys(roomId).catch(() => null);
       this.selectedRoomId.set(null);
       this.showRoomsMobile.set(true);
       await this.queryClient.invalidateQueries({ queryKey: ['rooms'] });
@@ -939,7 +946,10 @@ export class ChatPage implements OnDestroy, OnInit {
   }
 
   protected onLeaveRoom(roomId: string): void {
-    void this.leaveRoomMutation.mutateAsync(roomId);
+    this.leaveRoomError.set('');
+    void this.leaveRoomMutation.mutateAsync(roomId).catch((error: unknown) => {
+      this.leaveRoomError.set(formatLeaveRoomError(error, this.isSpanish()));
+    });
   }
 
   protected onRoomDrop(event: CdkDragDrop<RoomSummary[]>): void {
@@ -970,6 +980,8 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected selectRoom(roomId: string): void {
     this.notice.set('');
+    this.leaveRoomError.set('');
+    this.addMemberError.set('');
     this.selectedRoomId.set(roomId);
     this.showRoomsMobile.set(false);
     this.socket.subscribeRoom(roomId);
@@ -1043,4 +1055,32 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     this.liveMessages.update((list) => [...list, incoming]);
   }
+}
+
+function extractApiErrorMessage(error: unknown): null | string {
+  if (typeof error === 'object' && error !== null && 'error' in error) {
+    const inner = error.error;
+    if (
+      typeof inner === 'object' &&
+      inner !== null &&
+      'message' in inner &&
+      typeof inner.message === 'string'
+    ) {
+      return inner.message;
+    }
+  }
+  return null;
+}
+
+function formatLeaveRoomError(error: unknown, isSpanish: boolean): string {
+  const rawMessage = extractApiErrorMessage(error);
+  if (rawMessage === 'A room needs at least 2 members') {
+    return isSpanish
+      ? 'Una sala necesita al menos 2 miembros.'
+      : 'A room needs at least 2 members.';
+  }
+  if (rawMessage) {
+    return rawMessage;
+  }
+  return isSpanish ? 'No se pudo salir de la sala.' : 'Could not leave the room.';
 }
