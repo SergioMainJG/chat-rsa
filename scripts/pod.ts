@@ -43,6 +43,7 @@ async function startApp(): Promise<void> {
   await $`podman build -t ${IMAGES.app} -f ${ROOT}Containerfile ${ROOT}`;
   await $`podman run -d --replace --pod ${POD} --name ${POD}-app \
     -e PORT=3000 \
+    -e LOG_FORMAT=pretty \
     -e DATABASE_URL=postgres://chat:chat@localhost:5432/chat \
     -e VALKEY_URL=redis://localhost:6379 \
     -e JWT_SECRET=${LOCAL_DEV_JWT_SECRET} \

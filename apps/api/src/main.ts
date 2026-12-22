@@ -1,6 +1,5 @@
 import type { Server } from 'node:http';
 
-import { ConsoleLogger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 
@@ -8,21 +7,22 @@ import type { Env } from './config/env.config.js';
 
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { configureApp } from './app.setup.js';
+import { formatStartupBanner, PrettyLogger } from './common/logger/pretty-logger.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
+const logFormat = process.env['LOG_FORMAT'];
+const useJsonLogs = logFormat === 'json' || (isProduction && logFormat !== 'pretty');
+
+const logger = new PrettyLogger({
+  json: useJsonLogs,
+  ...(isProduction ? { logLevels: ['log', 'warn', 'error', 'fatal'] } : {}),
+});
 
 const app = configureApp(
   await NestFactory.create(AppModule, {
     forceCloseConnections: true,
     instrument: ObserveInstrument,
-    ...(isProduction
-      ? {
-          logger: new ConsoleLogger({
-            json: true,
-            logLevels: ['log', 'warn', 'error', 'fatal'],
-          }),
-        }
-      : {}),
+    logger,
   }),
 );
 
@@ -33,8 +33,19 @@ if (isHttpServer(httpServer)) {
   httpServer.headersTimeout = 66_000;
 }
 
-const port = app.get(ConfigService<Env, true>).get('PORT', { infer: true });
+const config = app.get(ConfigService<Env, true>);
+const port = config.get('PORT', { infer: true });
 await app.listen(port, '0.0.0.0');
+
+if (!useJsonLogs) {
+  process.stdout.write(
+    formatStartupBanner({
+      env: config.get('NODE_ENV', { infer: true }),
+      nodeVersion: process.version,
+      port,
+    }),
+  );
+}
 
 // Exit cleanly with code 0 after NestJS shutdown hooks close HTTP, Socket.IO, Drizzle, and Valkey.
 let shuttingDown = false;
