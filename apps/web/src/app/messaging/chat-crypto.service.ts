@@ -20,10 +20,12 @@ import {
 import { type EpochMember, SenderKeySession } from './crypto/messaging.crypto.session';
 import { MessagingApiService } from './messaging-api.service';
 
-type StoredPlaintext = {
+export type StoredPlaintextRecord = {
+  readonly createdAt?: string;
   readonly id: string;
   readonly idempotencyKey: string;
   readonly roomId: string;
+  readonly senderId?: number;
   readonly text: string;
 };
 
@@ -60,6 +62,7 @@ export class ChatCryptoService {
   private readonly plaintextById = new Map<string, string>();
   private readonly plaintextByIdempotency = new Map<string, string>();
   private plaintextDb: IDBDatabase | null = null;
+  private readonly plaintextRecords = new Map<string, StoredPlaintextRecord>();
   private readonly preparedEpochs = new Set<string>();
   private session: null | SenderKeySession = null;
   private sessionPromise: null | Promise<SenderKeySession> = null;
@@ -77,12 +80,16 @@ export class ChatCryptoService {
     const cachedByKey = this.plaintextByIdempotency.get(message.idempotencyKey);
     if (cachedByKey !== undefined) {
       this.plaintextById.set(message.id, cachedByKey);
-      void this.persistPlaintext({
+      const record: StoredPlaintextRecord = {
+        createdAt: message.createdAt,
         id: message.id,
         idempotencyKey: message.idempotencyKey,
         roomId: message.roomId,
+        senderId: message.senderId,
         text: cachedByKey,
-      });
+      };
+      this.plaintextRecords.set(message.id, record);
+      void this.persistPlaintext(record);
       return cachedByKey;
     }
 
@@ -109,12 +116,16 @@ export class ChatCryptoService {
       if (result.kind === 'ok') {
         this.plaintextById.set(message.id, result.text);
         this.plaintextByIdempotency.set(message.idempotencyKey, result.text);
-        await this.persistPlaintext({
+        const record: StoredPlaintextRecord = {
+          createdAt: message.createdAt,
           id: message.id,
           idempotencyKey: message.idempotencyKey,
           roomId: message.roomId,
+          senderId: message.senderId,
           text: result.text,
-        });
+        };
+        this.plaintextRecords.set(message.id, record);
+        await this.persistPlaintext(record);
         return result.text;
       }
       if (result.kind === 'key-conflict') {
@@ -304,6 +315,7 @@ export class ChatCryptoService {
     this.pendingTrustMembers.clear();
     this.plaintextById.clear();
     this.plaintextByIdempotency.clear();
+    this.plaintextRecords.clear();
     this.preparedEpochs.clear();
     this.plaintextDb?.close();
     this.plaintextDb = null;
@@ -311,6 +323,21 @@ export class ChatCryptoService {
     this.ownKeyMismatchRooms.set({});
     this.keyConflictsByRoom.set({});
     this.identityReady.set(false);
+  }
+
+  /** Searches decrypted messages stored locally across all rooms on this device. */
+  searchLocalPlaintexts(term: string): StoredPlaintextRecord[] {
+    const needle = term.trim().toLowerCase();
+    if (!needle) {
+      return [];
+    }
+    const matches: StoredPlaintextRecord[] = [];
+    for (const record of this.plaintextRecords.values()) {
+      if (record.text.toLowerCase().includes(needle)) {
+        matches.push(record);
+      }
+    }
+    return matches.toSorted((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
   /** Explicitly re-pins the changed member keys that triggered the TOFU warning for `roomId`. */
@@ -391,6 +418,7 @@ export class ChatCryptoService {
       const rows = await readAllPlaintexts(db);
       for (const row of rows) {
         this.plaintextById.set(row.id, row.text);
+        this.plaintextRecords.set(row.id, row);
         if (row.idempotencyKey) {
           this.plaintextByIdempotency.set(row.idempotencyKey, row.text);
         }
@@ -400,7 +428,7 @@ export class ChatCryptoService {
     }
   }
 
-  private async persistPlaintext(entry: StoredPlaintext): Promise<void> {
+  private async persistPlaintext(entry: StoredPlaintextRecord): Promise<void> {
     const db = this.plaintextDb;
     if (!db) {
       return;
@@ -453,7 +481,7 @@ export {
   RoomKeysNotReadyError,
 } from './chat-crypto.errors';
 
-function isStoredPlaintext(value: unknown): value is StoredPlaintext {
+function isStoredPlaintext(value: unknown): value is StoredPlaintextRecord {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -493,7 +521,7 @@ async function openPlaintextDb(userId: number): Promise<IDBDatabase> {
   });
 }
 
-async function readAllPlaintexts(db: IDBDatabase): Promise<StoredPlaintext[]> {
+async function readAllPlaintexts(db: IDBDatabase): Promise<StoredPlaintextRecord[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(PLAINTEXT_STORE_NAME, 'readonly');
     const request = tx.objectStore(PLAINTEXT_STORE_NAME).getAll();

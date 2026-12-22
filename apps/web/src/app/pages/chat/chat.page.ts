@@ -13,7 +13,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { form, FormField, required, submit } from '@angular/forms/signals';
+import { form, FormField, maxLength, required, submit } from '@angular/forms/signals';
 import { Router, RouterLink } from '@angular/router';
 import { injectDebouncer } from '@tanstack/angular-pacer';
 import { injectMutation, injectQuery, QueryClient } from '@tanstack/angular-query';
@@ -117,6 +117,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
         >
           <div class="flex items-center justify-between gap-3 px-2">
             <h2
+              #roomsTitle
               class="text-ink text-lg font-semibold tracking-tight"
               id="rooms-title"
               i18n="@@chat.roomsHeading"
@@ -128,7 +129,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
               <button
                 class="border-field-line text-ink inline-flex min-h-11 items-center rounded-full border px-3 text-sm font-semibold lg:hidden"
                 type="button"
-                (click)="showRoomsMobile.set(false)"
+                (click)="toggleRoomsMobile(false)"
               >
                 <span i18n="@@chat.backToRoom">Volver a la sala</span>
               </button>
@@ -159,6 +160,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                     [class.text-ink-subtle]="selectedRoomId() !== room.id"
                   >
                     {{ room.memberIds.length }}
+                    <span class="sr-only" i18n="@@chat.membersCountSr">miembros</span>
                   </span>
                 </button>
               </li>
@@ -269,11 +271,23 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                   i18n-aria-label="@@chat.searchResultsAria"
                 >
                   @for (match of searchMatches(); track match.id) {
-                    <li class="border-field-line bg-field-deep rounded-xl border px-3 py-2 text-xs">
-                      <p class="text-ink-subtle">
-                        {{ match.senderName }} · {{ match.formattedTime }}
-                      </p>
-                      <p class="text-ink mt-0.5 break-words">{{ match.text }}</p>
+                    <li>
+                      <button
+                        class="border-field-line bg-field-deep hover:border-ink-subtle grid min-h-11 w-full cursor-pointer gap-0.5 rounded-xl border px-3 py-2 text-start text-xs transition-colors"
+                        type="button"
+                        (click)="selectRoom(match.roomId)"
+                      >
+                        <span class="text-ink-subtle">
+                          {{ match.roomName }}
+                          @if (match.senderName) {
+                            · {{ match.senderName }}
+                          }
+                          @if (match.formattedTime) {
+                            · {{ match.formattedTime }}
+                          }
+                        </span>
+                        <span class="text-ink break-words">{{ match.text }}</span>
+                      </button>
                     </li>
                   }
                 </ol>
@@ -306,13 +320,18 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                 class="border-field-line text-ink inline-flex min-h-11 items-center rounded-full border px-3 text-sm font-semibold lg:hidden"
                 type="button"
                 [attr.aria-expanded]="showRoomsMobile()"
-                (click)="showRoomsMobile.set(true)"
+                (click)="toggleRoomsMobile(true)"
               >
                 <span i18n="@@chat.roomsHeading">Salas</span>
               </button>
 
               <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-                <h2 class="text-ink truncate text-xl font-semibold tracking-tight">
+                <h2
+                  #roomNameHeading
+                  class="text-ink truncate text-xl font-semibold tracking-tight"
+                  data-room-name
+                  tabindex="-1"
+                >
                   {{ room.name }}
                 </h2>
                 <p
@@ -341,6 +360,11 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                       [class.border-ok]="isMemberOnline(room.id, member.id)"
                     ></span>
                     <span>{{ member.name }}</span>
+                    @if (isMemberOnline(room.id, member.id)) {
+                      <span class="sr-only" i18n="@@chat.memberOnlineSr">(en línea)</span>
+                    } @else {
+                      <span class="sr-only" i18n="@@chat.memberOfflineSr">(desconectado)</span>
+                    }
                   </li>
                 }
               </ul>
@@ -745,6 +769,7 @@ export class ChatPage implements OnDestroy, OnInit {
   protected readonly composeModel = signal({ text: '' });
   protected readonly composeForm = form(this.composeModel, (path) => {
     required(path.text);
+    maxLength(path.text, 4000);
   });
   private readonly locale = inject(LOCALE_ID);
   protected readonly isSpanish = computed(() => this.locale.toLowerCase().startsWith('es'));
@@ -911,33 +936,28 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected readonly otherLocaleLabel = computed(() => (this.isSpanish() ? 'English' : 'Español'));
 
-  protected readonly scrollContainer = viewChild<ElementRef<HTMLDivElement>>('scrollContainer');
+  protected readonly roomNameHeading = viewChild<ElementRef<HTMLHeadingElement>>('roomNameHeading');
 
+  protected readonly roomsTitle = viewChild<ElementRef<HTMLHeadingElement>>('roomsTitle');
+  protected readonly scrollContainer = viewChild<ElementRef<HTMLDivElement>>('scrollContainer');
   protected readonly searchInput = signal('');
   protected readonly searchMatches = computed(() => {
     const term = this.debouncedSearch();
     if (!term) {
       return [];
     }
-    const decrypted = this.decryptedById();
-    const matches: Array<{
-      formattedTime: string;
-      id: string;
-      senderName: string;
-      text: string;
-    }> = [];
-    for (const msg of this.messages()) {
-      const text = decrypted[msg.id];
-      if (typeof text === 'string' && text.toLowerCase().includes(term)) {
-        matches.push({
-          formattedTime: this.formatTime(msg.createdAt),
-          id: msg.id,
-          senderName: this.senderName(msg.senderId),
-          text,
-        });
-      }
-    }
-    return matches;
+    // Subscribe to decryptedById so results refresh as messages decrypt.
+    this.decryptedById();
+    const roomNameById = new Map(this.orderedRooms().map((r) => [r.id, r.name]));
+    const localHits = this.crypto.searchLocalPlaintexts(term);
+    return localHits.map((record) => ({
+      formattedTime: record.createdAt ? this.formatTime(record.createdAt) : '',
+      id: record.id,
+      roomId: record.roomId,
+      roomName: roomNameById.get(record.roomId) ?? '',
+      senderName: record.senderId === undefined ? '' : this.senderName(record.senderId),
+      text: record.text,
+    }));
   });
   protected readonly securityNoticeText = computed(() => {
     const roomId = this.selectedRoomId();
@@ -985,10 +1005,10 @@ export class ChatPage implements OnDestroy, OnInit {
   }));
   private readonly api = inject(MessagingApiService);
   private readonly decryptRetryTick = signal(0);
-
+  private hashRestored = false;
   private readonly lastReceiptSentByRoom = new Map<string, string>();
-
   private readonly queryClient = inject(QueryClient);
+
   private readonly router = inject(Router);
   private readonly searchDebouncer = injectDebouncer(
     (value: string) => {
@@ -1002,7 +1022,6 @@ export class ChatPage implements OnDestroy, OnInit {
     },
     { wait: 1800 },
   );
-
   constructor() {
     effect(() => {
       const incoming = this.socket.latestMessage();
@@ -1056,14 +1075,29 @@ export class ChatPage implements OnDestroy, OnInit {
       }
       void this.decryptVisible(list, user.id);
       this.emitReceiptsIfNeeded(list, user.id);
+      this.scrollToBottomIfNear();
+    });
+
+    effect(() => {
+      const rooms = this.orderedRooms();
+      if (this.hashRestored || rooms.length === 0) {
+        return;
+      }
+      this.hashRestored = true;
+      const hashRoomId = readRoomIdFromHash();
+      if (hashRoomId && rooms.some((r) => r.id === hashRoomId)) {
+        this.selectRoom(hashRoomId);
+      }
     });
   }
 
   ngOnDestroy(): void {
+    window.removeEventListener('pageshow', this.onPageShow);
     this.socket.disconnect();
   }
 
   ngOnInit(): void {
+    window.addEventListener('pageshow', this.onPageShow);
     void this.bootstrap();
   }
 
@@ -1287,7 +1321,9 @@ export class ChatPage implements OnDestroy, OnInit {
     this.olderPageState.set({ loaded: false, nextBefore: null });
     this.selectedRoomId.set(roomId);
     this.showRoomsMobile.set(false);
+    writeRoomIdToHash(roomId);
     this.socket.subscribeRoom(roomId);
+    this.scrollToBottom(true);
 
     const user = this.auth.currentUser();
     const room = this.orderedRooms().find((r) => r.id === roomId);
@@ -1298,6 +1334,16 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected senderName(senderId: number): string {
     return this.memberNameById().get(senderId) ?? `#${senderId}`;
+  }
+
+  protected toggleRoomsMobile(show: boolean): void {
+    this.showRoomsMobile.set(show);
+    requestAnimationFrame(() => {
+      const target = show
+        ? this.roomsTitle()?.nativeElement
+        : this.roomNameHeading()?.nativeElement;
+      target?.focus();
+    });
   }
 
   private async bootstrap(): Promise<void> {
@@ -1472,6 +1518,17 @@ export class ChatPage implements OnDestroy, OnInit {
     }
   }
 
+  private readonly onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      void this.auth.refresh().then((user) => {
+        if (!user) {
+          void this.router.navigateByUrl('/sign-in', { replaceUrl: true });
+        }
+        return user;
+      });
+    }
+  };
+
   private async retryOutboxEntryAsync(
     room: RoomSummary,
     selfId: number,
@@ -1479,6 +1536,22 @@ export class ChatPage implements OnDestroy, OnInit {
   ): Promise<void> {
     await this.outbox.clearPayload(entry.idempotencyKey);
     await this.flushOutboxEntry(room, selfId, { ...entry, payload: undefined, status: 'pending' });
+  }
+
+  private scrollToBottom(force = false): void {
+    requestAnimationFrame(() => {
+      const scroller = this.scrollContainer()?.nativeElement;
+      if (!scroller) {
+        return;
+      }
+      if (force || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    });
+  }
+
+  private scrollToBottomIfNear(): void {
+    this.scrollToBottom(false);
   }
 }
 
@@ -1508,4 +1581,20 @@ function formatLeaveRoomError(error: unknown, isSpanish: boolean): string {
     return rawMessage;
   }
   return isSpanish ? 'No se pudo salir de la sala.' : 'Could not leave the room.';
+}
+
+function readRoomIdFromHash(): null | string {
+  const { hash } = window.location;
+  if (!hash.startsWith('#room=')) {
+    return null;
+  }
+  const value = decodeURIComponent(hash.slice('#room='.length)).trim();
+  return value.length > 0 ? value : null;
+}
+
+function writeRoomIdToHash(roomId: string): void {
+  const nextHash = `#room=${encodeURIComponent(roomId)}`;
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, '', nextHash);
+  }
 }
