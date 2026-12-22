@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
-// Manages the local Podman pod. Containers run from upstream images; no Containerfile is used.
+// Manages the local Podman pod: Postgres + Valkey from upstream images, and the NestJS + Angular
+// monolith built from `Containerfile` (Node 26).
 import { $ } from 'bun';
 
 const POD = 'chat-rsa';
 const ROOT = new URL('..', import.meta.url).pathname;
 
 const IMAGES = {
-  app: 'docker.io/oven/bun:canary',
+  app: `${POD}:local`,
   cache: 'docker.io/valkey/valkey:9.2-alpine',
   database: 'docker.io/library/postgres:18-alpine',
 } as const;
@@ -35,14 +36,18 @@ async function podExists(): Promise<boolean> {
  */
 const APP_ORIGINS =
   Bun.env.APP_ORIGINS ?? `http://localhost:${HOST_PORTS.app},http://127.0.0.1:${HOST_PORTS.app}`;
+const LOCAL_DEV_JWT_SECRET =
+  Bun.env.JWT_SECRET ?? 'local-pod-only-jwt-secret-at-least-32-characters-long';
 
 async function startApp(): Promise<void> {
+  await $`podman build -t ${IMAGES.app} -f ${ROOT}Containerfile ${ROOT}`;
   await $`podman run -d --replace --pod ${POD} --name ${POD}-app \
-    -v ${ROOT}:/app -w /app \
+    -e PORT=3000 \
     -e DATABASE_URL=postgres://chat:chat@localhost:5432/chat \
     -e VALKEY_URL=redis://localhost:6379 \
+    -e JWT_SECRET=${LOCAL_DEV_JWT_SECRET} \
     -e APP_ORIGINS=${APP_ORIGINS} \
-    ${IMAGES.app} sh -c "bun install --frozen-lockfile && bun run dev"`;
+    ${IMAGES.app}`;
 }
 
 async function startInfra(): Promise<void> {
