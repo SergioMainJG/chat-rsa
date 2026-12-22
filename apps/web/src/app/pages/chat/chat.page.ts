@@ -1459,7 +1459,7 @@ export class ChatPage implements OnDestroy, OnInit {
   }
 
   private async handleIncomingMessage(incoming: MessageView): Promise<void> {
-    const cached = this.crypto.getCachedPlaintext(incoming.id, incoming.idempotencyKey);
+    const cached = this.crypto.getCachedPlaintext(incoming);
     if (cached !== null) {
       this.decryptedById.update((prev) => ({ ...prev, [incoming.id]: cached }));
       this.liveMessages.update((list) => [...list, incoming]);
