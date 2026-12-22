@@ -64,6 +64,8 @@ class InMemoryUsersRepository implements UsersRepository {
   }
 }
 
+/** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
+const ORIGIN = 'http://localhost:3000';
 const STRONG_PASSWORD = 'C0rrect-H0rse-Battery-Staple!99';
 
 function b64(bytes: number): string {
@@ -132,6 +134,7 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
     await request(app.getHttpServer())
       .put('/api/keys/identity')
       .set('Cookie', aliceCookie)
+      .set('Origin', ORIGIN)
       .send({ publicKey: b64(32), signingPublicKey: b64(32) })
       .expect(200);
 
@@ -139,6 +142,7 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
     const roomRes = await request(app.getHttpServer())
       .post('/api/rooms')
       .set('Cookie', aliceCookie)
+      .set('Origin', ORIGIN)
       .send({ memberIds: [bobId], name: 'General' })
       .expect(201);
     const roomId: string = roomRes.body.id;
@@ -148,6 +152,7 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/rooms/${roomId}/sender-keys`)
       .set('Cookie', aliceCookie)
+      .set('Origin', ORIGIN)
       .send({
         envelopes: [
           {
@@ -283,6 +288,7 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
       await request(app.getHttpServer())
         .post(`/api/rooms/${roomId}/messages`)
         .set('Cookie', aliceCookie)
+        .set('Origin', ORIGIN)
         .set('Idempotency-Key', restIdempotency)
         .send({
           authTag: b64(16),
@@ -320,7 +326,11 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
       const bobDisconnectPromise = new Promise<string>((resolve) => {
         bobSocket.once('disconnect', resolve);
       });
-      await request(app.getHttpServer()).post('/api/auth/sign-out').set('Cookie', bobCookie).expect(204);
+      await request(app.getHttpServer())
+        .post('/api/auth/sign-out')
+        .set('Cookie', bobCookie)
+        .set('Origin', ORIGIN)
+        .expect(204);
       const [revokedErr, disconnectReason] = await Promise.all([revokedErrPromise, bobDisconnectPromise]);
       expect(revokedErr.code).toBe('auth_failed');
       expect(disconnectReason).toBeTruthy();

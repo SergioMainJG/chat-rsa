@@ -10,6 +10,9 @@ import type { UserRow } from '../src/database/schema.js';
 import { configureApp } from '../src/app.setup.js';
 import { type CreateUserInput, USERS_REPOSITORY, type UsersRepository } from '../src/auth/users.repository.js';
 
+/** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
+const ORIGIN = 'http://localhost:3000';
+
 class InMemoryUsersRepository implements UsersRepository {
   private nextId = 1;
   private readonly rows = new Map<number, UserRow>();
@@ -165,12 +168,14 @@ describe('Auth lifecycle (e2e)', () => {
     const refreshed = await request(app.getHttpServer())
       .post('/api/auth/refresh')
       .set('Cookie', cookieHeader)
+      .set('Origin', ORIGIN)
       .expect(200);
     expect(refreshed.body).toEqual({ user: { id: 1, name: 'alice' } });
 
     const signedOut = await request(app.getHttpServer())
       .post('/api/auth/sign-out')
       .set('Cookie', cookieHeader)
+      .set('Origin', ORIGIN)
       .expect(204);
     const cleared = getSetCookies(signedOut.headers);
     expect(cleared.length).toBeGreaterThanOrEqual(2);

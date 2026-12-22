@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 
 import { ConfigService } from '@nestjs/config';
 
+import { createRequestGuard } from './common/http/request-guard.middleware.js';
 import { requestContextMiddleware } from './common/request-context/request-context.js';
 import { type Env, parseTrustedOrigins } from './config/env.config.js';
 import { UNPREFIXED_PAGE_ROUTES } from './i18n/locale-redirect.controller.js';
@@ -26,16 +27,21 @@ export function configureApp<T extends INestApplication>(app: T): T {
   app.useSecurityHeaders({
     contentSecurityPolicy: {
       directives: {
+        // Legacy was 'none'. The Angular build has `<base href="/es/">` (or `/en/`), and a base
+        // element is only honoured when base-uri allows its URL: under 'none' every page logs a CSP
+        // violation and relative URLs resolve against the page path instead. 'self' still refuses a
+        // foreign base.
         'base-uri': ["'self'"],
         'connect-src': ["'self'"],
         'default-src': ["'self'"],
-        'font-src': ["'self'", 'data:'],
+        // No font-src: the build has no @font-face, so default-src 'self' applies (legacy).
         'form-action': ["'self'"],
         'frame-ancestors': ["'none'"],
         'img-src': ["'self'", 'data:'],
         'object-src': ["'none'"],
         'script-src': ["'self'"],
         'script-src-attr': ["'none'"],
+        // 'unsafe-inline' stays until the owner decides (T8: @angular/cdk drag-drop injects a <style>).
         'style-src': ["'self'", "'unsafe-inline'"],
         ...(isProduction ? { 'upgrade-insecure-requests': true } : {}),
       },
@@ -43,18 +49,18 @@ export function configureApp<T extends INestApplication>(app: T): T {
     },
     crossOriginOpenerPolicy: { policy: 'same-origin' },
     referrerPolicy: { policy: 'no-referrer' },
+    // Legacy value: no includeSubDomains, so other hosts of the domain are not forced onto HTTPS.
     strictTransportSecurity: { includeSubDomains: false, maxAge: 31_536_000 },
     xFrameOptions: { action: 'deny' },
   });
 
-  app.enableCsrfProtection(trustedOrigins.length > 0 ? { trustedOrigins } : undefined);
-  app.enableCors({
-    credentials: true,
-    origin: trustedOrigins.length > 0 ? trustedOrigins : false,
-  });
+  app.enableCors({ credentials: true, origin: trustedOrigins });
 
   app.use(permissionsPolicyMiddleware);
   app.use(requestContextMiddleware);
+  // CSRF (legacy origin check) and JSON-only bodies, ahead of the routes and of Nest's parsers. It
+  // replaces `enableCsrfProtection()`, which also admitted an Origin equal to the Host header.
+  app.use(createRequestGuard(trustedOrigins));
 
   app.setGlobalPrefix(API_PREFIX, { exclude: UNPREFIXED_PAGE_ROUTES });
   app.enableShutdownHooks();

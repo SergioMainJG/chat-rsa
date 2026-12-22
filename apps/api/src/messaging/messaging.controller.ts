@@ -149,7 +149,8 @@ export class MessagingController {
 
   @Can.Anyone()
   @HttpCode(HttpStatus.CREATED)
-  @Idempotent()
+  // Keys are per user (S9 B6): another user's `Idempotency-Key` never replays or blocks this one.
+  @Idempotent({ scope: { http: idempotencyScopeOf } })
   @Post('rooms/:roomId/messages')
   async sendMessageRest(
     @CurrentUser() user: PublicUser,
@@ -171,8 +172,18 @@ export class MessagingController {
   }
 }
 
+/** The signed-in user's id: `@nestjs/authentication` sets `req.user` before interceptors run. */
 function assertNoQueryParams(req: Request): void {
   if (Object.keys(req.query).length > 0) {
     throw new BadRequestException('Unknown field');
   }
+}
+
+function idempotencyScopeOf(req: Request): string {
+  const user: unknown = Reflect.get(req, 'user');
+  if (typeof user === 'object' && user !== null && 'id' in user && typeof user.id === 'number') {
+    return `user:${String(user.id)}`;
+  }
+  // Every route here requires a user, so this never runs; refuse rather than share a namespace.
+  throw new Error('Idempotent route reached without an authenticated user');
 }

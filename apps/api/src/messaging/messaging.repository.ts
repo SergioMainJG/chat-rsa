@@ -39,6 +39,9 @@ import {
 
 export const MESSAGING_REPOSITORY = Symbol('MESSAGING_REPOSITORY');
 
+const STALE_EPOCH = 'Room key epoch is stale';
+const NOT_A_MEMBER = 'You are not a member of this room';
+
 export type MessagingRepository = {
   addMember: (actorId: number, roomId: string, userId: number) => Promise<RoomSummary>;
   createRoom: (
@@ -352,6 +355,13 @@ export class DrizzleMessagingRepository implements MessagingRepository {
     }));
   }
 
+  /**
+   * Inserts the message and its outbox entry in one transaction. Races resolved by PostgreSQL map
+   * like the legacy repository (S9 B7): a concurrent send of the same idempotency key answers the
+   * stored original as `duplicate` (the insert skips the conflict and the original is re-read), a
+   * reused chain index (`messages_chain_uq`) and an epoch rotated under the insert (the trigger's
+   * `messages_current_key_epoch`) are 409s, and a member removed under it is a 403.
+   */
   async persistMessage(
     actorId: number,
     input: ValidatedSendMessage,
@@ -359,49 +369,55 @@ export class DrizzleMessagingRepository implements MessagingRepository {
   ): Promise<PersistMessageResult> {
     const room = await this.getRoomForMember(actorId, input.roomId);
 
-    return this.db.transaction(async (tx) => {
-      const existingRows = await tx
-        .select()
-        .from(messages)
-        .where(
-          and(eq(messages.senderId, actorId), eq(messages.idempotencyKey, input.idempotencyKey)),
-        )
-        .limit(1);
-      const existing = existingRows.at(0);
-      if (existing) {
-        if (existing.roomId !== input.roomId) {
-          throw new ConflictException('Idempotency key already used in another room');
+    let created: null | PersistMessageResult;
+    try {
+      created = await this.db.transaction(async (tx) => {
+        const existing = await this.findByIdempotencyKey(tx, actorId, input.idempotencyKey);
+        if (existing) {
+          return duplicateOf(existing, input.roomId);
         }
-        return { duplicate: true, message: toMessageView(existing) };
-      }
 
-      if (input.keyEpoch !== room.keyEpoch) {
-        throw new ConflictException('Room key epoch is stale');
-      }
+        if (input.keyEpoch !== room.keyEpoch) {
+          throw new ConflictException(STALE_EPOCH);
+        }
 
-      const insertedRows = await tx
-        .insert(messages)
-        .values({
-          authTag: input.authTag,
-          chainIndex: input.chainIndex,
-          ciphertext: input.ciphertext,
-          idempotencyKey: input.idempotencyKey,
-          iv: input.iv,
-          keyEpoch: input.keyEpoch,
-          roomId: input.roomId,
-          senderId: actorId,
-          signature: input.signature,
-        })
-        .returning();
+        const insertedRows = await tx
+          .insert(messages)
+          .values({
+            authTag: input.authTag,
+            chainIndex: input.chainIndex,
+            ciphertext: input.ciphertext,
+            idempotencyKey: input.idempotencyKey,
+            iv: input.iv,
+            keyEpoch: input.keyEpoch,
+            roomId: input.roomId,
+            senderId: actorId,
+            signature: input.signature,
+          })
+          .onConflictDoNothing({ target: [messages.senderId, messages.idempotencyKey] })
+          .returning();
 
-      const inserted = insertedRows.at(0);
-      if (!inserted) {
-        throw new Error('Message insert returned no row');
-      }
-      const view = toMessageView(inserted);
-      await enqueue(tx, view);
-      return { duplicate: false, message: view };
-    });
+        const inserted = insertedRows.at(0);
+        if (!inserted) {
+          // A concurrent send of the same key committed first: nothing to enqueue.
+          return null;
+        }
+        const view = toMessageView(inserted);
+        await enqueue(tx, view);
+        return { duplicate: false, message: view };
+      });
+    } catch (error: unknown) {
+      throw mapInsertError(error);
+    }
+    if (created) {
+      return created;
+    }
+
+    const original = await this.findByIdempotencyKey(this.db, actorId, input.idempotencyKey);
+    if (!original) {
+      throw new Error('Idempotency conflict without a stored message');
+    }
+    return duplicateOf(original, input.roomId);
   }
 
   async recordReceipt(
@@ -545,6 +561,60 @@ export class DrizzleMessagingRepository implements MessagingRepository {
 
     return { keyEpoch, stored: envelopes.length };
   }
+
+  private async findByIdempotencyKey(
+    executor: Pick<NodePgDatabase, 'select'>,
+    senderId: number,
+    idempotencyKey: string,
+  ): Promise<typeof messages.$inferSelect | undefined> {
+    const rows = await executor
+      .select()
+      .from(messages)
+      .where(and(eq(messages.senderId, senderId), eq(messages.idempotencyKey, idempotencyKey)))
+      .limit(1);
+    return rows.at(0);
+  }
+}
+
+/** A resend of a stored message: the original, unless the key was used in another room. */
+type PgErrorFields = { readonly code: string; readonly constraint?: unknown };
+
+function duplicateOf(row: typeof messages.$inferSelect, roomId: string): PersistMessageResult {
+  if (row.roomId !== roomId) {
+    throw new ConflictException('Idempotency key already used in another room');
+  }
+  return { duplicate: true, message: toMessageView(row) };
+}
+
+/** The `pg` error behind a Drizzle query error (its `cause`), if any. */
+function pgErrorOf(error: unknown): null | PgErrorFields {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth += 1) {
+    const code: unknown = Reflect.get(current, 'code');
+    if (typeof code === 'string' && /^[0-9A-Z]{5}$/u.test(code)) {
+      return { code, constraint: Reflect.get(current, 'constraint') };
+    }
+    current = Reflect.get(current, 'cause');
+  }
+  return null;
+}
+
+/** The answer for an insert PostgreSQL refused (legacy `PostgresMessageRepository.append`). */
+function mapInsertError(error: unknown): unknown {
+  const pg = pgErrorOf(error);
+  if (pg?.code === '42501') {
+    // The trigger re-checks membership under a lock on the room.
+    return new ForbiddenException(NOT_A_MEMBER);
+  }
+  if (pg?.code === '23505' && pg.constraint === 'messages_chain_uq') {
+    // Two tabs without a shared counter can pick the same index; the client re-encrypts.
+    return new ConflictException('chainIndex was already used in this key epoch; encrypt again');
+  }
+  if (pg?.code === '23514' && pg.constraint === 'messages_current_key_epoch') {
+    // The trigger re-checks the epoch under a lock on the room, closing the check-then-insert race.
+    return new ConflictException(STALE_EPOCH);
+  }
+  return error;
 }
 
 function maxUuid(current: null | string, candidate: string): string {

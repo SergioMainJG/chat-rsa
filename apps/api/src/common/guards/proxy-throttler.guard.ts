@@ -4,10 +4,12 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 
 import type { Env } from '../../config/env.config.js';
 
+import { parseTrustedProxies, resolveClientIp } from '../http/client-ip.js';
+
 /**
- * Throttler guard that keys authenticated requests by `user:<id>` and extracts client IPs safely
- * (only honoring `CF-Connecting-IP` / `X-Forwarded-For` when the direct peer IP is in
- * `TRUSTED_PROXY_IPS`).
+ * Throttler guard that keys authenticated requests by `user:<id>` and others by the client IP as
+ * the legacy guard resolves it (`resolveClientIp`): the socket peer, or a valid `CF-Connecting-IP`
+ * when the peer is in `TRUSTED_PROXY_IPS`. `X-Forwarded-For` is never read.
  */
 @Injectable()
 export class ProxyThrottlerGuard extends ThrottlerGuard {
@@ -16,36 +18,12 @@ export class ProxyThrottlerGuard extends ThrottlerGuard {
     if (typeof user === 'object' && user !== null && 'id' in user && typeof user.id === 'number') {
       return `user:${user.id}`;
     }
-
-    const fallback = await super.getTracker(req);
-    const directIp = normalizeIp(extractDirectIp(req) ?? fallback);
-    const trustedRaw = process.env['TRUSTED_PROXY_IPS'];
-    if (!trustedRaw) {
-      return directIp;
-    }
-
-    const trusted = new Set(
-      trustedRaw
-        .split(',')
-        .map((ip) => normalizeIp(ip.trim()))
-        .filter((ip) => ip.length > 0),
+    const peer = extractDirectIp(req) ?? (await super.getTracker(req));
+    return resolveClientIp(
+      peer,
+      readHeader(req, 'cf-connecting-ip'),
+      parseTrustedProxies(process.env['TRUSTED_PROXY_IPS']),
     );
-    if (!trusted.has(directIp)) {
-      return directIp;
-    }
-
-    const cfIp = readHeader(req, 'cf-connecting-ip');
-    if (cfIp) {
-      return normalizeIp(cfIp);
-    }
-    const xff = readHeader(req, 'x-forwarded-for');
-    if (xff) {
-      const first = xff.split(',')[0]?.trim();
-      if (first) {
-        return normalizeIp(first);
-      }
-    }
-    return directIp;
   }
 }
 
@@ -81,10 +59,6 @@ function extractDirectIp(req: Record<string, unknown>): null | string {
     return socket.remoteAddress;
   }
   return null;
-}
-
-function normalizeIp(ip: string): string {
-  return ip.startsWith('::ffff:') ? ip.slice('::ffff:'.length) : ip;
 }
 
 function readHeader(req: Record<string, unknown>, name: string): null | string {

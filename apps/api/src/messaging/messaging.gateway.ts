@@ -1,3 +1,4 @@
+import type { RoomSummary } from '@chat-rsa/contracts/messaging';
 import type { ExtendedError, Server, Socket } from 'socket.io';
 
 import {
@@ -110,11 +111,12 @@ export class MessagingGateway
   private readonly sessionBySocket = new Map<string, SocketSession>();
   /** Tracks active socket IDs per user for room presence broadcasts. */
   private readonly socketsByUser = new Map<number, Set<string>>();
+  private readonly trustedOrigins: ReadonlySet<string>;
   private readonly trustedProxies: ReadonlySet<string>;
   private readonly userPolicy: BucketPolicy;
 
   constructor(
-    private readonly config: ConfigService<Env, true>,
+    config: ConfigService<Env, true>,
     private readonly tokens: SessionTokenService,
     @Inject(USERS_REPOSITORY) private readonly users: UsersRepository,
     private readonly messaging: MessagingService,
@@ -133,6 +135,7 @@ export class MessagingGateway
       refillPerSecond: config.get('RATE_LIMIT_USER_REFILL', { infer: true }),
     };
     this.maxSocketsPerUser = config.get('SOCKET_MAX_PER_USER', { infer: true });
+    this.trustedOrigins = new Set(parseTrustedOrigins(config.get('APP_ORIGINS', { infer: true })));
     this.trustedProxies = parseTrustedProxies(config.get('TRUSTED_PROXY_IPS', { infer: true }));
   }
 
@@ -175,62 +178,16 @@ export class MessagingGateway
       client.disconnect(true);
       return;
     }
-
-    const identity = await this.authenticate(client);
-    if (!identity || !client.connected) {
-      return;
-    }
-    const { user, verified } = identity;
-
-    // From the size check to the registration nothing awaits, so concurrent handshakes of one user
-    // cannot all pass the cap.
-    const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
-    if (existing.size >= this.maxSocketsPerUser) {
-      refuse(client, 'rate_limited', 'Too many connections');
-      return;
-    }
-    const isFirstSocket = existing.size === 0;
-    this.sessionBySocket.set(client.id, {
-      expiresAt: verified.expiresAt,
-      sessionId: verified.sessionId,
-      timer: null,
-      userId: user.id,
-    });
-    existing.add(client.id);
-    this.socketsByUser.set(user.id, existing);
-    this.scheduleExpiry(client, client.id, verified.expiresAt);
-
-    if (!(await this.confirmNotRevoked(client, verified.sessionId))) {
-      return;
-    }
-
-    const rooms = await this.messaging.listRoomsForUser(user.id);
-    if (!this.sessionBySocket.has(client.id)) {
-      return;
-    }
-    const roomIds = rooms.map((r) => r.id);
-
-    await Promise.all(rooms.map(async (room) => client.join(roomChannel(room.id))));
-
-    for (const room of rooms) {
-      if (isFirstSocket) {
-        client.to(roomChannel(room.id)).emit('presence', {
-          online: true,
-          roomId: room.id,
-          userId: user.id,
-        });
+    try {
+      await this.welcome(client);
+    } catch {
+      // A limiter, revocation store or database failure: never leave the socket connected without a
+      // session (it could not send, but would stay open and count against nothing).
+      this.unregister(client.id);
+      if (client.connected) {
+        refuse(client, 'internal', 'An unexpected error occurred');
       }
-      client.emit('presence.snapshot', {
-        online: this.onlineMembers(room.memberIds),
-        roomId: room.id,
-      });
     }
-
-    client.emit('ready', {
-      expiresAt: new Date(verified.expiresAt * 1000).toISOString(),
-      roomIds,
-      userId: user.id,
-    });
   }
 
   async handleDisconnect(client: TypedSocket): Promise<void> {
@@ -361,8 +318,18 @@ export class MessagingGateway
       return;
     }
     try {
-      const room = await this.messaging.getRoomForMember(userId, payload.roomId);
-      await client.join(roomChannel(room.id));
+      const checked = await this.messaging.getRoomForMember(userId, payload.roomId);
+      const channel = roomChannel(checked.id);
+      await client.join(channel);
+      // Checked again after joining (S9 B5): a leave committed while the first check was in flight
+      // found no subscription to remove; a later one is removed by `onMembersChanged`.
+      let room: RoomSummary;
+      try {
+        room = await this.messaging.getRoomForMember(userId, checked.id);
+      } catch (error: unknown) {
+        await client.leave(channel);
+        throw error;
+      }
       client.emit('presence.snapshot', {
         online: this.onlineMembers(room.memberIds),
         roomId: room.id,
@@ -500,6 +467,80 @@ export class MessagingGateway
   }
 
   /**
+   * Authenticates and registers the socket, subscribes it to its rooms and sends `ready`. The rooms
+   * are listed again after joining them (S9 B5): a member who left while the first listing was in
+   * flight is unsubscribed, and a leave after the second listing is handled by `onMembersChanged`,
+   * since the socket is registered by then.
+   */
+  private async welcome(client: TypedSocket): Promise<void> {
+    const identity = await this.authenticate(client);
+    if (!identity || !client.connected) {
+      return;
+    }
+    const { user, verified } = identity;
+
+    // From the size check to the registration nothing awaits, so concurrent handshakes of one user
+    // cannot all pass the cap.
+    const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
+    if (existing.size >= this.maxSocketsPerUser) {
+      refuse(client, 'rate_limited', 'Too many connections');
+      return;
+    }
+    const isFirstSocket = existing.size === 0;
+    this.sessionBySocket.set(client.id, {
+      expiresAt: verified.expiresAt,
+      sessionId: verified.sessionId,
+      timer: null,
+      userId: user.id,
+    });
+    existing.add(client.id);
+    this.socketsByUser.set(user.id, existing);
+    this.scheduleExpiry(client, client.id, verified.expiresAt);
+
+    if (!(await this.confirmNotRevoked(client, verified.sessionId))) {
+      return;
+    }
+
+    const listed = await this.messaging.listRoomsForUser(user.id);
+    if (!this.sessionBySocket.has(client.id)) {
+      return;
+    }
+    await Promise.all(listed.map(async (room) => client.join(roomChannel(room.id))));
+
+    const rooms = await this.messaging.listRoomsForUser(user.id);
+    if (!this.sessionBySocket.has(client.id)) {
+      return;
+    }
+    const current = new Set(rooms.map((room) => room.id));
+    await Promise.all([
+      ...listed
+        .filter((room) => !current.has(room.id))
+        .map(async (room) => client.leave(roomChannel(room.id))),
+      ...rooms.map(async (room) => client.join(roomChannel(room.id))),
+    ]);
+
+    for (const room of rooms) {
+      if (isFirstSocket) {
+        client.to(roomChannel(room.id)).emit('presence', {
+          online: true,
+          roomId: room.id,
+          userId: user.id,
+        });
+      }
+      client.emit('presence.snapshot', {
+        online: this.onlineMembers(room.memberIds),
+        roomId: room.id,
+      });
+    }
+
+    client.emit('ready', {
+      expiresAt: new Date(verified.expiresAt * 1000).toISOString(),
+      roomIds: rooms.map((room) => room.id),
+      userId: user.id,
+    });
+  }
+
+  /**
    * B3: a sign-out while the handshake was being authenticated found no registered socket to close.
    * Registered now, a later sign-out closes it; one that already happened (in this process, or in
    * another through the revocation store) is caught here. `true` while the socket may stay.
@@ -538,19 +579,8 @@ export class MessagingGateway
       // Non-browser clients (tests, CLI) omit Origin; cookie-less bearer handshakes are allowed.
       return !hasSessionCookie(client.handshake.headers.cookie);
     }
-    const trusted = parseTrustedOrigins(this.config.get('APP_ORIGINS', { infer: true }));
-    if (trusted.includes(origin)) {
-      return true;
-    }
-    const { host } = client.handshake.headers;
-    if (typeof host === 'string' && host.length > 0) {
-      try {
-        return new URL(origin).host === host;
-      } catch {
-        return false;
-      }
-    }
-    return false;
+    // Only APP_ORIGINS (legacy upgrade guard); an Origin matching the Host header is not enough.
+    return this.trustedOrigins.has(origin);
   }
 
   private isRevokedLocally(sessionId: string): boolean {

@@ -38,7 +38,7 @@ export class PrettyLogger extends ConsoleLogger {
 
   constructor(options: ConsoleLoggerOptions = {}) {
     super({
-      redact: ['password', 'authorization', 'cookie', 'token'],
+      redact: ['password', 'authorization', 'cookie', 'token', 'secret'],
       ...options,
     });
     const noColor = process.env['NO_COLOR'] !== undefined;
@@ -88,9 +88,16 @@ export class PrettyLogger extends ConsoleLogger {
       return;
     }
 
+    // The same masking ConsoleLogger applies before its own (JSON or plain) output.
+    const safeParams = params && this.redactParams(params);
     const stream = writeStreamType === 'stderr' ? process.stderr : process.stdout;
     for (const message of messages) {
-      const line = this.formatPrettyLine(message, context, logLevel, params);
+      const line = this.formatPrettyLine(
+        this.redact(this.resolveMessage(message)),
+        context,
+        logLevel,
+        safeParams,
+      );
       stream.write(`${line}\n`);
     }
 
@@ -102,6 +109,11 @@ export class PrettyLogger extends ConsoleLogger {
       const output = this.useColor ? `${ANSI.dim}${ANSI.red}${indented}${ANSI.reset}` : indented;
       process.stderr.write(`${output}\n`);
     }
+  }
+
+  private redactParams(params: Record<string, unknown>): Record<string, unknown> {
+    const redacted = this.redact(params);
+    return typeof redacted === 'object' && redacted !== null ? { ...redacted } : {};
   }
 }
 

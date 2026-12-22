@@ -3,7 +3,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { Public } from '@nestjs/authentication';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import { Controller, Get, Inject } from '@nestjs/common';
+import { Controller, Get, Inject, Logger } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import {
   HealthCheck,
@@ -14,11 +14,16 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import { sql } from 'drizzle-orm';
 
-/** Liveness (`/api/health`) and PostgreSQL + Valkey readiness (`/api/health/ready`) probes. */
+/**
+ * Liveness (`/api/health`) and PostgreSQL + Valkey readiness (`/api/health/ready`) probes. A failed
+ * check answers a fixed message; the driver's error (hosts, users) is only logged (S9 B9).
+ */
 @Controller('health')
 @Public()
 @SkipThrottle()
 export class HealthController {
+  private readonly logger = new Logger(HealthController.name);
+
   constructor(
     private readonly health: HealthCheckService,
     private readonly indicator: HealthIndicatorService,
@@ -42,9 +47,8 @@ export class HealthController {
           await this.db.execute(sql`SELECT 1`);
           return check.up();
         } catch (error: unknown) {
-          return check.down({
-            message: error instanceof Error ? error.message : 'PostgreSQL unavailable',
-          });
+          this.logger.error(`PostgreSQL readiness check failed: ${describe(error)}`);
+          return check.down({ message: 'PostgreSQL unavailable' });
         }
       },
       async () => {
@@ -54,11 +58,14 @@ export class HealthController {
           await this.cache.get('health:ping');
           return check.up();
         } catch (error: unknown) {
-          return check.down({
-            message: error instanceof Error ? error.message : 'Cache unavailable',
-          });
+          this.logger.error(`Cache readiness check failed: ${describe(error)}`);
+          return check.down({ message: 'Cache unavailable' });
         }
       },
     ]);
   }
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

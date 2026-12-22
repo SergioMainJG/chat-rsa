@@ -2,10 +2,10 @@ import { DEFAULT_LOCALE, LOCALE_COOKIE, LOCALE_QUERY, LOCALES } from '@chat-rsa/
 import { KeyvValkey } from '@keyv/valkey';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
-import { CacheModule } from '@nestjs/cache-manager';
+import { type Cache, CACHE_MANAGER, CacheModule } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DrizzleModule } from '@nestjs/drizzle';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import {
@@ -30,6 +30,8 @@ import { AuthModule } from './auth/auth.module.js';
 import { DEFAULT_SCRYPT_LOG_N } from './auth/password-hasher.js';
 import { HttpErrorFilter } from './common/filters/http-exception.filter.js';
 import { isObserveConfigured, ProxyThrottlerGuard } from './common/guards/proxy-throttler.guard.js';
+import { JsonBodyInterceptor } from './common/http/json-body.interceptor.js';
+import { createThrottlerStorage } from './common/rate-limit/throttler-storage.js';
 import { type Env, validateEnv } from './config/env.config.js';
 import { normalizePgConnectionUrl } from './database/apply-schema.js';
 import { schema } from './database/schema.js';
@@ -78,7 +80,14 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
         return valkeyUrl ? { stores: [new KeyvValkey(valkeyUrl)] } : {};
       },
     }),
-    ThrottlerModule.forRoot([{ limit: 120, name: 'default', ttl: 60_000 }]),
+    // Counters in Valkey when VALKEY_URL is set, so every instance shares them.
+    ThrottlerModule.forRootAsync({
+      inject: [CACHE_MANAGER],
+      useFactory: (cache: Cache) => ({
+        storage: createThrottlerStorage(cache),
+        throttlers: [{ limit: 120, name: 'default', ttl: 60_000 }],
+      }),
+    }),
     // AuthenticationModule MUST be imported before AuthorizationModule so guards run in order.
     AuthenticationModule.forRootAsync({
       inject: [ConfigService],
@@ -138,6 +147,7 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
   providers: [
     { provide: APP_FILTER, useClass: HttpErrorFilter },
     { provide: APP_GUARD, useClass: ProxyThrottlerGuard },
+    { provide: APP_INTERCEPTOR, useClass: JsonBodyInterceptor },
   ],
 })
 export class AppModule {}
