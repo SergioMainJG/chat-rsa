@@ -2,6 +2,10 @@ import { NgOptimizedImage } from '@angular/common';
 import { Component, computed, inject, input, LOCALE_ID } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
+/**
+ * Site header (legacy `.site-header`): the brand, which morphs between pages, and the account
+ * links.
+ */
 @Component({
   imports: [NgOptimizedImage, RouterLink],
   selector: 'app-public-header',
@@ -9,30 +13,23 @@ import { RouterLink } from '@angular/router';
     <a class="skip-link" fragment="main" i18n="@@a11y.skipToContent" routerLink="./"
       >Saltar al contenido</a
     >
-    <header class="border-field-line bg-base-100/95 sticky top-0 z-40 border-b backdrop-blur-xs">
-      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <a
-          class="text-base-content inline-flex min-h-11 items-center gap-2.5 text-lg font-semibold tracking-tight no-underline"
-          routerLink="/"
-        >
+    <header class="site-header">
+      <div class="shell site-header-inner">
+        <a class="brand" routerLink="/">
           <img
             alt=""
-            class="size-8 rounded-lg"
+            class="brand-mark"
             height="32"
             ngSrc="assets/isotipo-96.webp"
             priority
             width="32"
           />
-          <span>Komwasai</span>
+          <span class="brand-name">Komwasai</span>
         </a>
 
-        <nav
-          aria-label="Cuenta"
-          class="flex items-center gap-2 sm:gap-4"
-          i18n-aria-label="@@nav.accountAria"
-        >
+        <nav aria-label="Cuenta" class="header-nav" i18n-aria-label="@@nav.accountAria">
           <a
-            class="text-ink-muted hover:text-base-content inline-flex min-h-11 items-center px-2 text-sm font-medium underline-offset-4 transition-colors hover:underline"
+            class="link-quiet"
             data-lang-switch
             [attr.hreflang]="otherLocale()"
             [attr.lang]="otherLocale()"
@@ -40,21 +37,11 @@ import { RouterLink } from '@angular/router';
           >
             {{ otherLocaleLabel() }}
           </a>
-          <a
-            class="text-ink-muted hover:text-base-content inline-flex min-h-11 items-center px-2 text-sm font-medium underline-offset-4 transition-colors hover:underline"
-            i18n="@@nav.signIn"
-            routerLink="/sign-in"
-          >
-            Entrar
-          </a>
+          @if (showSignIn()) {
+            <a class="link-quiet" i18n="@@nav.signIn" routerLink="/sign-in"> Entrar </a>
+          }
           @if (showSignUp()) {
-            <a
-              class="btn btn-neutral btn-sm min-h-11 rounded-full px-4 text-sm font-semibold"
-              i18n="@@nav.signUp"
-              routerLink="/sign-up"
-            >
-              Crear cuenta
-            </a>
+            <a class="button-pill" i18n="@@nav.signUp" routerLink="/sign-up"> Crear cuenta </a>
           }
         </nav>
       </div>
@@ -69,6 +56,8 @@ export class PublicHeader {
    * `/privacy`).
    */
   readonly pagePath = input<string>('/');
+  /** The sign-in page omits its own link, like the legacy header. */
+  readonly showSignIn = input<boolean>(true);
   readonly showSignUp = input<boolean>(true);
 
   protected readonly isEnglish = computed(() => this.locale.toLowerCase().startsWith('en'));

@@ -1,12 +1,22 @@
-/* Tailwind CSS v4, CSS-first: no tailwind.config.*, no @tailwind directives. */
+/* Tailwind CSS v4, CSS-first: no tailwind.config.*, no @tailwind directives.
+   Visual source of truth: the legacy src/frontend CSS (styles.css, home.css, legal/legal.css,
+   auth/auth.css, messaging/chat.css; spec S10, docs/design/home-page.md). Every page style lives
+   in this one external stylesheet: components declare no `styles`, so Angular injects no runtime
+   <style> element for them. */
 @import 'tailwindcss';
 
+/* The legacy semantic class names this stylesheet keeps (.hero, .chat, .chat-header, .stack) are
+   also daisyUI component names; those daisyUI components are excluded so they cannot pull in their
+   layouts (a stacked hero, a chat-bubble grid). (`prefix:` would avoid the clash too, but daisyUI
+   5.8.3 then emits an invalid keyframe step.) */
 @plugin 'daisyui' {
   themes: false;
+  exclude: hero, chat, stack;
 }
 
-/* Komwasai design tokens, carried over from src/frontend/styles.css. */
-@theme {
+/* Komwasai design tokens (legacy src/frontend/styles.css :root). `static` keeps every token in the
+   output even when only the plain CSS below reads it. */
+@theme static {
   --color-field: #150e60;
   --color-field-deep: #100a50;
   --color-field-raised: #1e1678;
@@ -17,6 +27,7 @@
   --color-surface: #ffffff;
   --color-surface-soft: #ece9fb;
   --color-surface-line: #dddbea;
+  /* Boundary of a control on white: 4:1, above the 3:1 WCAG 1.4.11 asks of a UI component. */
   --color-surface-control-line: #7f7b9c;
   --color-on-surface: #000000;
   --color-on-surface-muted: #4a4766;
@@ -25,80 +36,2283 @@
   --color-danger: #ff8a80;
   --color-danger-on-surface: #b42318;
   --color-warning: #ffd479;
+
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', monospace;
+
   --radius-control: 12px;
   --radius-panel: 16px;
   --radius-pill: 999px;
+  --radius-bubble: 18px;
+  --radius-bubble-tail: 4px;
+
+  --shadow-panel: 0 24px 48px -24px rgb(4 2 30 / 0.7);
+  --shadow-auth-panel: 0 24px 48px -24px rgb(6 3 40 / 70%);
+  --shadow-popover: 0 24px 48px -24px rgb(4 2 30 / 0.8);
+
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* daisyUI theme mapped onto the same tokens, so components keep the original look. */
+/* Legacy breakpoints: phone < 600px, tablet < 900px (one column / one chat pane), narrow desktop
+   < 1100px (17rem chat sidebar). Media queries below use the same numbers (CSS cannot read custom
+   properties inside a media query). */
+@theme {
+  --breakpoint-sm: 600px;
+  --breakpoint-md: 900px;
+  --breakpoint-lg: 1100px;
+}
+
+/* daisyUI theme on the same tokens. Every colour is explicit so no daisyUI default leaks in, and
+   depth/noise are off so nothing gains a gradient or grain the legacy pages never had. */
 @plugin 'daisyui/theme' {
   name: 'komwasai';
   default: true;
+  prefersdark: false;
   color-scheme: dark;
   --color-base-100: #150e60;
   --color-base-200: #100a50;
   --color-base-300: #1e1678;
   --color-base-content: #fdfff4;
-  --color-primary: #473dc6;
-  --color-primary-content: #fdfff4;
+  --color-primary: #ffffff;
+  --color-primary-content: #473dc6;
+  --color-secondary: #473dc6;
+  --color-secondary-content: #fdfff4;
+  --color-accent: #473dc6;
+  --color-accent-content: #fdfff4;
   --color-neutral: #ffffff;
   --color-neutral-content: #000000;
+  --color-info: #ece9fb;
+  --color-info-content: #000000;
   --color-success: #58f46c;
+  --color-success-content: #100a50;
   --color-warning: #ffd479;
+  --color-warning-content: #100a50;
   --color-error: #ff8a80;
+  --color-error-content: #100a50;
+  --radius-selector: 999px;
   --radius-field: 12px;
   --radius-box: 16px;
-  --radius-selector: 999px;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
 }
 
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+
+  --header-height: 72px;
+  --target-min: 44px;
+
+  /* Icons are drawn as masks so they take the text colour. */
+  --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --icon-check-double: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Cpath d='M1.5 8.5l3 3 7-7M9 11.5l7-7' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --icon-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.6'/%3E%3Cpath d='M8 4.75V8l2.25 1.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --icon-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.25' fill='none' stroke='black' stroke-width='1.6'/%3E%3Cpath d='M8 4.5v4.25' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.25' r='1' fill='black'/%3E%3C/svg%3E");
+  --icon-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10 3.5L5.5 8l4.5 4.5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --icon-forward: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 3.5L10.5 8 6 12.5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Base: browser surfaces, reset on top of Tailwind preflight, focus ring.
+   ------------------------------------------------------------------------------------------------ */
+
 @layer base {
+  :root {
+    color-scheme: dark;
+    accent-color: var(--color-ok);
+    scrollbar-color: var(--color-accent) var(--color-field-deep);
+  }
+
   html {
     scroll-behavior: smooth;
   }
 
   body {
-    background-color: var(--color-base-100);
-    color: var(--color-base-content);
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+    margin: 0;
+    background: var(--color-field);
+    color: var(--color-ink);
     font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    caret-color: var(--color-ok);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  :where(a:any-link, button, [tabindex]):focus-visible {
-    outline: 3px solid currentColor;
-    outline-offset: 3px;
+  ::selection {
+    background: var(--color-ok);
+    color: var(--color-field-deep);
+  }
+
+  /* Preflight drops link underlines; the legacy pages underline every link unless a class opts out. */
+  a {
+    color: inherit;
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+
+  /* One focus ring everywhere: green, 3px, off the edge. */
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline: 3px solid var(--color-ok);
+    outline-offset: 2px;
   }
 }
 
-/* Skip link: visually hidden until focused, then fixed at top-left without shifting layout. */
-.skip-link:where(:not(:focus-within, :active)) {
-  position: absolute !important;
-  clip-path: inset(50%) !important;
-  overflow: hidden !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  white-space: nowrap !important;
+/* ------------------------------------------------------------------------------------------------
+   Shared components: page frame, skip link, header, buttons, footer.
+   ------------------------------------------------------------------------------------------------ */
+
+@layer components {
+  .page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+  }
+
+  .page > main {
+    flex: 1;
+  }
+
+  /* "Skip to content": off screen until focused, then the first thing on the page. */
+  .skip-link {
+    position: absolute;
+    z-index: 10;
+    top: var(--space-2);
+    left: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-control);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font-weight: 600;
+    text-decoration: none;
+    translate: 0 calc(-100% - 2 * var(--space-2));
+  }
+
+  .skip-link:focus {
+    translate: 0;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shell {
+    width: min(1200px, 100% - 2 * var(--space-5));
+    margin-inline: auto;
+  }
+
+  /* Site header: the brand (which morphs between pages) and the account links. Static, no border. */
+  .site-header-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--header-height);
+    gap: var(--space-4);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--target-min);
+    border-radius: var(--radius-control);
+    text-decoration: none;
+  }
+
+  .site-header .brand {
+    view-transition-name: brand;
+  }
+
+  /* max-width: none undoes preflight's `img { max-width: 100% }`, which would drop the mark from
+     the brand's min-content and let the nav overlap the name on narrow screens. */
+  .brand-mark {
+    display: block;
+    flex: none;
+    max-width: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  .brand-name {
+    font-size: 1.375rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+
+  .header-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .link-quiet {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-min);
+    padding-inline: var(--space-4);
+    border-radius: var(--radius-control);
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .link-quiet:hover {
+    text-decoration: underline;
+  }
+
+  /* Buttons: one white primary per screen, pills for secondary account actions. */
+  .button-pill,
+  .button-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-surface);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+      background-color 160ms var(--ease-out-expo),
+      color 160ms var(--ease-out-expo);
+  }
+
+  .button-pill {
+    min-height: var(--target-min);
+    padding-inline: var(--space-5);
+    color: var(--color-accent);
+  }
+
+  .button-primary {
+    min-height: 56px;
+    padding-inline: var(--space-6);
+    color: var(--color-on-surface);
+    font-size: 1.125rem;
+  }
+
+  .button-pill:hover,
+  .button-primary:hover {
+    background: var(--color-ok);
+    color: var(--color-field-deep);
+  }
+
+  .button-pill:focus-visible,
+  .button-primary:focus-visible {
+    border-radius: var(--radius-pill);
+  }
+
+  /* Footer */
+  .site-footer {
+    padding-block: var(--space-8);
+    background: var(--color-field-deep);
+  }
+
+  .site-footer-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    gap: var(--space-6);
+  }
+
+  .footer-brand {
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+  }
+
+  .footer-brand p {
+    color: var(--color-ink-muted);
+  }
+
+  .footer-column h2 {
+    margin-bottom: var(--space-2);
+    color: var(--color-ink-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .footer-column ul {
+    padding: 0;
+    list-style: none;
+  }
+
+  .footer-column a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-min);
+    font-size: 0.9375rem;
+    text-decoration: none;
+  }
+
+  .footer-column a:hover {
+    text-decoration: underline;
+  }
 }
 
-.skip-link:focus-visible {
-  position: fixed;
-  top: 0.75rem;
-  left: 0.75rem;
-  z-index: 50;
-  padding: 0.625rem 1rem;
-  border-radius: var(--radius-control);
-  background-color: var(--color-neutral);
-  color: var(--color-neutral-content);
-  font-weight: 600;
-  text-decoration: none;
+/* ------------------------------------------------------------------------------------------------
+   Home (legacy src/frontend/home.css) + the security FAQ kept by the owner (L12).
+   ------------------------------------------------------------------------------------------------ */
+
+@layer components {
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    align-items: center;
+    gap: var(--space-8);
+    min-height: min(calc(100svh - var(--header-height)), 760px);
+    padding-block: var(--space-8);
+  }
+
+  .hero-copy {
+    display: grid;
+    gap: var(--space-5);
+    justify-items: start;
+  }
+
+  .hero h1 {
+    max-width: 17ch;
+    font-size: clamp(2.25rem, 1.5rem + 3vw, 4rem);
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  .lead {
+    max-width: 46ch;
+    color: var(--color-ink-muted);
+    font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem);
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-5);
+    margin-top: var(--space-3);
+  }
+
+  .hero-signin {
+    color: var(--color-ink-muted);
+  }
+
+  .hero-signin a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-min);
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .hero-cipher-note {
+    color: var(--color-ink-muted);
+    font-size: 0.875rem;
+  }
+
+  /* How a message travels */
+  .journey {
+    display: grid;
+    gap: var(--space-4);
+    margin: 0;
+    padding: var(--space-6);
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .journey-steps {
+    display: grid;
+    gap: var(--space-5);
+    padding: 0;
+    list-style: none;
+  }
+
+  .journey-step {
+    position: relative;
+    display: grid;
+    gap: var(--space-2);
+    padding-left: var(--space-6);
+  }
+
+  /* The thread that joins the three places. */
+  .journey-step::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+
+  .journey-step:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 22px;
+    bottom: calc(-1 * var(--space-5) + 6px);
+    left: 10px;
+    width: 2px;
+    background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  }
+
+  .journey-place {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--color-on-surface-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .journey .tag {
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-pill);
+    background: var(--color-field);
+    color: var(--color-ok);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+
+  .bubble {
+    justify-self: start;
+    max-width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble)
+      var(--radius-bubble-tail);
+    background: var(--color-accent);
+    color: var(--color-surface);
+    font-size: 1.0625rem;
+    font-weight: 500;
+  }
+
+  .bubble-received {
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble-tail)
+      var(--radius-bubble);
+    background: var(--color-surface-soft);
+    color: var(--color-on-surface);
+  }
+
+  .bubble-cipher {
+    overflow: hidden;
+    border-radius: var(--radius-control);
+    background: var(--color-field);
+    color: var(--color-ok);
+  }
+
+  .cipher-text {
+    display: block;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 0.9375rem;
+    letter-spacing: 0.02em;
+  }
+
+  .journey-note {
+    color: var(--color-on-surface-muted);
+    font-size: 0.875rem;
+  }
+
+  .journey figcaption {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-surface-line);
+    color: var(--color-on-surface-muted);
+    font-size: 0.9375rem;
+    text-wrap: pretty;
+  }
+
+  /* What the server sees */
+  .visibility,
+  .faq {
+    display: grid;
+    gap: var(--space-6);
+    padding-block: var(--space-9);
+    border-top: 1px solid var(--color-field-raised);
+    scroll-margin-top: var(--space-5);
+  }
+
+  .visibility h2,
+  .faq h2 {
+    font-size: clamp(1.75rem, 1.25rem + 1.5vw, 2.5rem);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .visibility-lists {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-6);
+  }
+
+  .visibility-group {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border-radius: var(--radius-panel);
+    background: var(--color-field-raised);
+  }
+
+  .visibility-group h3 {
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  .visibility-group ul {
+    display: grid;
+    gap: var(--space-3);
+    padding-left: var(--space-5);
+    color: var(--color-ink-muted);
+    list-style: disc;
+  }
+
+  .visibility-group li::marker {
+    color: var(--color-ok);
+  }
+
+  /* Security FAQ: the visibility section's raised panels, one disclosure per question. */
+  .faq-list {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .faq-item {
+    border-radius: var(--radius-panel);
+    background: var(--color-field-raised);
+  }
+
+  .faq-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    width: 100%;
+    min-height: 56px;
+    padding: var(--space-4) var(--space-5);
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    font-size: 1.125rem;
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .faq-trigger::after {
+    content: '';
+    flex: none;
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--icon-chevron) center / contain no-repeat;
+    transition: rotate 200ms var(--ease-out-expo);
+  }
+
+  .faq-trigger[aria-expanded='true']::after {
+    rotate: 180deg;
+  }
+
+  .faq-panel p {
+    max-width: 72ch;
+    padding: 0 var(--space-5) var(--space-5);
+    color: var(--color-ink-muted);
+    text-wrap: pretty;
+  }
+
+  .faq-panel a {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+}
+
+/* The one authored moment on the home: the message is sealed as it reaches the server. */
+@keyframes seal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cipher-text {
+    animation: seal 1200ms var(--ease-out-expo) 400ms both;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Legal pages (legacy src/frontend/legal/legal.css): one readable column.
+   ------------------------------------------------------------------------------------------------ */
+
+@layer components {
+  .legal {
+    display: grid;
+    align-content: start;
+    gap: var(--space-6);
+    max-inline-size: 72ch;
+    padding-block: var(--space-7) var(--space-8);
+  }
+
+  .legal-header {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .legal h1 {
+    font-size: clamp(2rem, 1.5rem + 2vw, 3rem);
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  .legal-updated,
+  .legal-lead {
+    color: var(--color-ink-muted);
+  }
+
+  .legal-toc {
+    padding: var(--space-5);
+    border: 1px solid var(--color-field-line);
+    border-radius: var(--radius-panel);
+    background: var(--color-field-raised);
+  }
+
+  .legal-toc h2 {
+    margin-bottom: var(--space-2);
+    color: var(--color-ink-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .legal-toc ol {
+    display: grid;
+    gap: var(--space-1);
+    padding-inline-start: var(--space-5);
+    list-style: decimal;
+  }
+
+  .legal-section {
+    display: grid;
+    gap: var(--space-3);
+    scroll-margin-block-start: var(--space-5);
+  }
+
+  .legal-section h2 {
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+
+  .legal-section h3 {
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+
+  .legal-section p,
+  .legal-section li {
+    color: var(--color-ink-muted);
+    text-wrap: pretty;
+  }
+
+  .legal-section ul,
+  .legal-section ol {
+    display: grid;
+    gap: var(--space-2);
+    padding-inline-start: var(--space-5);
+  }
+
+  .legal-section ul {
+    list-style: disc;
+  }
+
+  .legal-section ol {
+    list-style: decimal;
+  }
+
+  .legal-section strong {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .legal-section a,
+  .legal-toc a {
+    color: var(--color-ink);
+  }
+
+  .legal-section code {
+    font-family: var(--font-mono);
+    font-size: 0.9375em;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Sign-in and sign-up (legacy src/frontend/auth/auth.css): the white form panel on the field.
+   ------------------------------------------------------------------------------------------------ */
+
+@layer components {
+  .auth {
+    display: grid;
+    grid-template-columns: minmax(0, 28rem) minmax(0, 22rem);
+    align-content: center;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-8);
+    padding-block: var(--space-7) var(--space-8);
+  }
+
+  .auth-panel {
+    display: grid;
+    gap: var(--space-5);
+    padding: var(--space-6) var(--space-6) var(--space-5);
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    caret-color: var(--color-accent);
+    color-scheme: light;
+    accent-color: var(--color-accent);
+    box-shadow: var(--shadow-auth-panel);
+  }
+
+  .auth-panel h1 {
+    font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem);
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+  }
+
+  .auth-intro {
+    margin-block-start: calc(-1 * var(--space-3));
+    color: var(--color-on-surface-muted);
+  }
+
+  /* Focus on white: the shared green ring, with an accent edge so it stays visible on the panel. */
+  .auth-panel :where(a, button, input):focus-visible {
+    outline: 3px solid var(--color-ok);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-accent);
+  }
+
+  .auth-form fieldset {
+    display: grid;
+    gap: var(--space-5);
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .auth-form .field {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .auth-form .field label {
+    font-weight: 600;
+  }
+
+  .auth-form .field input {
+    min-block-size: var(--target-min);
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-surface-control-line);
+    border-radius: var(--radius-control);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font: inherit;
+    transition: border-color 160ms var(--ease-out-expo);
+  }
+
+  .auth-form .field input:hover {
+    border-color: var(--color-on-surface-muted);
+  }
+
+  .auth-form .field input:focus-visible {
+    border-color: var(--color-accent);
+  }
+
+  /* Invalid after the user interacted (native) or when the form or the server refused it. */
+  .auth-form .field input:is(:user-invalid, [aria-invalid='true']) {
+    border-color: var(--color-danger-on-surface);
+    box-shadow: inset 0 0 0 1px var(--color-danger-on-surface);
+  }
+
+  .auth-form .field input:is(:user-invalid, [aria-invalid='true']):focus-visible {
+    box-shadow:
+      inset 0 0 0 1px var(--color-danger-on-surface),
+      0 0 0 2px var(--color-accent);
+  }
+
+  .field-hint,
+  .field-error,
+  .auth-panel .form-message,
+  .switch {
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+
+  /* Sign-up terms acceptance: the checkbox beside its label, the error under both. */
+  .field-check {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--space-3);
+    row-gap: var(--space-2);
+  }
+
+  .field-check input {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    margin: 0.125rem 0 0;
+    accent-color: var(--color-accent);
+  }
+
+  .field-check input:is(:user-invalid, [aria-invalid='true']) {
+    outline: 2px solid var(--color-danger-on-surface);
+    outline-offset: 2px;
+  }
+
+  .field-check label {
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+
+  .field-check a {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .field-check .field-error {
+    grid-column: 2;
+  }
+
+  /* The short privacy notice (LFPDPPP) above the sign-up button; the full one is linked. */
+  .privacy-notice {
+    color: var(--color-on-surface-muted);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .privacy-notice a {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .field-hint {
+    color: var(--color-on-surface-muted);
+  }
+
+  .field-error {
+    color: var(--color-danger-on-surface);
+    font-weight: 500;
+  }
+
+  .auth-panel .form-message {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--color-danger-on-surface) 8%, var(--color-surface));
+    color: var(--color-danger-on-surface);
+    font-weight: 500;
+  }
+
+  .field-error:empty,
+  .form-message:empty {
+    display: none;
+  }
+
+  /* The page's one primary action. On the white panel it takes the accent instead of white. */
+  .auth-panel .button-primary {
+    inline-size: 100%;
+    margin-block-start: var(--space-2);
+    background: var(--color-accent);
+    color: var(--color-ink);
+  }
+
+  .auth-panel .button-primary:hover {
+    background: var(--color-ok);
+    color: var(--color-field-deep);
+  }
+
+  /* Busy while the request is in flight: the fieldset is disabled, the button shows a spinner. */
+  .auth-form[aria-busy='true'] button[type='submit'],
+  .auth-form[aria-busy='true'] button[type='submit']:hover {
+    background: var(--color-accent);
+    color: var(--color-ink);
+    cursor: progress;
+    opacity: 0.85;
+  }
+
+  .auth-form[aria-busy='true'] button[type='submit']::after {
+    content: '';
+    display: inline-block;
+    inline-size: 0.875em;
+    block-size: 0.875em;
+    margin-inline-start: var(--space-2);
+    border: 2px solid currentcolor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    animation: auth-spin 0.8s linear infinite;
+  }
+
+  /* Password visibility: the page flips the input type and aria-pressed; CSS draws the rest. */
+  .password-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+  }
+
+  /* Both labels share one grid cell and the hidden one keeps its space, so the toggle is as wide
+     as its longest label and the input never resizes when it flips. */
+  .password-toggle {
+    display: inline-grid;
+    place-items: center;
+    min-block-size: var(--target-min);
+    padding-inline: var(--space-4);
+    border: 1px solid var(--color-surface-control-line);
+    border-radius: var(--radius-control);
+    background: var(--color-surface);
+    color: var(--color-accent);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out-expo);
+  }
+
+  .password-toggle:hover {
+    background: var(--color-surface-soft);
+  }
+
+  .password-toggle[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    background: var(--color-surface-soft);
+  }
+
+  .password-toggle > span {
+    grid-area: 1 / 1;
+  }
+
+  .password-toggle[aria-pressed='false'] .when-shown,
+  .password-toggle[aria-pressed='true'] .when-hidden {
+    visibility: hidden;
+  }
+
+  .switch {
+    padding-block-start: var(--space-4);
+    border-block-start: 1px solid var(--color-surface-line);
+    color: var(--color-on-surface-muted);
+  }
+
+  .switch a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--target-min);
+    border-radius: var(--radius-control);
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  /* Privacy note on the field */
+  .auth-aside {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .auth-aside-lead {
+    max-inline-size: 16ch;
+    font-size: clamp(1.5rem, 1.125rem + 1.5vw, 2.5rem);
+    font-weight: 500;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  .auth-aside-note {
+    max-inline-size: 40ch;
+    color: var(--color-ink-muted);
+    text-wrap: pretty;
+  }
+}
+
+@keyframes auth-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Chat (legacy src/frontend/messaging/chat.css): an Operate surface on the indigo field. CSS draws
+   every state from attributes the page sets (data-state, data-status, data-online, data-own,
+   data-failed, data-undecryptable, aria-current, aria-busy, aria-expanded, data-show-rooms).
+   ------------------------------------------------------------------------------------------------ */
+
+@layer components {
+  .chat {
+    --sidebar-width: 20rem;
+    --column-max: 56rem;
+    --line: var(--color-field-line);
+
+    display: grid;
+    grid-template:
+      'header header' auto
+      'sidebar room' minmax(0, 1fr)
+      'notice notice' auto
+      / var(--sidebar-width) minmax(0, 1fr);
+    height: 100dvh;
+    font-size: 1rem;
+  }
+
+  /* Site header: brand, connection banner, account actions. */
+  .chat-header {
+    grid-area: header;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    min-height: var(--header-height);
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .chat-header .header-nav {
+    margin-left: auto;
+  }
+
+  /* The banner says only what is wrong; it is gone while the socket is open. */
+  .banner {
+    min-width: 0;
+    max-width: 60ch;
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-field));
+    border-radius: var(--radius-control);
+    background: var(--color-field-deep);
+    color: var(--color-warning);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .banner[data-state='unauthorized'] {
+    border-color: color-mix(in srgb, var(--color-danger) 45%, var(--color-field));
+    color: var(--color-danger);
+  }
+
+  /* Quiet secondary action; aria-busy while the server revokes the session. */
+  .sign-out {
+    min-height: var(--target-min);
+    padding-inline: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 160ms var(--ease-out-expo);
+  }
+
+  .sign-out:hover {
+    border-color: var(--color-ink-subtle);
+  }
+
+  .sign-out:focus-visible {
+    border-radius: var(--radius-pill);
+  }
+
+  .rooms,
+  .members,
+  .search-results {
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Sidebar: rooms, new room, search */
+  .sidebar {
+    grid-area: sidebar;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--line);
+    background: var(--color-field-deep);
+  }
+
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-inline: var(--space-2);
+  }
+
+  .sidebar h2 {
+    font-size: 1.125rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .rooms {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .rooms button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    width: 100%;
+    min-height: 52px;
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out-expo);
+  }
+
+  .rooms button > :first-child {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .rooms button:hover {
+    background: var(--color-field-raised);
+  }
+
+  .rooms button[aria-current='true'] {
+    background: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .room-count {
+    flex: none;
+    color: var(--color-ink-subtle);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rooms button[aria-current='true'] .room-count {
+    color: var(--color-ink-muted);
+  }
+
+  .rooms-empty {
+    padding-inline: var(--space-2);
+  }
+
+  .panel {
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--color-field);
+  }
+
+  .panel summary,
+  .room-actions-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: var(--target-min);
+    border-radius: var(--radius-control);
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .panel summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .panel summary::after,
+  .room-actions-trigger::after {
+    content: '';
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--icon-chevron) center / contain no-repeat;
+    transition: rotate 200ms var(--ease-out-expo);
+  }
+
+  .panel[open] summary::after,
+  .room-actions-trigger[aria-expanded='true']::after {
+    rotate: 180deg;
+  }
+
+  .room-actions:has(.room-actions-panel:popover-open) .room-actions-trigger::after {
+    rotate: 180deg;
+  }
+
+  .panel summary {
+    margin: calc(-1 * var(--space-2)) 0;
+  }
+
+  /* Forms */
+  .stack {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+    margin-top: var(--space-3);
+  }
+
+  .chat .field {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .chat .field label {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  /* 16px text in every field, or iOS zooms the page on focus. */
+  .chat input:not([type='checkbox']),
+  .chat textarea {
+    width: 100%;
+    min-height: var(--target-min);
+    padding: var(--space-2) var(--space-3);
+    border: 2px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font: inherit;
+    font-size: 1rem;
+    caret-color: var(--color-accent);
+  }
+
+  .chat input::placeholder,
+  .chat textarea::placeholder {
+    color: var(--color-on-surface-muted);
+    opacity: 1;
+  }
+
+  .chat input::selection,
+  .chat textarea::selection {
+    background: var(--color-accent);
+    color: var(--color-surface);
+  }
+
+  /* Invalid when the page or the server refused it. Not `:user-invalid`: Angular clears the model
+     after a send or a new room but the browser keeps the field's user-validity, so every empty
+     composer would turn red (the legacy page reset the native form instead). */
+  .chat input[aria-invalid='true'],
+  .chat textarea[aria-invalid='true'] {
+    border-color: var(--color-danger);
+  }
+
+  .chat :disabled {
+    cursor: not-allowed;
+  }
+
+  .chat input:disabled {
+    opacity: 0.7;
+  }
+
+  .hint,
+  .chat .form-message,
+  .notice {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .hint {
+    color: var(--color-ink-subtle);
+  }
+
+  .chat .form-message {
+    color: var(--color-danger);
+  }
+
+  .stack .button-pill {
+    justify-self: start;
+  }
+
+  /* A request in flight: the button says so. */
+  .chat button[aria-busy='true'],
+  .sign-out[aria-busy='true'] {
+    cursor: progress;
+    opacity: 0.7;
+  }
+
+  .danger,
+  .key-warnings button {
+    min-height: var(--target-min);
+    padding-inline: var(--space-4);
+    border: 1px solid color-mix(in srgb, var(--color-danger) 55%, var(--color-field));
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-danger);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out-expo);
+  }
+
+  .danger:hover,
+  .key-warnings button:hover {
+    background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  }
+
+  .danger:focus-visible,
+  .key-warnings button:focus-visible {
+    border-radius: var(--radius-pill);
+  }
+
+  /* Search (runs over the messages decrypted on this device) */
+  .search-results {
+    display: grid;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+  }
+
+  .search-results button {
+    display: grid;
+    gap: var(--space-1);
+    width: 100%;
+    min-height: var(--target-min);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--color-field-deep);
+    color: var(--color-ink);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .search-results button:hover {
+    border-color: var(--color-ink-subtle);
+  }
+
+  .search-result-meta {
+    color: var(--color-ink-subtle);
+    font-size: 0.75rem;
+  }
+
+  .search-result-text {
+    overflow-wrap: anywhere;
+  }
+
+  .search-empty {
+    margin-top: var(--space-3);
+  }
+
+  /* Room */
+  .room,
+  .room-placeholder {
+    grid-area: room;
+    min-height: 0;
+  }
+
+  .room {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+
+  .room-placeholder {
+    display: grid;
+    place-items: center;
+    padding: var(--space-6);
+    color: var(--color-ink-muted);
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .room-header {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .room-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    min-width: 0;
+  }
+
+  .room-header h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  /* The one place the green appears in the room: the state that keeps every message private. */
+  .room-title .tag {
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-pill);
+    background: var(--color-field-deep);
+    color: var(--color-ok);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    color: var(--color-ink-muted);
+    font-size: 0.875rem;
+  }
+
+  .members li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    white-space: nowrap;
+  }
+
+  /* Presence dot: drawn from data-online. */
+  .members li::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid var(--color-ink-subtle);
+    border-radius: 50%;
+  }
+
+  .members li[data-online='true']::before {
+    border-color: var(--color-ok);
+    background: var(--color-ok);
+  }
+
+  .room-actions {
+    margin-left: auto;
+  }
+
+  .room-actions-trigger {
+    padding-inline: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+  }
+
+  .room-actions-trigger:hover {
+    border-color: var(--color-ink-subtle);
+  }
+
+  .room-actions-trigger:focus-visible {
+    border-radius: var(--radius-pill);
+  }
+
+  /* A popover: in the top layer over the messages, closed by Escape or a click outside. Its
+     display is set only while open, or it would override the popover's own `display: none`.
+     Without anchor positioning the browser centres it in the viewport. */
+  .room-actions-panel {
+    display: none;
+    gap: var(--space-4);
+    justify-items: start;
+    width: min(22rem, 100vw - 2 * var(--space-5));
+    padding: var(--space-4) var(--space-5) var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--color-field-raised);
+    box-shadow: var(--shadow-popover);
+    color: var(--color-ink);
+  }
+
+  .room-actions-panel:popover-open {
+    display: grid;
+  }
+
+  .room-actions-panel::backdrop {
+    background: transparent;
+  }
+
+  .room-actions-panel form {
+    width: 100%;
+    margin-top: 0;
+  }
+
+  /* A member's identity key changed (S5): the room is paused until the user trusts the new key. */
+  .key-warnings {
+    display: grid;
+    flex-basis: 100%;
+    order: 1;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid color-mix(in srgb, var(--color-danger) 55%, var(--color-field));
+    border-radius: var(--radius-control);
+    background: var(--color-field-deep);
+    color: var(--color-danger);
+    font-size: 0.875rem;
+  }
+
+  .key-warnings button {
+    justify-self: start;
+  }
+
+  /* Messages: one centred reading column, own messages on the right. */
+  .messages-scroller {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5) max(var(--space-5), (100% - var(--column-max)) / 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .load-older {
+    align-self: center;
+    min-height: var(--target-min);
+    padding-inline: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-ink-muted);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .load-older:hover {
+    border-color: var(--color-ink-subtle);
+    color: var(--color-ink);
+  }
+
+  .load-older:focus-visible {
+    border-radius: var(--radius-pill);
+  }
+
+  /* The virtualized log: rows are absolutely placed by TanStack Virtual inside it. */
+  .messages {
+    position: relative;
+    flex: none;
+    width: 100%;
+  }
+
+  .message-row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    padding-block: calc(var(--space-2) / 2);
+  }
+
+  .messages-empty {
+    margin-block: auto;
+    align-self: center;
+    color: var(--color-ink-muted);
+    font-size: 0.9375rem;
+  }
+
+  .message {
+    display: grid;
+    gap: var(--space-1);
+    max-width: min(36rem, 82%);
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble)
+      var(--radius-bubble-tail);
+    background: var(--color-surface-soft);
+    color: var(--color-on-surface);
+  }
+
+  .message[data-own='true'] {
+    align-self: flex-end;
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble-tail)
+      var(--radius-bubble);
+    background: var(--color-accent);
+    color: var(--color-surface);
+  }
+
+  .message-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+    color: var(--color-on-surface-muted);
+    font-size: 0.75rem;
+  }
+
+  .message[data-own='true'] .message-meta,
+  .message[data-own='true'] .message-status {
+    color: color-mix(in srgb, var(--color-surface) 82%, var(--color-accent));
+  }
+
+  .message-sender {
+    font-weight: 600;
+  }
+
+  .message-time {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .message-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .message[data-decrypting='true'] .message-text {
+    opacity: 0.7;
+  }
+
+  /* No sender key for it on this device: the bubble says so instead of pretending. */
+  .message[data-undecryptable='true'] {
+    border-color: var(--color-ink-subtle);
+    border-style: dashed;
+    background: transparent;
+    color: var(--color-ink-muted);
+  }
+
+  .message[data-undecryptable='true'] .message-meta {
+    color: var(--color-ink-subtle);
+  }
+
+  .message[data-undecryptable='true'] .message-text {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .message[data-undecryptable='true'] .message-text::before {
+    content: '';
+    flex: none;
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--icon-alert) center / contain no-repeat;
+  }
+
+  /* Own-message status: the label is text; CSS draws the tick from data-status / data-failed. */
+  .message-status {
+    display: inline-flex;
+    align-items: center;
+    justify-self: end;
+    gap: var(--space-1);
+    font-size: 0.75rem;
+  }
+
+  .message-status::before {
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: center / contain no-repeat;
+  }
+
+  .message[data-status='pending'] .message-status::before {
+    content: '';
+    mask-image: var(--icon-clock);
+  }
+
+  .message[data-status='sent'] .message-status::before {
+    content: '';
+    mask-image: var(--icon-check);
+  }
+
+  .message[data-status='delivered'] .message-status::before,
+  .message[data-status='read'] .message-status::before {
+    content: '';
+    width: 20px;
+    mask-image: var(--icon-check-double);
+  }
+
+  .message[data-own='true'][data-status='read'] .message-status {
+    color: var(--color-surface);
+    font-weight: 600;
+  }
+
+  /* Still in the outbox: a darker bubble until the server acknowledges it. */
+  .message[data-own='true'][data-status='pending'] {
+    background: color-mix(in srgb, var(--color-accent) 62%, var(--color-field));
+  }
+
+  .message[data-own='true'][data-failed='true'] {
+    border-color: color-mix(in srgb, var(--color-danger) 60%, var(--color-field));
+    background: transparent;
+    color: var(--color-ink);
+  }
+
+  .message[data-own='true'][data-failed='true'] .message-meta {
+    color: var(--color-ink-subtle);
+  }
+
+  .message[data-own='true'][data-failed='true'] .message-status {
+    color: var(--color-danger);
+    font-weight: 600;
+  }
+
+  .message[data-failed='true'] .message-status::before {
+    content: '';
+    width: 16px;
+    mask-image: var(--icon-alert);
+  }
+
+  .message-retry {
+    min-height: var(--target-min);
+    margin-inline-start: var(--space-2);
+    padding-inline: var(--space-2);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  .typing {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 max(var(--space-5), (100% - var(--column-max)) / 2) var(--space-2);
+    color: var(--color-ink-subtle);
+    font-size: 0.8125rem;
+  }
+
+  .typing::before {
+    content: '';
+    flex: none;
+    width: 22px;
+    height: 6px;
+    background: radial-gradient(circle, currentColor 2.5px, transparent 3px) 0 50% / 8px 6px
+      repeat-x;
+  }
+
+  /* Composer: the room's primary action, always at the bottom. */
+  .composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--space-3);
+    padding: var(--space-3) max(var(--space-5), (100% - var(--column-max)) / 2) var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+
+  .chat .composer textarea {
+    min-height: 56px;
+    max-height: 12rem;
+    padding: var(--space-3) var(--space-4);
+    border-radius: 20px;
+    resize: vertical;
+    field-sizing: content;
+  }
+
+  @supports (field-sizing: content) {
+    .chat .composer textarea {
+      resize: none;
+    }
+  }
+
+  .composer-send {
+    min-width: 96px;
+  }
+
+  .notice {
+    grid-area: notice;
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--line);
+    background: var(--color-field-deep);
+    color: var(--color-danger);
+  }
+
+  /* The skip link jumps to the message box, so it exists only while that box is on screen. */
+  .chat:not(:has(.room)) > .skip-link,
+  .chat[data-show-rooms] > .skip-link {
+    display: none;
+  }
+
+  /* The rooms switches exist only on narrow screens. */
+  .rooms-switch {
+    display: none;
+  }
+}
+
+/* Under the trigger, its end edge aligned with the trigger's; flipped when it would overflow.
+   Gated so browsers without anchor positioning keep the centred popover. */
+@supports (position-area: block-end) {
+  .room-actions-panel {
+    inset: auto;
+    margin: var(--space-2) 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+}
+
+/* The dots of someone typing breathe. */
+@keyframes typing {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .typing::before {
+    animation: typing 1.2s var(--ease-out-expo) infinite alternate;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Responsive steps: < 1100px (--breakpoint-lg), < 900px (--breakpoint-md), < 600px (--breakpoint-sm).
+   ------------------------------------------------------------------------------------------------ */
+
+/* Tablet: a narrower chat sidebar, same two panes. */
+@media (width < 1100px) {
+  .chat {
+    --sidebar-width: 17rem;
+  }
+
+  .room-header,
+  .chat-header {
+    padding-inline: var(--space-4);
+  }
+}
+
+@media (width < 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-7);
+    min-height: 0;
+    padding-block: var(--space-7);
+  }
+
+  .visibility,
+  .faq {
+    padding-block: var(--space-8);
+  }
+
+  .visibility-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .site-footer-inner {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .footer-brand {
+    grid-column: 1 / -1;
+  }
+
+  /* Auth: one column, the form first, the note under it. */
+  .auth {
+    grid-template-columns: minmax(0, 32rem);
+    align-content: start;
+    gap: var(--space-6);
+    padding-block: var(--space-5) var(--space-7);
+  }
+
+  .auth-aside-lead {
+    max-inline-size: 22ch;
+  }
+
+  /* Chat: one pane at a time. The rooms list while no room is open (or while the switch asks for
+     it), the room otherwise; the composer stays at the bottom, under the thumb. */
+  .chat {
+    grid-template:
+      'header' auto
+      'main' minmax(0, 1fr)
+      'notice' auto
+      / minmax(0, 100%);
+  }
+
+  .chat-header {
+    gap: var(--space-2) var(--space-3);
+    min-height: 64px;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .banner {
+    flex-basis: 100%;
+    order: 3;
+    max-width: none;
+    padding-block: var(--space-1);
+  }
+
+  .sidebar,
+  .room,
+  .room-placeholder {
+    grid-area: main;
+  }
+
+  .sidebar {
+    padding: var(--space-4);
+    border-right: 0;
+    background: var(--color-field);
+  }
+
+  .room-placeholder {
+    display: none;
+  }
+
+  .chat:has(.room):not([data-show-rooms]) .sidebar,
+  .chat[data-show-rooms] .room {
+    display: none;
+  }
+
+  .rooms-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--target-min);
+    padding-inline: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .rooms-switch::before {
+    content: '';
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--icon-back) center / contain no-repeat;
+  }
+
+  .rooms-back {
+    flex-direction: row-reverse;
+    padding-inline: var(--space-3) var(--space-2);
+  }
+
+  .rooms-back::before {
+    mask-image: var(--icon-forward);
+  }
+
+  .room-header {
+    display: grid;
+    grid-template:
+      'back actions' auto
+      'title title' auto
+      'members members' auto
+      / minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+  }
+
+  .rooms-open {
+    grid-area: back;
+    justify-self: start;
+  }
+
+  .room-title {
+    grid-area: title;
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+  }
+
+  .room-actions {
+    grid-area: actions;
+    margin-left: 0;
+  }
+
+  .members {
+    grid-area: members;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    font-size: 0.8125rem;
+  }
+
+  .key-warnings {
+    grid-column: 1 / -1;
+  }
+
+  .room-header h2 {
+    overflow: hidden;
+    font-size: 1.0625rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .room-actions-trigger {
+    padding-inline: var(--space-3);
+    font-size: 0.875rem;
+  }
+
+  .room-actions-panel {
+    width: calc(100vw - 2 * var(--space-4));
+  }
+
+  .messages-scroller {
+    padding: var(--space-4);
+  }
+
+  .message {
+    max-width: 88%;
+  }
+
+  .typing {
+    padding-inline: var(--space-4);
+  }
+
+  .composer {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+  }
+
+  .chat .composer textarea {
+    max-height: 8rem;
+  }
+
+  .composer-send {
+    min-width: 0;
+    min-height: 56px;
+    padding-inline: var(--space-5);
+    font-size: 1rem;
+  }
+
+  .notice {
+    padding-inline: var(--space-4);
+  }
+}
+
+/* Tablet portrait: the room name fits between the two header actions. */
+@media (600px <= width < 900px) {
+  .room-header {
+    grid-template:
+      'back title actions' auto
+      'members members members' auto
+      / auto minmax(0, 1fr) auto;
+  }
+}
+
+@media (width < 600px) {
+  .shell {
+    width: calc(100% - 2 * var(--space-4));
+  }
+
+  .brand-name {
+    font-size: 1.25rem;
+  }
+
+  .link-quiet {
+    padding-inline: var(--space-3);
+  }
+
+  .button-pill {
+    padding-inline: var(--space-4);
+  }
+
+  .hero {
+    padding-block: var(--space-6) var(--space-7);
+  }
+
+  .hero-actions {
+    width: 100%;
+  }
+
+  .hero-actions .button-primary {
+    width: 100%;
+  }
+
+  .journey,
+  .visibility-group {
+    padding: var(--space-5);
+  }
+
+  .faq-trigger {
+    padding-inline: var(--space-4);
+  }
+
+  .faq-panel p {
+    padding-inline: var(--space-4);
+  }
+
+  .auth {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: var(--space-2) var(--space-6);
+  }
+
+  .auth-panel {
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-4) var(--space-4);
+  }
+
+  .auth-form fieldset {
+    gap: var(--space-4);
+  }
+}
+
+@media (width < 380px) {
+  .site-header .brand-name {
+    display: none;
+  }
+
+  .room-title .tag {
+    padding-inline: var(--space-2);
+    letter-spacing: 0.02em;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Forced colors (Windows High Contrast): box-shadows and backgrounds are dropped and borders are
+   repainted in one colour, so every state that relied on them gets a shape instead.
+   ------------------------------------------------------------------------------------------------ */
+
+@media (forced-colors: active) {
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible,
+  .auth-panel :where(a, button, input):focus-visible {
+    outline-color: Highlight;
+  }
+
+  .button-pill,
+  .button-primary {
+    border: 1px solid ButtonText;
+  }
+
+  .auth-form .field input:is(:user-invalid, [aria-invalid='true']),
+  .chat input[aria-invalid='true'],
+  .chat textarea[aria-invalid='true'] {
+    border-width: 3px;
+    border-style: dashed;
+  }
+
+  .rooms button[aria-current='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Mask icons and dots paint with their background: keep it, in the text colour. */
+  .journey-step::before,
+  .faq-trigger::after,
+  .panel summary::after,
+  .room-actions-trigger::after,
+  .rooms-switch::before,
+  .message-status::before,
+  .message[data-undecryptable='true'] .message-text::before,
+  .members li[data-online='true']::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .typing::before {
+    forced-color-adjust: none;
+    background-image: radial-gradient(circle, CanvasText 2.5px, transparent 3px);
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   View transitions: the router wraps each navigation (withViewTransitions), cross-document
+   navigations opt in too; the page cross-fades while the brand stays put. Off for reduced motion.
+   ------------------------------------------------------------------------------------------------ */
+
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root) {
+  animation: 180ms ease-in both page-out;
+}
+
+::view-transition-new(root) {
+  animation: 320ms var(--ease-out-expo) both page-in;
+}
+
+::view-transition-group(brand) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--ease-out-expo);
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  @view-transition {
+    navigation: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
+  .auth-form[aria-busy='true'] button[type='submit']::after {
+    animation: none;
+  }
+
+  .faq-trigger::after,
+  .panel summary::after,
+  .room-actions-trigger::after {
+    transition: none;
   }
 }
