@@ -54,7 +54,7 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
     DrizzleModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
-        connection: config.get('DATABASE_URL', { infer: true }),
+        connection: normalizePgConnectionUrl(config.get('DATABASE_URL', { infer: true })),
         drizzle,
         schema,
       }),
@@ -123,3 +123,24 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
   ],
 })
 export class AppModule {}
+
+/**
+ * Upgrades `sslmode=prefer|require|verify-ca` to explicit `verify-full` so pg-connection-string
+ * preserves its current TLS verification semantics without emitting the v3 deprecation warning.
+ */
+function normalizePgConnectionUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    const sslMode = parsed.searchParams.get('sslmode');
+    if (
+      (sslMode === 'prefer' || sslMode === 'require' || sslMode === 'verify-ca') &&
+      !parsed.searchParams.has('uselibpqcompat')
+    ) {
+      parsed.searchParams.set('sslmode', 'verify-full');
+      return parsed.toString();
+    }
+  } catch {
+    // Non-URL connection strings pass through unchanged.
+  }
+  return raw;
+}

@@ -32,6 +32,12 @@ export class MessagingApiService {
     );
   }
 
+  async leaveRoom(roomId: string): Promise<RoomSummary> {
+    return firstValueFrom(
+      this.http.delete<RoomSummary>(`/api/rooms/${roomId}/members/me`, { withCredentials: true }),
+    );
+  }
+
   async listIdentityKeys(roomId: string): Promise<IdentityKeyView[]> {
     return firstValueFrom(
       this.http.get<IdentityKeyView[]>(`/api/rooms/${roomId}/keys`, { withCredentials: true }),

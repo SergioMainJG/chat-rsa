@@ -8,7 +8,7 @@ import type {
 
 import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Outbox } from '@nestjs/outbox';
+import { InMemoryOutboxStore, Outbox, OutboxStorage } from '@nestjs/outbox';
 import { ResilienceService } from '@nestjs/resilience';
 
 import {
@@ -44,6 +44,7 @@ export class MessagingService {
     @Inject(MESSAGING_REPOSITORY) private readonly repo: MessagingRepository,
     private readonly events: EventEmitter2,
     private readonly outbox: Outbox,
+    private readonly outboxStorage: OutboxStorage,
     private readonly resilience: ResilienceService,
   ) {}
 
@@ -159,14 +160,15 @@ export class MessagingService {
     const message = serializeMessageView(result.message);
     if (!result.duplicate) {
       const event: MessageCreatedEvent = { duplicate: false, message };
-      await this.outbox.add(
-        { roomId: message.roomId },
-        {
-          key: message.roomId,
-          payload: event,
-          topic: MESSAGING_EVENTS.MESSAGE_CREATED,
-        },
-      );
+      const outboxEntry = {
+        key: message.roomId,
+        payload: event,
+        topic: MESSAGING_EVENTS.MESSAGE_CREATED,
+      };
+      const store = this.outboxStorage.messages;
+      await (store instanceof InMemoryOutboxStore
+        ? store.transaction(async (tx) => this.outbox.add(tx, outboxEntry))
+        : this.outbox.add({ roomId: message.roomId }, outboxEntry));
       this.events.emit(MESSAGING_EVENTS.MESSAGE_CREATED, event);
     }
     return { duplicate: result.duplicate, message };
