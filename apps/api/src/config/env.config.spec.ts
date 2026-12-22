@@ -5,9 +5,16 @@ const BASE_DEFAULTS = {
   JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters-long',
   NODE_ENV: 'development',
   PORT: 3000,
+  RATE_LIMIT_FRAME_CAPACITY: 30,
+  RATE_LIMIT_FRAME_REFILL: 10,
+  RATE_LIMIT_IP_CAPACITY: 120,
+  RATE_LIMIT_IP_REFILL: 20,
   RATE_LIMIT_SIGNIN_CAPACITY: 10,
   RATE_LIMIT_SIGNIN_REFILL: 1 / 30,
+  RATE_LIMIT_USER_CAPACITY: 60,
+  RATE_LIMIT_USER_REFILL: 10,
   SESSION_MAX_AGE_SECONDS: 604_800,
+  SOCKET_MAX_PER_USER: 5,
 };
 
 describe('validateEnv', () => {
@@ -65,6 +72,10 @@ describe('validateEnv', () => {
     [{ RATE_LIMIT_SIGNIN_CAPACITY: '2.5' }, /RATE_LIMIT_SIGNIN_CAPACITY/u],
     [{ RATE_LIMIT_SIGNIN_REFILL: '0' }, /RATE_LIMIT_SIGNIN_REFILL/u],
     [{ RATE_LIMIT_SIGNIN_REFILL: 'fast' }, /RATE_LIMIT_SIGNIN_REFILL/u],
+    [{ RATE_LIMIT_IP_CAPACITY: '0' }, /RATE_LIMIT_IP_CAPACITY/u],
+    [{ RATE_LIMIT_USER_REFILL: '0' }, /RATE_LIMIT_USER_REFILL/u],
+    [{ RATE_LIMIT_FRAME_CAPACITY: '1.5' }, /RATE_LIMIT_FRAME_CAPACITY/u],
+    [{ SOCKET_MAX_PER_USER: '0' }, /SOCKET_MAX_PER_USER/u],
   ])('fails fast on %o', (env, message) => {
     expect(() => validateEnv(env)).toThrow(message);
   });
@@ -81,6 +92,29 @@ describe('validateEnv', () => {
       AUTH_PASSWORD_LOG_N: 16,
       RATE_LIMIT_SIGNIN_CAPACITY: 3,
       RATE_LIMIT_SIGNIN_REFILL: 0.5,
+    });
+  });
+
+  it('reads the Socket.IO handshake, frame and connection limits when set', () => {
+    expect(
+      validateEnv({
+        RATE_LIMIT_FRAME_CAPACITY: '3',
+        RATE_LIMIT_FRAME_REFILL: '0.001',
+        RATE_LIMIT_IP_CAPACITY: '500',
+        RATE_LIMIT_IP_REFILL: '50',
+        RATE_LIMIT_USER_CAPACITY: '7',
+        RATE_LIMIT_USER_REFILL: '2',
+        SOCKET_MAX_PER_USER: '2',
+      }),
+    ).toEqual({
+      ...BASE_DEFAULTS,
+      RATE_LIMIT_FRAME_CAPACITY: 3,
+      RATE_LIMIT_FRAME_REFILL: 0.001,
+      RATE_LIMIT_IP_CAPACITY: 500,
+      RATE_LIMIT_IP_REFILL: 50,
+      RATE_LIMIT_USER_CAPACITY: 7,
+      RATE_LIMIT_USER_REFILL: 2,
+      SOCKET_MAX_PER_USER: 2,
     });
   });
 });

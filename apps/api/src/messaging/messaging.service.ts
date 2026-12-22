@@ -8,7 +8,7 @@ import type {
 
 import { Inject, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { InMemoryOutboxStore, Outbox, OutboxStorage } from '@nestjs/outbox';
+import { Outbox } from '@nestjs/outbox';
 import { ResilienceService } from '@nestjs/resilience';
 
 import {
@@ -44,7 +44,6 @@ export class MessagingService {
     @Inject(MESSAGING_REPOSITORY) private readonly repo: MessagingRepository,
     private readonly events: EventEmitter2,
     private readonly outbox: Outbox,
-    private readonly outboxStorage: OutboxStorage,
     private readonly resilience: ResilienceService,
   ) {}
 
@@ -154,28 +153,36 @@ export class MessagingService {
     return serialized;
   }
 
+  /**
+   * Stores the message and its `MESSAGE_CREATED` outbox entry in one transaction (A1); the outbox
+   * relay then fans `message.new` out to the room (at least once: clients dedupe by sender and
+   * idempotency key). A resend of a stored message returns it as `duplicate` and enqueues nothing.
+   * `originSocketId` is the sending socket, left out of the fan-out because it gets the ack.
+   */
   async sendMessage(
     actorId: number,
     rawBody: unknown,
-    origin: 'rest' | 'ws' = 'rest',
+    originSocketId: null | string = null,
   ): Promise<PersistMessageResult> {
     const input = validateSendMessageBody(rawBody);
-    const result = await this.executeDb(async () => this.repo.persistMessage(actorId, input));
-    const message = serializeMessageView(result.message);
+    const result = await this.executeDb(async () =>
+      this.repo.persistMessage(actorId, input, async (tx, stored) => {
+        const event: MessageCreatedEvent = {
+          excludeSocketId: originSocketId,
+          message: serializeMessageView(stored),
+        };
+        await this.outbox.add(tx, {
+          key: stored.roomId,
+          payload: event,
+          topic: MESSAGING_EVENTS.MESSAGE_CREATED,
+        });
+      }),
+    );
     if (!result.duplicate) {
-      const event: MessageCreatedEvent = { duplicate: false, message, origin };
-      const outboxEntry = {
-        key: message.roomId,
-        payload: event,
-        topic: MESSAGING_EVENTS.MESSAGE_CREATED,
-      };
-      const store = this.outboxStorage.messages;
-      await (store instanceof InMemoryOutboxStore
-        ? store.transaction(async (tx) => this.outbox.add(tx, outboxEntry))
-        : this.outbox.add({ roomId: message.roomId }, outboxEntry));
-      this.events.emit(MESSAGING_EVENTS.MESSAGE_CREATED, event);
+      // Committed: poll now instead of waiting for the relay's next tick.
+      this.outbox.notify();
     }
-    return { duplicate: result.duplicate, message };
+    return { duplicate: result.duplicate, message: serializeMessageView(result.message) };
   }
 
   async uploadSenderKeyEnvelopes(

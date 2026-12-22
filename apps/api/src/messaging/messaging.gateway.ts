@@ -1,4 +1,4 @@
-import type { Server, Socket } from 'socket.io';
+import type { ExtendedError, Server, Socket } from 'socket.io';
 
 import {
   type ClientToServerEvents,
@@ -21,19 +21,30 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
+import { OnOutboxMessage } from '@nestjs/outbox';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
   ConnectedSocket,
   MessageBody,
   type OnGatewayConnection,
   type OnGatewayDisconnect,
+  type OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 
-import { SessionTokenService } from '../auth/session-token.service.js';
+import type { BucketPolicy } from '../common/rate-limit/token-bucket.js';
+import type { UserRow } from '../database/schema.js';
+
+import {
+  SessionTokenService,
+  TOKEN_LIFETIME_SECONDS,
+  type VerifiedSessionToken,
+} from '../auth/session-token.service.js';
 import { USERS_REPOSITORY, type UsersRepository } from '../auth/users.repository.js';
+import { parseTrustedProxies, resolveClientIp } from '../common/http/client-ip.js';
+import { RATE_LIMITER, RateLimiter } from '../common/rate-limit/rate-limiter.js';
 import { type Env, parseTrustedOrigins } from '../config/env.config.js';
 import {
   AUTH_EVENTS,
@@ -46,14 +57,16 @@ import {
 } from './messaging.events.js';
 import { MessagingService } from './messaging.service.js';
 
-const FRAME_BURST = 30;
-const FRAME_REFILL_PER_SECOND = 10;
+/**
+ * Largest frame Socket.IO accepts (legacy `MAX_FRAME_BYTES`): a 64 KiB ciphertext in base64 plus
+ * the other fields. Larger ones close the connection.
+ */
+export const MAX_FRAME_BYTES = 128 * 1024;
 const MAX_TIMEOUT_MS = 2_147_483_647;
-
-type FrameBucket = {
-  lastRefillMs: number;
-  tokens: number;
-};
+/** How long a signed-out session id is remembered: one token lifetime (legacy `closedSessions`). */
+const REVOKED_SESSION_MEMORY_MS = (TOKEN_LIFETIME_SECONDS + 60) * 1000;
+/** Inbox off: a redelivered `message.new` is harmless, clients dedupe by sender and idempotency key. */
+const MESSAGE_NEW_CONSUMER = 'messaging-gateway.message-new';
 
 type SocketSession = {
   expiresAt: number;
@@ -65,31 +78,70 @@ type SocketSession = {
 type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
+/**
+ * Socket.IO `/socket.io` gateway. Limits (B4, legacy parity): every handshake spends the client
+ * IP's bucket `ip:<ip>` before anything else, and once authenticated the user's bucket `user:<id>`;
+ * a user holds at most `SOCKET_MAX_PER_USER` sockets (default 5); frames spend the user's bucket
+ * `frame:<userId>`, so reconnecting does not refill it; frames over 128 KiB close the connection.
+ */
 @Public()
 @SkipThrottle()
 @WebSocketGateway({
   cors: false,
+  maxHttpBufferSize: MAX_FRAME_BYTES,
   path: SOCKET_IO_PATH,
 })
 export class MessagingGateway
-  implements BeforeApplicationShutdown, OnGatewayConnection, OnGatewayDisconnect
+  implements BeforeApplicationShutdown, OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit
 {
   @WebSocketServer()
   server!: TypedServer;
 
-  private readonly bucketsBySocket = new Map<string, FrameBucket>();
   private draining = false;
+  private readonly framePolicy: BucketPolicy;
   private readonly inFlightFrames = new Set<Promise<unknown>>();
+  private readonly ipPolicy: BucketPolicy;
+  private readonly maxSocketsPerUser: number;
+  /**
+   * Signed-out session ids and when they may be forgotten (epoch ms), like the legacy
+   * `closedSessions`.
+   */
+  private readonly revokedSessions = new Map<string, number>();
   private readonly sessionBySocket = new Map<string, SocketSession>();
   /** Tracks active socket IDs per user for room presence broadcasts. */
   private readonly socketsByUser = new Map<number, Set<string>>();
+  private readonly trustedProxies: ReadonlySet<string>;
+  private readonly userPolicy: BucketPolicy;
 
   constructor(
     private readonly config: ConfigService<Env, true>,
     private readonly tokens: SessionTokenService,
     @Inject(USERS_REPOSITORY) private readonly users: UsersRepository,
     private readonly messaging: MessagingService,
-  ) {}
+    @Inject(RATE_LIMITER) private readonly limiter: RateLimiter,
+  ) {
+    this.framePolicy = {
+      capacity: config.get('RATE_LIMIT_FRAME_CAPACITY', { infer: true }),
+      refillPerSecond: config.get('RATE_LIMIT_FRAME_REFILL', { infer: true }),
+    };
+    this.ipPolicy = {
+      capacity: config.get('RATE_LIMIT_IP_CAPACITY', { infer: true }),
+      refillPerSecond: config.get('RATE_LIMIT_IP_REFILL', { infer: true }),
+    };
+    this.userPolicy = {
+      capacity: config.get('RATE_LIMIT_USER_CAPACITY', { infer: true }),
+      refillPerSecond: config.get('RATE_LIMIT_USER_REFILL', { infer: true }),
+    };
+    this.maxSocketsPerUser = config.get('SOCKET_MAX_PER_USER', { infer: true });
+    this.trustedProxies = parseTrustedProxies(config.get('TRUSTED_PROXY_IPS', { infer: true }));
+  }
+
+  /** Every handshake spends its client IP's bucket before it is authenticated (B4). */
+  afterInit(server: TypedServer): void {
+    server.use((socket, next) => {
+      void this.guardHandshake(socket, next);
+    });
+  }
 
   /** Rejects new frames, drains in-flight handlers (up to 5s), and clears timers on SIGTERM. */
   async beforeApplicationShutdown(): Promise<void> {
@@ -108,8 +160,8 @@ export class MessagingGateway
       }
     }
     this.sessionBySocket.clear();
-    this.bucketsBySocket.clear();
     this.socketsByUser.clear();
+    this.revokedSessions.clear();
   }
 
   async handleConnection(client: TypedSocket): Promise<void> {
@@ -124,37 +176,38 @@ export class MessagingGateway
       return;
     }
 
-    const authToken = extractHandshakeToken(client);
-    const verified = authToken ? await this.tokens.verifyToken(authToken) : null;
-    if (!verified) {
-      client.emit('error', { code: 'auth_failed', message: 'Unauthorized', ref: null });
-      client.disconnect(true);
+    const identity = await this.authenticate(client);
+    if (!identity || !client.connected) {
       return;
     }
+    const { user, verified } = identity;
 
-    const user = await this.users.findById(verified.userId);
-    if (!user) {
-      client.emit('error', { code: 'auth_failed', message: 'Unauthorized', ref: null });
-      client.disconnect(true);
+    // From the size check to the registration nothing awaits, so concurrent handshakes of one user
+    // cannot all pass the cap.
+    const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
+    if (existing.size >= this.maxSocketsPerUser) {
+      refuse(client, 'rate_limited', 'Too many connections');
       return;
     }
-
-    const session: SocketSession = {
+    const isFirstSocket = existing.size === 0;
+    this.sessionBySocket.set(client.id, {
       expiresAt: verified.expiresAt,
       sessionId: verified.sessionId,
       timer: null,
       userId: user.id,
-    };
-    this.sessionBySocket.set(client.id, session);
-    this.bucketsBySocket.set(client.id, { lastRefillMs: Date.now(), tokens: FRAME_BURST });
-    this.scheduleExpiry(client, client.id, session.expiresAt);
-
-    const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
-    const isFirstSocket = existing.size === 0;
+    });
     existing.add(client.id);
     this.socketsByUser.set(user.id, existing);
+    this.scheduleExpiry(client, client.id, verified.expiresAt);
+
+    if (!(await this.confirmNotRevoked(client, verified.sessionId))) {
+      return;
+    }
 
     const rooms = await this.messaging.listRoomsForUser(user.id);
+    if (!this.sessionBySocket.has(client.id)) {
+      return;
+    }
     const roomIds = rooms.map((r) => r.id);
 
     await Promise.all(rooms.map(async (room) => client.join(roomChannel(room.id))));
@@ -181,25 +234,10 @@ export class MessagingGateway
   }
 
   async handleDisconnect(client: TypedSocket): Promise<void> {
-    const session = this.sessionBySocket.get(client.id);
-    this.sessionBySocket.delete(client.id);
-    this.bucketsBySocket.delete(client.id);
-    if (!session) {
+    const session = this.unregister(client.id);
+    if (!session || this.socketsByUser.has(session.userId)) {
       return;
     }
-    if (session.timer !== null) {
-      clearTimeout(session.timer);
-      session.timer = null;
-    }
-    const sockets = this.socketsByUser.get(session.userId);
-    if (!sockets) {
-      return;
-    }
-    sockets.delete(client.id);
-    if (sockets.size > 0) {
-      return;
-    }
-    this.socketsByUser.delete(session.userId);
 
     const rooms = await this.messaging.listRoomsForUser(session.userId).catch(() => []);
     for (const room of rooms) {
@@ -249,14 +287,15 @@ export class MessagingGateway
     });
   }
 
-  @OnEvent(MESSAGING_EVENTS.MESSAGE_CREATED)
-  onMessageCreated(event: MessageCreatedEvent): void {
-    if (event.duplicate || event.origin !== 'rest') {
-      return;
-    }
-    this.server.to(roomChannel(event.message.roomId)).emit('message.new', {
-      message: event.message,
-    });
+  /** The outbox relay's delivery of a stored message (A1): `message.new` to the room, at least once. */
+  @OnOutboxMessage(MESSAGING_EVENTS.MESSAGE_CREATED, {
+    consumer: MESSAGE_NEW_CONSUMER,
+    inbox: false,
+  })
+  deliverMessageCreated(event: MessageCreatedEvent): void {
+    const room = this.server.to(roomChannel(event.message.roomId));
+    const audience = event.excludeSocketId === null ? room : room.except(event.excludeSocketId);
+    audience.emit('message.new', { message: event.message });
   }
 
   @SubscribeMessage('message.send')
@@ -264,23 +303,19 @@ export class MessagingGateway
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: MessageSendPayload | null | undefined,
   ): Promise<void> {
-    const userId = this.authorizeFrame(client, payload?.idempotencyKey ?? null);
+    const userId = await this.authorizeFrame(client, payload?.idempotencyKey ?? null);
     if (userId === null) {
       return;
     }
     const work = (async () => {
       try {
-        const result = await this.messaging.sendMessage(userId, payload, 'ws');
+        // The room hears of it from the outbox relay (A1), every socket but this one.
+        const result = await this.messaging.sendMessage(userId, payload, client.id);
         client.emit('message.ack', {
           duplicate: result.duplicate,
           idempotencyKey: result.message.idempotencyKey,
           message: result.message,
         });
-        if (!result.duplicate) {
-          client.to(roomChannel(result.message.roomId)).emit('message.new', {
-            message: result.message,
-          });
-        }
       } catch (error: unknown) {
         client.emit('error', mapSocketError(error, payload?.idempotencyKey ?? null));
       }
@@ -294,7 +329,7 @@ export class MessagingGateway
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | ReceiptPayload | undefined,
   ): Promise<void> {
-    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
     if (userId === null || !payload) {
       return;
     }
@@ -321,7 +356,7 @@ export class MessagingGateway
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | RoomSubscribePayload | undefined,
   ): Promise<void> {
-    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
     if (userId === null || !payload) {
       return;
     }
@@ -362,6 +397,7 @@ export class MessagingGateway
 
   @OnEvent(AUTH_EVENTS.SESSION_REVOKED)
   onSessionRevoked(event: SessionRevokedEvent): void {
+    this.rememberRevoked(event.sessionId);
     for (const [socketId, session] of this.sessionBySocket.entries()) {
       if (session.sessionId === event.sessionId) {
         const sock = this.server.sockets.sockets.get(socketId);
@@ -378,7 +414,7 @@ export class MessagingGateway
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | TypingPayload | undefined,
   ): Promise<void> {
-    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
     if (userId === null || typeof payload?.active !== 'boolean') {
       return;
     }
@@ -394,7 +430,42 @@ export class MessagingGateway
     }
   }
 
-  private authorizeFrame(client: TypedSocket, ref: null | string): null | number {
+  /** The IP bucket for a handshake; `null` admits it, an error refuses it (`connect_error`). */
+  private async admitHandshake(socket: TypedSocket): Promise<ExtendedError | null> {
+    const ip = resolveClientIp(
+      socket.handshake.address,
+      socket.handshake.headers['cf-connecting-ip'],
+      this.trustedProxies,
+    );
+    const attempt = await this.limiter.take(`ip:${ip}`, this.ipPolicy);
+    return attempt.allowed ? null : handshakeError('rate_limited', 'Too many requests');
+  }
+
+  /** Verifies the token and spends the user's handshake bucket; refuses the socket on failure. */
+  private async authenticate(
+    client: TypedSocket,
+  ): Promise<null | { readonly user: UserRow; readonly verified: VerifiedSessionToken }> {
+    const authToken = extractHandshakeToken(client);
+    const verified = authToken ? await this.tokens.verifyToken(authToken) : null;
+    if (!verified || this.isRevokedLocally(verified.sessionId)) {
+      refuse(client, 'auth_failed', 'Unauthorized');
+      return null;
+    }
+    const attempt = await this.limiter.take(`user:${String(verified.userId)}`, this.userPolicy);
+    if (!attempt.allowed) {
+      refuse(client, 'rate_limited', 'Too many requests');
+      return null;
+    }
+    const user = await this.users.findById(verified.userId);
+    if (!user) {
+      refuse(client, 'auth_failed', 'Unauthorized');
+      return null;
+    }
+    return { user, verified };
+  }
+
+  /** The frame's user, or `null` (after telling the client why, when it should know). */
+  private async authorizeFrame(client: TypedSocket, ref: null | string): Promise<null | number> {
     if (this.draining) {
       client.emit('error', { code: 'internal', message: 'Server shutting down', ref });
       return null;
@@ -403,24 +474,62 @@ export class MessagingGateway
     if (!session) {
       return null;
     }
-    const nowMs = Date.now();
-    if (nowMs >= session.expiresAt * 1000) {
+    if (this.isRevokedLocally(session.sessionId)) {
+      // Its disconnect unregisters it and tells the rooms it went offline.
+      refuse(client, 'auth_failed', 'Session revoked');
+      return null;
+    }
+    if (Date.now() >= session.expiresAt * 1000) {
       client.emit('error', { code: 'auth_failed', message: 'Session expired', ref });
       client.disconnect(true);
       return null;
     }
-    const bucket = this.bucketsBySocket.get(client.id);
-    if (bucket) {
-      const elapsedSec = Math.max(0, (nowMs - bucket.lastRefillMs) / 1000);
-      bucket.tokens = Math.min(FRAME_BURST, bucket.tokens + elapsedSec * FRAME_REFILL_PER_SECOND);
-      bucket.lastRefillMs = nowMs;
-      if (bucket.tokens < 1) {
-        client.emit('error', { code: 'rate_limited', message: 'Too many requests', ref });
-        return null;
-      }
-      bucket.tokens -= 1;
+    let attempt;
+    try {
+      attempt = await this.limiter.take(`frame:${String(session.userId)}`, this.framePolicy);
+    } catch {
+      client.emit('error', { code: 'internal', message: 'An unexpected error occurred', ref });
+      return null;
     }
-    return session.userId;
+    if (!attempt.allowed) {
+      client.emit('error', { code: 'rate_limited', message: 'Too many requests', ref });
+      return null;
+    }
+    // Signed out or disconnected while the bucket answered.
+    return this.sessionBySocket.has(client.id) ? session.userId : null;
+  }
+
+  /**
+   * B3: a sign-out while the handshake was being authenticated found no registered socket to close.
+   * Registered now, a later sign-out closes it; one that already happened (in this process, or in
+   * another through the revocation store) is caught here. `true` while the socket may stay.
+   */
+  private async confirmNotRevoked(client: TypedSocket, sessionId: string): Promise<boolean> {
+    if (this.isRevokedLocally(sessionId) || (await this.tokens.isRevoked(sessionId))) {
+      if (this.unregister(client.id)) {
+        refuse(client, 'auth_failed', 'Session revoked');
+      }
+      return false;
+    }
+    return this.sessionBySocket.has(client.id);
+  }
+
+  /** Socket.IO middleware: admits the handshake or refuses it with a `connect_error`. */
+  private async guardHandshake(
+    socket: TypedSocket,
+    next: (error?: ExtendedError) => void,
+  ): Promise<void> {
+    let refusal: ExtendedError | null;
+    try {
+      refusal = await this.admitHandshake(socket);
+    } catch {
+      refusal = handshakeError('internal', 'An unexpected error occurred');
+    }
+    if (refusal) {
+      next(refusal);
+    } else {
+      next();
+    }
   }
 
   private isOriginAllowed(client: TypedSocket): boolean {
@@ -444,8 +553,30 @@ export class MessagingGateway
     return false;
   }
 
+  private isRevokedLocally(sessionId: string): boolean {
+    const forgetAt = this.revokedSessions.get(sessionId);
+    if (forgetAt === undefined) {
+      return false;
+    }
+    if (forgetAt <= Date.now()) {
+      this.revokedSessions.delete(sessionId);
+      return false;
+    }
+    return true;
+  }
+
   private onlineMembers(memberIds: readonly number[]): number[] {
     return memberIds.filter((id) => (this.socketsByUser.get(id)?.size ?? 0) > 0);
+  }
+
+  private rememberRevoked(sessionId: string): void {
+    const now = Date.now();
+    for (const [revoked, forgetAt] of this.revokedSessions) {
+      if (forgetAt <= now) {
+        this.revokedSessions.delete(revoked);
+      }
+    }
+    this.revokedSessions.set(sessionId, now + REVOKED_SESSION_MEMORY_MS);
   }
 
   private scheduleExpiry(client: TypedSocket, socketId: string, expiresAt: number): void {
@@ -485,6 +616,24 @@ export class MessagingGateway
       this.inFlightFrames.delete(work);
     });
   }
+
+  /** Forgets a socket's session (timer, per-user set); returns it, or `null` if it had none. */
+  private unregister(socketId: string): null | SocketSession {
+    const session = this.sessionBySocket.get(socketId);
+    if (!session) {
+      return null;
+    }
+    this.sessionBySocket.delete(socketId);
+    if (session.timer !== null) {
+      clearTimeout(session.timer);
+    }
+    const sockets = this.socketsByUser.get(session.userId);
+    sockets?.delete(socketId);
+    if (sockets?.size === 0) {
+      this.socketsByUser.delete(session.userId);
+    }
+    return session;
+  }
 }
 
 function extractHandshakeToken(client: TypedSocket): string | undefined {
@@ -514,6 +663,11 @@ function extractHandshakeToken(client: TypedSocket): string | undefined {
   return undefined;
 }
 
+/** A `connect_error` for a refused handshake; `data` has the shape of an `error` frame. */
+function handshakeError(code: SocketErrorCode, message: string): ExtendedError {
+  return Object.assign(new Error(message), { data: { code, message, ref: null } });
+}
+
 function hasSessionCookie(cookieHeader: string | undefined): boolean {
   if (typeof cookieHeader !== 'string') {
     return false;
@@ -538,6 +692,12 @@ function mapSocketError(
     return { code: 'validation', message: error.message, ref };
   }
   return { code: 'internal', message: 'An unexpected error occurred', ref };
+}
+
+/** Tells the client why, then closes its connection. */
+function refuse(client: TypedSocket, code: SocketErrorCode, message: string): void {
+  client.emit('error', { code, message, ref: null });
+  client.disconnect(true);
 }
 
 function roomChannel(roomId: string): string {

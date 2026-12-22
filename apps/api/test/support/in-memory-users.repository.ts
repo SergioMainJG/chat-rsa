@@ -7,8 +7,16 @@ import type { UserRow } from '../../src/database/schema.js';
 
 /** `UsersRepository` kept in memory, so e2e tests can read and seed stored password hashes. */
 export class InMemoryUsersRepository implements UsersRepository {
-  private nextId = 1;
+  private nextId: number;
   private readonly rows = new Map<number, UserRow>();
+
+  /**
+   * `firstId` lets a test pick ids no earlier run used, for state keyed by user id that outlives
+   * the process (rate-limit buckets in Valkey).
+   */
+  constructor(firstId = 1) {
+    this.nextId = firstId;
+  }
 
   // eslint-disable-next-line @typescript-eslint/require-await -- in-memory fake of an async port
   async create(input: CreateUserInput): Promise<PublicUser> {

@@ -52,8 +52,16 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
         db: { retry: 2, timeout: '5s' },
       },
     }),
+    // @nestjs/idempotency 1.0.0 ships only an in-memory store; a Valkey/PostgreSQL one is T7d. The
+    // messages table's UNIQUE (sender_id, idempotency_key) still answers every resend with the
+    // stored original, on any instance.
     IdempotencyModule.forRoot({ allowInMemoryStorage: true }),
-    OutboxModule.forRoot({ allowInMemoryStorage: true, relay: { enabled: false } }),
+    // The relay publishes `message.new` from the outbox (A1). Its PostgreSQL store is registered
+    // by `DrizzleMessagingRepository`; production refuses to start on the in-memory one.
+    OutboxModule.forRoot({
+      relay: { enabled: true },
+      retry: { attempts: 5, backoff: { delay: '200ms', maxDelay: '5s' } },
+    }),
     DrizzleModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({

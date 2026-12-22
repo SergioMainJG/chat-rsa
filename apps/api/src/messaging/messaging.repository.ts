@@ -15,8 +15,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
+import { OutboxStorage } from '@nestjs/outbox';
+import { fromDrizzle, PostgresOutboxStore } from '@nestjs/outbox/postgres';
 import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 
+import { OUTBOX_SCHEMA } from '../database/outbox-schema.js';
 import {
   messages,
   roomMembers,
@@ -58,7 +61,16 @@ export type MessagingRepository = {
     roomId: string,
     keyEpoch?: number,
   ) => Promise<SenderKeyEnvelopeView[]>;
-  persistMessage: (actorId: number, input: ValidatedSendMessage) => Promise<PersistMessageResult>;
+  /**
+   * Stores a new message and calls `enqueue` with the open transaction, so its outbox entry commits
+   * or rolls back with it (A1). A resend of a stored message returns it as `duplicate` without
+   * calling `enqueue`.
+   */
+  persistMessage: (
+    actorId: number,
+    input: ValidatedSendMessage,
+    enqueue: EnqueueMessageCreated,
+  ) => Promise<PersistMessageResult>;
   recordReceipt: (
     actorId: number,
     roomId: string,
@@ -75,6 +87,9 @@ export type MessagingRepository = {
   ) => Promise<{ readonly keyEpoch: number; readonly stored: number }>;
 };
 
+/** Writes the outbox entry of a new message through `tx`, the transaction that inserts it. */
+export type EnqueueMessageCreated = (tx: unknown, message: MessageView) => Promise<void>;
+
 export type PersistMessageResult = {
   readonly duplicate: boolean;
   readonly message: MessageView;
@@ -88,7 +103,21 @@ export type ReceiptView = {
 
 @Injectable()
 export class DrizzleMessagingRepository implements MessagingRepository {
-  constructor(@InjectDrizzle() private readonly db: NodePgDatabase) {}
+  constructor(
+    @InjectDrizzle() private readonly db: NodePgDatabase,
+    outboxStorage: OutboxStorage,
+  ) {
+    // The outbox store joins this repository's Drizzle transactions, so it is registered here:
+    // a test that replaces the repository gets the in-memory store, whose handles match its own.
+    // `migrate: false`: `applyDatabaseSchema` migrates the schema before the app listens, and the
+    // store checks its version at its first call (lazily, so the app builds without a database).
+    const outboxStore = new PostgresOutboxStore({
+      executor: fromDrizzle(db),
+      migrate: false,
+      schema: OUTBOX_SCHEMA,
+    });
+    outboxStorage.registerSource({ inbox: outboxStore, messages: outboxStore });
+  }
 
   async addMember(actorId: number, roomId: string, userId: number): Promise<RoomSummary> {
     const room = await this.getRoomForMember(actorId, roomId);
@@ -326,46 +355,53 @@ export class DrizzleMessagingRepository implements MessagingRepository {
   async persistMessage(
     actorId: number,
     input: ValidatedSendMessage,
+    enqueue: EnqueueMessageCreated,
   ): Promise<PersistMessageResult> {
     const room = await this.getRoomForMember(actorId, input.roomId);
 
-    const existingRows = await this.db
-      .select()
-      .from(messages)
-      .where(and(eq(messages.senderId, actorId), eq(messages.idempotencyKey, input.idempotencyKey)))
-      .limit(1);
-    const existing = existingRows.at(0);
-    if (existing) {
-      if (existing.roomId !== input.roomId) {
-        throw new ConflictException('Idempotency key already used in another room');
+    return this.db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(messages)
+        .where(
+          and(eq(messages.senderId, actorId), eq(messages.idempotencyKey, input.idempotencyKey)),
+        )
+        .limit(1);
+      const existing = existingRows.at(0);
+      if (existing) {
+        if (existing.roomId !== input.roomId) {
+          throw new ConflictException('Idempotency key already used in another room');
+        }
+        return { duplicate: true, message: toMessageView(existing) };
       }
-      return { duplicate: true, message: toMessageView(existing) };
-    }
 
-    if (input.keyEpoch !== room.keyEpoch) {
-      throw new ConflictException('Room key epoch is stale');
-    }
+      if (input.keyEpoch !== room.keyEpoch) {
+        throw new ConflictException('Room key epoch is stale');
+      }
 
-    const insertedRows = await this.db
-      .insert(messages)
-      .values({
-        authTag: input.authTag,
-        chainIndex: input.chainIndex,
-        ciphertext: input.ciphertext,
-        idempotencyKey: input.idempotencyKey,
-        iv: input.iv,
-        keyEpoch: input.keyEpoch,
-        roomId: input.roomId,
-        senderId: actorId,
-        signature: input.signature,
-      })
-      .returning();
+      const insertedRows = await tx
+        .insert(messages)
+        .values({
+          authTag: input.authTag,
+          chainIndex: input.chainIndex,
+          ciphertext: input.ciphertext,
+          idempotencyKey: input.idempotencyKey,
+          iv: input.iv,
+          keyEpoch: input.keyEpoch,
+          roomId: input.roomId,
+          senderId: actorId,
+          signature: input.signature,
+        })
+        .returning();
 
-    const inserted = insertedRows.at(0);
-    if (!inserted) {
-      throw new Error('Message insert returned no row');
-    }
-    return { duplicate: false, message: toMessageView(inserted) };
+      const inserted = insertedRows.at(0);
+      if (!inserted) {
+        throw new Error('Message insert returned no row');
+      }
+      const view = toMessageView(inserted);
+      await enqueue(tx, view);
+      return { duplicate: false, message: view };
+    });
   }
 
   async recordReceipt(
