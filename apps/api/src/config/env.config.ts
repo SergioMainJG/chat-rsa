@@ -13,12 +13,16 @@ export const EnvSchema = type({
   'DATABASE_URL_UNPOOLED?': 'string > 0',
   'JWT_SECRET?': 'string >= 32',
   NODE_ENV: "'development' | 'production' | 'test' = 'development'",
+  'OBSERVE_APP_KEY?': 'string > 0',
+  'OBSERVE_APP_SECRET?': 'string > 0',
   PORT: type('string.integer.parse').to('1 <= number.integer <= 65535').default('3000'),
   SESSION_MAX_AGE_SECONDS: type('string.integer.parse')
     .to('60 <= number.integer <= 2592000')
     .default('604800'),
   /** Directory with the Angular build; defaults to `apps/api/public`. */
   'STATIC_ROOT?': 'string > 0',
+  /** Optional comma-separated proxy IPs allowed to supply CF-Connecting-IP / X-Forwarded-For. */
+  'TRUSTED_PROXY_IPS?': 'string > 0',
   /** Valkey/Redis URL for cache and session revocation; omitted uses in-memory cache. */
   'VALKEY_URL?': 'string > 0',
 }).onUndeclaredKey('delete');

@@ -20,7 +20,7 @@ import { createObserveModule } from '@nestjs/observe';
 import { OutboxModule } from '@nestjs/outbox';
 import { ResilienceModule } from '@nestjs/resilience';
 import { ServeStaticModule } from '@nestjs/serve-static';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { API_PREFIX } from './app.setup.js';
 import { AuthModule } from './auth/auth.module.js';
 import { HttpErrorFilter } from './common/filters/http-exception.filter.js';
+import { isObserveConfigured, ProxyThrottlerGuard } from './common/guards/proxy-throttler.guard.js';
 import { type Env, validateEnv } from './config/env.config.js';
 import { normalizePgConnectionUrl } from './database/apply-schema.js';
 import { schema } from './database/schema.js';
@@ -88,11 +89,15 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
       ],
       supportedLocales: [...LOCALES],
     }),
-    ObserveModule.forRoot({
-      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
-      serviceId: 'api',
-    }),
+    ...(isObserveConfigured()
+      ? [
+          ObserveModule.forRoot({
+            appKey: process.env['OBSERVE_APP_KEY'] ?? '',
+            appSecret: process.env['OBSERVE_APP_SECRET'] ?? '',
+            serviceId: 'api',
+          }),
+        ]
+      : []),
     ServeStaticModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => {
@@ -120,7 +125,7 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
   ],
   providers: [
     { provide: APP_FILTER, useClass: HttpErrorFilter },
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: ProxyThrottlerGuard },
   ],
 })
 export class AppModule {}
