@@ -17,10 +17,13 @@ export type MembersChangedEvent = {
   readonly room: RoomSummary;
 };
 
+/**
+ * The outbox payload of `MESSAGE_CREATED`, written in the message's own transaction and published
+ * by the outbox relay (A1). `excludeSocketId` is the sending socket, which already got the ack.
+ */
 export type MessageCreatedEvent = {
-  readonly duplicate: boolean;
+  readonly excludeSocketId: null | string;
   readonly message: MessageView;
-  readonly origin: 'rest' | 'ws';
 };
 
 export type SenderKeysAvailableEvent = {
