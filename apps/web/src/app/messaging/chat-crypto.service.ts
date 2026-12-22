@@ -352,7 +352,15 @@ export class ChatCryptoService {
     if (outgoing === undefined) {
       return null;
     }
-    void this.rememberPlaintext(message, outgoing);
+    // The echo is now stored under its id, so the outbox copy is no longer needed: drop it so the
+    // map does not grow and a later frame with another id cannot claim the same text.
+    const stored = this.storePlaintext(message, outgoing);
+    this.outgoingPlaintexts.delete(
+      outgoingKey(message.roomId, message.senderId, message.idempotencyKey),
+    );
+    if (stored !== null) {
+      void this.persistPlaintext(stored);
+    }
     return outgoing;
   }
 
@@ -449,10 +457,21 @@ export class ChatCryptoService {
     }
   }
 
-  /** Stores a decrypted plaintext under its id, never replacing a record already stored there. */
+  /** Stores and persists a decrypted plaintext under its id (see `storePlaintext`). */
   private async rememberPlaintext(message: MessageView, text: string): Promise<void> {
+    const record = this.storePlaintext(message, text);
+    if (record !== null) {
+      await this.persistPlaintext(record);
+    }
+  }
+
+  /**
+   * Stores a plaintext in memory under its id, bound to the whole message, never replacing a record
+   * already stored there. Returns the new record, or null when one was already present.
+   */
+  private storePlaintext(message: MessageView, text: string): null | StoredPlaintextRecord {
     if (this.plaintextRecords.has(message.id)) {
-      return;
+      return null;
     }
     const record: StoredPlaintextRecord = {
       createdAt: message.createdAt,
@@ -463,7 +482,7 @@ export class ChatCryptoService {
       text,
     };
     this.plaintextRecords.set(message.id, record);
-    await this.persistPlaintext(record);
+    return record;
   }
 
   private async verifyAndRecordIdentityKeys(

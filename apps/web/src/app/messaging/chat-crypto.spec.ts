@@ -234,6 +234,56 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
     expect(storedRecords(zenClient)).toEqual(before);
   });
 
+  it('refuses cached and decrypted text when any one binding field differs, then still serves the exact message', async () => {
+    const { message, zenClient } = await decryptedFromEdge();
+    const before = storedRecords(zenClient);
+    const variants: ReadonlyArray<readonly [string, MessageView]> = [
+      ['senderId', { ...message, senderId: 3 }],
+      ['roomId', { ...message, roomId: otherRoomId }],
+      ['createdAt', { ...message, createdAt: '2026-01-01T00:00:00.001Z' }],
+      ['idempotencyKey', { ...message, idempotencyKey: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }],
+    ];
+    for (const [field, variant] of variants) {
+      expect({ field, text: zenClient.getCachedPlaintext(variant) }).toEqual({ field, text: null });
+      // eslint-disable-next-line no-await-in-loop -- decryption is sequential
+      expect({ field, text: await zenClient.decryptMessage(variant, 2) }).toEqual({ field, text: null });
+      expect(storedRecords(zenClient)).toEqual(before);
+    }
+    expect(await zenClient.decryptMessage({ ...message }, 2)).toBe('secreto original');
+  });
+
+  it('never resolves an own outbox echo under another sender and forgets the outbox text once stored', async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    const payload = await edgeClient.encryptForRoom(room, 1, 'mi eco');
+    const echo: MessageView = {
+      ...payload,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      senderId: 1,
+    };
+    const stored = (): unknown[] => edgeClient.searchLocalPlaintexts('mi eco');
+
+    expect(edgeClient.getCachedPlaintext({ ...echo, senderId: 2 })).toBeNull();
+    expect(stored()).toEqual([]);
+
+    expect(edgeClient.getCachedPlaintext(echo)).toBe('mi eco');
+    expect(stored()).toHaveLength(1);
+    // The outbox text is gone: a replay of the same room/sender/key under a new id gets nothing.
+    const replay: MessageView = {
+      ...echo,
+      createdAt: '2026-01-01T00:00:01.000Z',
+      id: 'ffffffff-eeee-4eee-8eee-eeeeeeeeeeee',
+    };
+    expect(edgeClient.getCachedPlaintext(replay)).toBeNull();
+    expect(stored()).toHaveLength(1);
+    // The echo itself keeps resolving from its stored record.
+    expect(edgeClient.getCachedPlaintext({ ...echo })).toBe('mi eco');
+  });
+
   it("resolves the sender's own outbox echo by room, sender and idempotency key", async () => {
     const server = createFakeServer();
     const edgeClient = createCryptoService(server.apiFor(1));
