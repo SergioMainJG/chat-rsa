@@ -18,6 +18,8 @@ import {
   type KeyStore,
 } from './crypto/messaging.crypto.key-store';
 import { type EpochMember, SenderKeySession } from './crypto/messaging.crypto.session';
+import { injectIndexedDb, requestResult } from './indexed-db';
+import { migrateLegacyMessages } from './legacy-stores.migration';
 import { MessagingApiService } from './messaging-api.service';
 
 export type StoredPlaintextRecord = {
@@ -47,6 +49,7 @@ export class ChatCryptoService {
   private readonly api = inject(MessagingApiService);
   private decryptQueue: Promise<unknown> = Promise.resolve();
   private readonly envelopesCache = new Map<string, SenderKeyEnvelopeView[]>();
+  private readonly indexedDb = injectIndexedDb();
   /**
    * Plaintexts this device encrypted, keyed by `roomId:senderId:idempotencyKey`, so the server's
    * echo of an own message resolves before it has an id (the ratchet index is already consumed).
@@ -67,6 +70,11 @@ export class ChatCryptoService {
   private plaintextDb: IDBDatabase | null = null;
   private readonly plaintextRecords = new Map<string, StoredPlaintextRecord>();
   private readonly preparedEpochs = new Set<string>();
+  /**
+   * Key roster (GET /api/rooms/:id/keys) per `roomId:keyEpoch` (S9 F4): fetched once per room epoch
+   * and dropped on `sender-keys.available` (that epoch) and `room.rotated` (the whole room).
+   */
+  private readonly rosterCache = new Map<string, Promise<EpochMember[]>>();
   private session: null | SenderKeySession = null;
   private sessionPromise: null | Promise<SenderKeySession> = null;
 
@@ -77,8 +85,18 @@ export class ChatCryptoService {
    * signature verified (F-01). Pins only the sender's keys (never auto-trusting changed keys),
    * refetches envelopes on cache miss, records key-conflict notices, and persists plaintexts in
    * user-scoped IndexedDB.
+   *
+   * `memberIds` are the room's current members (`room.memberIds`). A sender outside them is never
+   * pinned from the server roster: an ex-member's history decrypts only with the key this device
+   * pinned while they were a member, and otherwise shows as undecryptable (as in the legacy
+   * `EpochKeeper`). A failed decrypt re-reads the local plaintext store once, since another tab may
+   * have consumed the ratchet index and stored the text meanwhile (F-23).
    */
-  async decryptMessage(message: MessageView, selfId: number): Promise<null | string> {
+  async decryptMessage(
+    message: MessageView,
+    selfId: number,
+    memberIds: readonly number[],
+  ): Promise<null | string> {
     const cached = this.cachedPlaintext(message);
     if (cached !== null) {
       return cached;
@@ -91,13 +109,15 @@ export class ChatCryptoService {
       }
 
       const session = await this.ensureSession(selfId);
-      const roster = await this.loadEpochMembers(message.roomId);
-      await this.verifySenderIdentityKeys(
-        session,
-        message.roomId,
-        roster.filter((member) => member.userId === message.senderId),
-        selfId,
-      );
+      if (memberIds.includes(message.senderId)) {
+        const roster = await this.loadEpochMembers(message.roomId, message.keyEpoch);
+        const sender = roster.filter((member) => member.userId === message.senderId);
+        if (sender.length === 0) {
+          // A member missing from the cached roster may have published keys since: refetch next time.
+          this.rosterCache.delete(epochKeyOf(message.roomId, message.keyEpoch));
+        }
+        await this.verifySenderIdentityKeys(session, message.roomId, sender, selfId);
+      }
 
       const result = await session.decrypt(
         message,
@@ -116,8 +136,9 @@ export class ChatCryptoService {
           current.add(result.senderId);
           return { ...map, [result.roomId]: [...current] };
         });
+        return null;
       }
-      return null;
+      return this.reloadStoredPlaintext(message);
     });
   }
 
@@ -133,6 +154,7 @@ export class ChatCryptoService {
         this.preparedEpochs.delete(key);
       }
     }
+    this.invalidateRoster(roomId);
     this.pendingTrustMembers.delete(roomId);
     await this.session?.deleteRoomKeys(roomId);
   }
@@ -204,9 +226,13 @@ export class ChatCryptoService {
     return this.cachedPlaintext(message);
   }
 
-  /** Invalidates cached sender-key envelopes for a room epoch (e.g. on `sender-keys.available`). */
+  /**
+   * Invalidates cached sender-key envelopes and the key roster for a room epoch (on
+   * `sender-keys.available`).
+   */
   invalidateEnvelopes(roomId: string, keyEpoch: number): void {
-    this.envelopesCache.delete(`${roomId}:${keyEpoch}`);
+    this.envelopesCache.delete(epochKeyOf(roomId, keyEpoch));
+    this.rosterCache.delete(epochKeyOf(roomId, keyEpoch));
   }
 
   /**
@@ -235,7 +261,7 @@ export class ChatCryptoService {
 
     // Only the room's members get a pin or an envelope: the server's key roster may list others (F2).
     const roomMembers = new Set(room.memberIds);
-    const roster = await this.loadEpochMembers(room.id);
+    const roster = await this.loadEpochMembers(room.id, room.keyEpoch);
     const members = roster.filter((member) => roomMembers.has(member.userId));
     const verification = await this.verifyAndRecordIdentityKeys(session, room.id, members, selfId);
     if (verification.ownKeyMismatch) {
@@ -248,6 +274,8 @@ export class ChatCryptoService {
     const readyIds = new Set(members.map((m) => m.userId));
     const allReady = room.memberIds.every((id) => readyIds.has(id));
     if (!allReady) {
+      // Fetch again on the next attempt: the missing members may publish their keys meanwhile.
+      this.rosterCache.delete(epochKey);
       throw new RoomKeysNotReadyError();
     }
 
@@ -277,8 +305,12 @@ export class ChatCryptoService {
     this.preparedEpochs.add(epochKey);
   }
 
-  /** Drops stale epoch caches and local chain keys below `activeEpoch` after `room.rotated`. */
+  /**
+   * Drops stale epoch caches and local chain keys below `activeEpoch`, and every cached key roster
+   * of the room (its membership changed), after `room.rotated`.
+   */
   async pruneOldEpochs(roomId: string, activeEpoch: number): Promise<void> {
+    this.invalidateRoster(roomId);
     for (const key of this.envelopesCache.keys()) {
       if (key.startsWith(`${roomId}:`) && Number(key.split(':')[1]) < activeEpoch) {
         this.envelopesCache.delete(key);
@@ -302,6 +334,7 @@ export class ChatCryptoService {
     this.outgoingPlaintexts.clear();
     this.plaintextRecords.clear();
     this.preparedEpochs.clear();
+    this.rosterCache.clear();
     this.plaintextDb?.close();
     this.plaintextDb = null;
     this.changedMembersByRoom.set({});
@@ -370,6 +403,21 @@ export class ChatCryptoService {
     return run;
   }
 
+  private async fetchEpochMembers(roomId: string): Promise<EpochMember[]> {
+    const keys = await this.api.listIdentityKeys(roomId);
+    const members: EpochMember[] = [];
+    for (const key of keys) {
+      if (key.signingPublicKey) {
+        members.push({
+          publicKeyBase64: key.publicKey,
+          signingPublicKeyBase64: key.signingPublicKey,
+          userId: key.userId,
+        });
+      }
+    }
+    return members;
+  }
+
   private async initSession(userId: number): Promise<SenderKeySession> {
     await this.loadPersistedPlaintexts(userId);
     const store: KeyStore =
@@ -383,6 +431,14 @@ export class ChatCryptoService {
     });
     this.identityReady.set(true);
     return session;
+  }
+
+  private invalidateRoster(roomId: string): void {
+    for (const key of this.rosterCache.keys()) {
+      if (key.startsWith(`${roomId}:`)) {
+        this.rosterCache.delete(key);
+      }
+    }
   }
 
   private async loadEnvelopeForSender(
@@ -405,28 +461,34 @@ export class ChatCryptoService {
     return fresh.find((env) => env.senderId === senderId) ?? null;
   }
 
-  private async loadEpochMembers(roomId: string): Promise<EpochMember[]> {
-    const keys = await this.api.listIdentityKeys(roomId);
-    const members: EpochMember[] = [];
-    for (const key of keys) {
-      if (key.signingPublicKey) {
-        members.push({
-          publicKeyBase64: key.publicKey,
-          signingPublicKeyBase64: key.signingPublicKey,
-          userId: key.userId,
-        });
-      }
+  /** The room epoch's key roster, fetched at most once while cached (S9 F4). */
+  private async loadEpochMembers(roomId: string, keyEpoch: number): Promise<EpochMember[]> {
+    const key = epochKeyOf(roomId, keyEpoch);
+    const cached = this.rosterCache.get(key);
+    if (cached) {
+      return cached;
     }
-    return members;
+    const loading = this.fetchEpochMembers(roomId);
+    this.rosterCache.set(key, loading);
+    try {
+      return await loading;
+    } catch (error) {
+      if (this.rosterCache.get(key) === loading) {
+        this.rosterCache.delete(key);
+      }
+      throw error;
+    }
   }
 
   private async loadPersistedPlaintexts(userId: number): Promise<void> {
-    if (typeof indexedDB === 'undefined') {
+    const factory = this.indexedDb;
+    if (factory === null) {
       return;
     }
     try {
-      const db = await openPlaintextDb(userId);
+      const db = await openPlaintextDb(factory, userId);
       this.plaintextDb = db;
+      await migrateLegacyMessages(factory, userId, db, PLAINTEXT_STORE_NAME).catch(() => null);
       const rows = await readAllPlaintexts(db);
       for (const row of rows) {
         this.plaintextRecords.set(row.id, row);
@@ -454,6 +516,33 @@ export class ChatCryptoService {
       });
     } catch {
       // Non-fatal: plaintext stays in memory for this session.
+    }
+  }
+
+  /**
+   * F-23: re-reads the message's record from the local plaintext store once, so a text another tab
+   * decrypted and stored meanwhile is still shown. The record must match the whole binding (F-22).
+   */
+  private async reloadStoredPlaintext(message: MessageView): Promise<null | string> {
+    const db = this.plaintextDb;
+    if (!db) {
+      return null;
+    }
+    try {
+      const read = db
+        .transaction(PLAINTEXT_STORE_NAME, 'readonly')
+        .objectStore(PLAINTEXT_STORE_NAME)
+        .get(message.id);
+      const stored = await requestResult<unknown>(read);
+      if (!isStoredPlaintext(stored) || !matchesStoredRecord(stored, message)) {
+        return null;
+      }
+      if (!this.plaintextRecords.has(stored.id)) {
+        this.plaintextRecords.set(stored.id, stored);
+      }
+      return stored.text;
+    } catch {
+      return null;
     }
   }
 
@@ -545,6 +634,10 @@ export {
   RoomKeysNotReadyError,
 } from './chat-crypto.errors';
 
+function epochKeyOf(roomId: string, keyEpoch: number): string {
+  return `${roomId}:${keyEpoch}`;
+}
+
 function isStoredPlaintext(value: unknown): value is StoredPlaintextRecord {
   return (
     typeof value === 'object' &&
@@ -578,9 +671,9 @@ function omitKey<T>(
   return Object.fromEntries(Object.entries(record).filter(([key]) => key !== keyToRemove));
 }
 
-async function openPlaintextDb(userId: number): Promise<IDBDatabase> {
+async function openPlaintextDb(factory: IDBFactory, userId: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(`komwasai-plaintexts-${userId}`, 1);
+    const request = factory.open(`komwasai-plaintexts-${userId}`, 1);
     request.addEventListener('upgradeneeded', () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(PLAINTEXT_STORE_NAME)) {

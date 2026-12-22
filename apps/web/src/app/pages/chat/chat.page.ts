@@ -2,6 +2,7 @@ import type { MessageView, RoomSummary } from '@chat-rsa/contracts/messaging';
 
 import { CdkDrag, type CdkDragDrop, CdkDropList, moveItemInArray } from '@angular/cdk/drag-drop';
 import {
+  afterEveryRender,
   Component,
   computed,
   effect,
@@ -28,7 +29,11 @@ import {
 } from '../../messaging/chat-crypto.service';
 import { ChatOutboxService, type OutboxEntry } from '../../messaging/chat-outbox.service';
 import { MessagingApiService } from '../../messaging/messaging-api.service';
+import { isRoomId } from '../../messaging/messaging-socket.schemas';
 import { MessagingSocketService } from '../../messaging/messaging-socket.service';
+
+/** Share of a message that must be on screen before it counts as read (legacy chat.page.ts). */
+const READ_VISIBILITY_THRESHOLD = 0.6;
 
 @Component({
   imports: [CdkDrag, CdkDropList, FormField, RouterLink],
@@ -380,6 +385,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                           <article
                             class="message"
                             [attr.data-own]="isOwnMessage(msg) ? 'true' : 'false'"
+                            [attr.data-read-id]="isOwnMessage(msg) ? null : msg.id"
                             [attr.data-status]="
                               isOwnMessage(msg) ? messageReceiptStatus(msg) : null
                             "
@@ -675,6 +681,7 @@ export class ChatPage implements OnDestroy, OnInit {
     onSuccess: async (_room: RoomSummary, roomId: string) => {
       await this.crypto.deleteRoomKeys(roomId).catch(() => null);
       await this.outbox.removeForRoom(roomId);
+      this.forgetRoom(roomId);
       this.selectedRoomId.set(null);
       this.showRoomsMobile.set(true);
       await this.queryClient.invalidateQueries({ queryKey: ['rooms'] });
@@ -739,11 +746,14 @@ export class ChatPage implements OnDestroy, OnInit {
     const older = this.olderMessages().filter((m) => m.roomId === roomId);
     const history = this.messagesQuery.data()?.messages ?? [];
     const live = this.liveMessages().filter((m) => m.roomId === roomId);
+    // Deduplicated by the whole binding, not the bare id: an earlier forged row reusing an id never
+    // hides the legitimate message (T7b advisory).
     const seen = new Set<string>();
     const combined: MessageView[] = [];
     for (const item of [...older, ...history.toReversed(), ...live]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
+      const binding = messageBinding(item);
+      if (!seen.has(binding)) {
+        seen.add(binding);
         combined.push(item);
       }
     }
@@ -828,8 +838,12 @@ export class ChatPage implements OnDestroy, OnInit {
   private readonly api = inject(MessagingApiService);
   private readonly decryptRetryTick = signal(0);
   private hashRestored = false;
-  private readonly lastReceiptSentByRoom = new Map<string, string>();
+  /** Newest `delivered` and `read` receipt sent per room; watermarks only move forward. */
+  private readonly lastDeliveredByRoom = new Map<string, string>();
+  private readonly lastReadByRoom = new Map<string, string>();
+  private readonly observedRows = new Set<Element>();
   private readonly queryClient = inject(QueryClient);
+  private readObserver: IntersectionObserver | null = null;
 
   private readonly router = inject(Router);
   private readonly searchDebouncer = injectDebouncer(
@@ -844,6 +858,8 @@ export class ChatPage implements OnDestroy, OnInit {
     },
     { wait: 1800 },
   );
+  /** Decrypted other-member rows an IntersectionObserver reports on screen (S9 F3). */
+  private readonly visibleRows = new Set<Element>();
   constructor() {
     effect(() => {
       const incoming = this.socket.latestMessage();
@@ -869,7 +885,12 @@ export class ChatPage implements OnDestroy, OnInit {
     effect(() => {
       if (this.socket.connectionState() === 'connected') {
         void this.flushAllPendingOutbox();
+        this.flushReads();
       }
+    });
+
+    afterEveryRender(() => {
+      this.syncReadObserver();
     });
 
     effect(() => {
@@ -896,7 +917,7 @@ export class ChatPage implements OnDestroy, OnInit {
         return;
       }
       void this.decryptVisible(list, user.id);
-      this.emitReceiptsIfNeeded(list, user.id);
+      this.emitDeliveredIfNeeded(list, user.id);
       this.scrollToBottomIfNear();
     });
 
@@ -915,11 +936,17 @@ export class ChatPage implements OnDestroy, OnInit {
 
   ngOnDestroy(): void {
     window.removeEventListener('pageshow', this.onPageShow);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.readObserver?.disconnect();
+    this.readObserver = null;
+    this.observedRows.clear();
+    this.visibleRows.clear();
     this.socket.disconnect();
   }
 
   ngOnInit(): void {
     window.addEventListener('pageshow', this.onPageShow);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     void this.bootstrap();
   }
 
@@ -1149,6 +1176,10 @@ export class ChatPage implements OnDestroy, OnInit {
     this.notice.set('');
     this.leaveRoomError.set('');
     this.addMemberError.set('');
+    if (this.selectedRoomId() !== roomId) {
+      // Keep the displayed plaintext and failures of the open room only (bounded maps).
+      this.retainBindingsOf(roomId);
+    }
     this.olderMessages.set([]);
     this.olderPageState.set({ loaded: false, nextBefore: null });
     this.selectedRoomId.set(roomId);
@@ -1208,7 +1239,9 @@ export class ChatPage implements OnDestroy, OnInit {
     const newFailed: Record<string, true> = {};
     for (const msg of pending) {
       // eslint-disable-next-line no-await-in-loop -- sequential ratchet requires ordered decryption
-      const text = await this.crypto.decryptMessage(msg, selfId).catch(() => null);
+      const text = await this.crypto
+        .decryptMessage(msg, selfId, this.memberIdsOf(msg.roomId))
+        .catch(() => null);
       if (text === null) {
         newFailed[messageBinding(msg)] = true;
       } else {
@@ -1223,7 +1256,11 @@ export class ChatPage implements OnDestroy, OnInit {
     }
   }
 
-  private emitReceiptsIfNeeded(list: readonly MessageView[], selfId: number): void {
+  /**
+   * `delivered` for the newest other-member message of the open room, whether or not it decrypted
+   * or is on screen; `read` is sent only by `flushReads` (S9 F3).
+   */
+  private emitDeliveredIfNeeded(list: readonly MessageView[], selfId: number): void {
     if (this.socket.connectionState() !== 'connected') {
       return;
     }
@@ -1231,17 +1268,40 @@ export class ChatPage implements OnDestroy, OnInit {
     if (!roomId) {
       return;
     }
-    const latestFromPeer = list.findLast((m) => m.senderId !== selfId);
-    if (!latestFromPeer) {
+    const newest = newestId(
+      list.filter((m) => m.roomId === roomId && m.senderId !== selfId).map((m) => m.id),
+    );
+    if (newest === null) {
       return;
     }
-    const alreadySent = this.lastReceiptSentByRoom.get(roomId);
-    if (alreadySent && alreadySent >= latestFromPeer.id) {
+    const watermark = laterOf(
+      this.lastDeliveredByRoom.get(roomId),
+      this.lastReadByRoom.get(roomId),
+    );
+    if (watermark !== undefined && watermark >= newest) {
       return;
     }
-    this.lastReceiptSentByRoom.set(roomId, latestFromPeer.id);
-    const kind = document.visibilityState === 'visible' ? 'read' : 'delivered';
-    this.socket.emitReceipt({ kind, messageId: latestFromPeer.id, roomId });
+    this.lastDeliveredByRoom.set(roomId, newest);
+    this.socket.emitReceipt({ kind: 'delivered', messageId: newest, roomId });
+  }
+
+  private ensureReadObserver(): IntersectionObserver | null {
+    if (this.readObserver === null && typeof IntersectionObserver !== 'undefined') {
+      this.readObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              this.visibleRows.add(entry.target);
+            } else {
+              this.visibleRows.delete(entry.target);
+            }
+          }
+          this.flushReads();
+        },
+        { threshold: READ_VISIBILITY_THRESHOLD },
+      );
+    }
+    return this.readObserver;
   }
 
   private async flushAllPendingOutbox(): Promise<void> {
@@ -1294,6 +1354,45 @@ export class ChatPage implements OnDestroy, OnInit {
     }
   }
 
+  /**
+   * Sends one `read` receipt for the newest other-member message of the open room that is on screen
+   * and decrypted, while the page is visible; the server's watermark covers older ones (S9 F3,
+   * legacy `ReadReceiptTracker`). Undecryptable or still-decrypting rows are never observed.
+   */
+  private flushReads(): void {
+    const roomId = this.selectedRoomId();
+    const selfId = this.auth.currentUser()?.id;
+    if (
+      !roomId ||
+      selfId === undefined ||
+      this.socket.connectionState() !== 'connected' ||
+      document.visibilityState !== 'visible'
+    ) {
+      return;
+    }
+    const newest = newestId(this.readableOnScreen(roomId, selfId));
+    if (newest === null) {
+      return;
+    }
+    const receipts = this.mergedReceipts();
+    const serverRead = Object.hasOwn(receipts, selfId) ? receipts[selfId].read : null;
+    const watermark = laterOf(this.lastReadByRoom.get(roomId), serverRead ?? undefined);
+    if (watermark !== undefined && watermark >= newest) {
+      return;
+    }
+    this.lastReadByRoom.set(roomId, newest);
+    this.socket.emitReceipt({ kind: 'read', messageId: newest, roomId });
+  }
+
+  /** Drops what the page keeps for a room it left: live frames, displayed text, receipts sent. */
+  private forgetRoom(roomId: string): void {
+    this.liveMessages.update((list) => list.filter((m) => m.roomId !== roomId));
+    this.decryptedByBinding.update((prev) => withoutRoom(prev, roomId));
+    this.undecryptableByBinding.update((prev) => withoutRoom(prev, roomId));
+    this.lastDeliveredByRoom.delete(roomId);
+    this.lastReadByRoom.delete(roomId);
+  }
+
   private async handleIncomingMessage(incoming: MessageView): Promise<void> {
     const binding = messageBinding(incoming);
     const cached = this.crypto.getCachedPlaintext(incoming);
@@ -1304,7 +1403,9 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     const user = this.auth.currentUser();
     if (user) {
-      const text = await this.crypto.decryptMessage(incoming, user.id).catch(() => null);
+      const text = await this.crypto
+        .decryptMessage(incoming, user.id, this.memberIdsOf(incoming.roomId))
+        .catch(() => null);
       if (text === null) {
         this.markUndecryptable([binding]);
       } else {
@@ -1366,16 +1467,62 @@ export class ChatPage implements OnDestroy, OnInit {
     }
   };
 
-  /** A frame that failed decryption shows no text, whatever was shown for that binding before. */
+  /**
+   * A frame that failed decryption shows no text, whatever was shown for that binding before. Only
+   * the failed bindings are touched; the decrypted map is copied only when it held one of them.
+   */
   private markUndecryptable(bindings: readonly string[]): void {
-    const failed = new Set(bindings);
-    this.decryptedByBinding.update((prev) =>
-      Object.fromEntries(Object.entries(prev).filter(([binding]) => !failed.has(binding))),
+    this.decryptedByBinding.update((prev) => {
+      if (!bindings.some((binding) => binding in prev)) {
+        return prev;
+      }
+      const failed = new Set(bindings);
+      return Object.fromEntries(Object.entries(prev).filter(([binding]) => !failed.has(binding)));
+    });
+    this.undecryptableByBinding.update((prev) => {
+      const next = { ...prev };
+      for (const binding of bindings) {
+        next[binding] = true;
+      }
+      return next;
+    });
+  }
+
+  /** The open room's current members (room.memberIds); unknown room: none. */
+  private memberIdsOf(roomId: string): readonly number[] {
+    return this.orderedRooms().find((room) => room.id === roomId)?.memberIds ?? [];
+  }
+
+  private readonly onVisibilityChange = (): void => {
+    this.flushReads();
+  };
+
+  /** Ids of the decrypted other-member rows of `roomId` an observer reports on screen now. */
+  private readableOnScreen(roomId: string, selfId: number): string[] {
+    const decrypted = this.decryptedByBinding();
+    const readable = new Set(
+      this.messages()
+        .filter(
+          (m) => m.roomId === roomId && m.senderId !== selfId && messageBinding(m) in decrypted,
+        )
+        .map((m) => m.id),
     );
-    this.undecryptableByBinding.update((prev) => ({
-      ...prev,
-      ...Object.fromEntries(bindings.map((binding) => [binding, true as const])),
-    }));
+    const onScreen: string[] = [];
+    for (const row of this.visibleRows) {
+      const id = row instanceof HTMLElement ? row.dataset['readId'] : undefined;
+      if (!row.isConnected) {
+        this.visibleRows.delete(row);
+      } else if (id !== undefined && readable.has(id)) {
+        onScreen.push(id);
+      }
+    }
+    return onScreen;
+  }
+
+  /** Keeps only `roomId`'s entries in the displayed-plaintext and failure maps. */
+  private retainBindingsOf(roomId: string): void {
+    this.decryptedByBinding.update((prev) => onlyRoom(prev, roomId));
+    this.undecryptableByBinding.update((prev) => onlyRoom(prev, roomId));
   }
 
   private async retryOutboxEntryAsync(
@@ -1401,6 +1548,31 @@ export class ChatPage implements OnDestroy, OnInit {
 
   private scrollToBottomIfNear(): void {
     this.scrollToBottom(false);
+  }
+
+  /** Observes the rendered rows that may count as read and forgets the ones no longer in the page. */
+  private syncReadObserver(): void {
+    const observer = this.ensureReadObserver();
+    if (!observer) {
+      return;
+    }
+    for (const row of this.observedRows) {
+      if (!row.isConnected) {
+        observer.unobserve(row);
+        this.observedRows.delete(row);
+        this.visibleRows.delete(row);
+      }
+    }
+    const scroller = this.scrollContainer()?.nativeElement;
+    if (!scroller) {
+      return;
+    }
+    for (const row of scroller.querySelectorAll('[data-read-id]')) {
+      if (!this.observedRows.has(row)) {
+        this.observedRows.add(row);
+        observer.observe(row);
+      }
+    }
   }
 }
 
@@ -1432,6 +1604,14 @@ function formatLeaveRoomError(error: unknown, isSpanish: boolean): string {
   return isSpanish ? 'No se pudo salir de la sala.' : 'Could not leave the room.';
 }
 
+/** The later of two UUIDv7 ids (they compare as strings in creation order). */
+function laterOf(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) {
+    return b;
+  }
+  return b === undefined || a >= b ? a : b;
+}
+
 /**
  * Display key bound to the whole message (S9 F1, F-22): id, senderId, roomId, createdAt and
  * idempotencyKey, the same fields the crypto service requires before reusing a cached plaintext.
@@ -1440,13 +1620,49 @@ function messageBinding(msg: MessageView): string {
   return JSON.stringify([msg.id, msg.senderId, msg.roomId, msg.createdAt, msg.idempotencyKey]);
 }
 
+function newestId(ids: readonly string[]): null | string {
+  let newest: null | string = null;
+  for (const id of ids) {
+    if (newest === null || id > newest) {
+      newest = id;
+    }
+  }
+  return newest;
+}
+
+function onlyRoom<T>(
+  map: Readonly<Record<string, T>>,
+  roomId: string,
+): Readonly<Record<string, T>> {
+  return Object.fromEntries(Object.entries(map).filter(([binding]) => roomOf(binding) === roomId));
+}
+
 function readRoomIdFromHash(): null | string {
   const { hash } = window.location;
   if (!hash.startsWith('#room=')) {
     return null;
   }
-  const value = decodeURIComponent(hash.slice('#room='.length)).trim();
-  return value.length > 0 ? value : null;
+  // A malformed escape (`%E0`) must not throw, and only a room id (UUID) is used (S9 F6).
+  let value: string;
+  try {
+    value = decodeURIComponent(hash.slice('#room='.length)).trim();
+  } catch {
+    return null;
+  }
+  return isRoomId(value) ? value : null;
+}
+
+/** The room id inside a `messageBinding` key. */
+function roomOf(binding: string): unknown {
+  const parsed: unknown = JSON.parse(binding);
+  return Array.isArray(parsed) ? parsed[2] : undefined;
+}
+
+function withoutRoom<T>(
+  map: Readonly<Record<string, T>>,
+  roomId: string,
+): Readonly<Record<string, T>> {
+  return Object.fromEntries(Object.entries(map).filter(([binding]) => roomOf(binding) !== roomId));
 }
 
 function writeRoomIdToHash(roomId: string): void {

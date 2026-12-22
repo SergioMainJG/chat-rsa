@@ -14,12 +14,18 @@ export function hasLiveSessionHint(
   return Number(hint) * 1000 > nowMs;
 }
 
-/** Expires the client-side session hint cookie immediately (e.g. after 401 or sign-out). */
-export function clearSessionHint(): void {
+/**
+ * Expires the client-side session hint cookie immediately (e.g. after 401 or sign-out). Over HTTPS
+ * it carries `Secure`, like the cookie the server set, so the browser matches and replaces it.
+ */
+export function clearSessionHint(
+  protocol: string = typeof location === 'undefined' ? '' : location.protocol,
+): void {
   if (typeof document === 'undefined') {
     return;
   }
-  document.cookie = `${SESSION_HINT_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`;
+  const secure = protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${SESSION_HINT_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
 }
 
 function readCookie(cookieHeader: string, name: string): string | undefined {
