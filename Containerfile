@@ -9,9 +9,12 @@
 ARG NODE_VERSION=26
 ARG BUN_VERSION=1.4.4
 
+# --- Bun binary stage --------------------------------------------------------------------------
+FROM docker.io/oven/bun:${BUN_VERSION}-alpine AS bun
+
 # --- Builder: install all workspace deps and build Angular + NestJS ----------------------------
 FROM docker.io/library/node:${NODE_VERSION}-alpine AS build
-COPY --from=docker.io/oven/bun:${BUN_VERSION}-alpine /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
