@@ -64,6 +64,14 @@ const forged: MessageView = {
   senderId: 3,
 };
 
+/** A message this device (user 2) sent in room A; it decrypts to 'hello own'. */
+const own: MessageView = {
+  ...legit,
+  id: '0190a000-0000-7000-8000-000000000002',
+  idempotencyKey: 'f0000000-0000-4000-8000-000000000002',
+  senderId: 2,
+};
+
 type Harness = {
   readonly fixture: ComponentFixture<ChatPage>;
   readonly socket: { readonly latestMessage: ReturnType<typeof signal<MessageView | null>> };
@@ -176,6 +184,7 @@ async function settle(fixture: ComponentFixture<ChatPage>): Promise<void> {
  */
 function stubCrypto(): Record<string, unknown> {
   let decrypted = false;
+  let decryptedOwn = false;
   return {
     changedMembersByRoom: signal({}),
     decryptMessage: async (message: MessageView) => {
@@ -183,10 +192,19 @@ function stubCrypto(): Record<string, unknown> {
         decrypted = true;
         return 'secret A';
       }
+      if (sameMessage(message, own)) {
+        decryptedOwn = true;
+        return 'hello own';
+      }
       return null;
     },
     ensureSession: resolvedVoid,
-    getCachedPlaintext: (message: MessageView) => (decrypted && sameMessage(message, legit) ? 'secret A' : null),
+    getCachedPlaintext: (message: MessageView) => {
+      if (decrypted && sameMessage(message, legit)) {
+        return 'secret A';
+      }
+      return decryptedOwn && sameMessage(message, own) ? 'hello own' : null;
+    },
     identityReady: signal(true),
     invalidateEnvelopes: noop,
     keyConflictsByRoom: signal({}),
@@ -244,5 +262,64 @@ describe('ChatPage displayed plaintext binding (S9 F1, F-22)', () => {
     const log = logText(fixture);
     expect(log).not.toContain('secret A');
     expect(log).toContain('#3');
+  });
+});
+
+describe('ChatPage message states and room actions (S10)', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('draws an own message status from data-status and keeps its label as text', async () => {
+    const { fixture } = await createHarness({ [roomA.id]: [legit, own] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+
+    const ownBubble = host.querySelector<HTMLElement>('.message[data-own="true"]');
+    expect(ownBubble?.textContent).toContain('hello own');
+    expect(ownBubble?.getAttribute('data-status')).toBe('sent');
+    expect(ownBubble?.querySelector('.message-status')?.textContent.trim()).toBe('Enviado');
+
+    const otherBubble = host.querySelector<HTMLElement>('.message[data-own="false"]');
+    expect(otherBubble?.textContent).toContain('secret A');
+    expect(otherBubble?.querySelector('.message-status')).toBeNull();
+  });
+
+  it('marks a message without a local key as undecryptable with visible text', async () => {
+    const { fixture } = await createHarness({ [roomB.id]: [forged] });
+    select(fixture, 'Room B');
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+
+    const bubble = host.querySelector<HTMLElement>('.message[data-undecryptable="true"]');
+    expect(bubble?.querySelector('.message-text')?.textContent).toContain('Mensaje cifrado');
+  });
+
+  it('ties the Manage room trigger to its popover and reports whether it is open', async () => {
+    const { fixture } = await createHarness({ [roomA.id]: [legit] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[popovertarget="room-actions-panel"]');
+    const panel = host.querySelector<HTMLElement>('#room-actions-panel');
+    expect(trigger?.getAttribute('aria-controls')).toBe('room-actions-panel');
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.getAttribute('popover')).toBe('auto');
+
+    panel?.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
+    fixture.detectChanges();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+
+    panel?.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }));
+    fixture.detectChanges();
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
   });
 });

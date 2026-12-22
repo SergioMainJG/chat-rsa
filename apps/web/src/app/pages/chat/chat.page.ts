@@ -34,49 +34,28 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
   imports: [CdkDrag, CdkDropList, FormField, RouterLink],
   selector: 'app-chat-page',
   template: `
-    <div
-      class="bg-field text-ink grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]"
-      [attr.data-show-rooms]="showRoomsMobile() ? '' : null"
-    >
+    <div class="chat" [attr.data-show-rooms]="showRoomsMobile() ? '' : null">
       <a class="skip-link" href="#composer-text" i18n="@@chat.skipToComposer">
         Saltar al cuadro de mensaje
       </a>
 
-      <!-- Chat header (matches original chat.es.html / chat.css) -->
-      <header
-        class="border-field-line flex min-h-16 flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-5"
-      >
-        <a
-          class="text-ink flex items-center gap-2.5 text-lg font-bold tracking-tight no-underline"
-          routerLink="/"
-        >
-          <img
-            alt=""
-            class="size-8 rounded-lg"
-            height="32"
-            src="assets/isotipo-96.webp"
-            width="32"
-          />
-          <span>Komwasai</span>
+      <!-- Site header: brand, connection banner, account actions (legacy chat.es.html). -->
+      <header class="site-header chat-header">
+        <a class="brand" routerLink="/">
+          <img alt="" class="brand-mark" height="32" src="assets/isotipo-96.webp" width="32" />
+          <span class="brand-name">Komwasai</span>
         </a>
-        <h1 class="sr-only" i18n="@@chat.heading">Chat</h1>
+        <h1 class="visually-hidden" i18n="@@chat.heading">Chat</h1>
 
         @if (connectionBanner(); as bannerText) {
-          <p
-            class="bg-field-deep rounded-xl border px-4 py-1.5 text-sm"
-            role="status"
-            [class.border-danger/45]="socket.connectionState() === 'unauthorized'"
-            [class.border-warning/45]="socket.connectionState() !== 'unauthorized'"
-            [class.text-danger]="socket.connectionState() === 'unauthorized'"
-            [class.text-warning]="socket.connectionState() !== 'unauthorized'"
-          >
+          <p class="banner" role="status" [attr.data-state]="socket.connectionState()">
             {{ bannerText }}
           </p>
         }
 
-        <div class="ms-auto flex items-center gap-4">
+        <div class="header-nav">
           <a
-            class="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm font-medium no-underline transition-colors"
+            class="link-quiet"
             [attr.href]="switchLocaleHref()"
             [attr.hreflang]="otherLocale()"
             [attr.lang]="otherLocale()"
@@ -84,16 +63,10 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
             {{ otherLocaleLabel() }}
           </a>
           @if (socket.connectionState() === 'unauthorized') {
-            <a
-              class="btn btn-neutral min-h-11 rounded-full px-4 text-sm font-semibold no-underline"
-              i18n="@@nav.signIn"
-              routerLink="/sign-in"
-            >
-              Entrar
-            </a>
+            <a class="button-pill" i18n="@@nav.signIn" routerLink="/sign-in"> Entrar </a>
           }
           <button
-            class="border-field-line text-ink hover:border-ink-subtle min-h-11 cursor-pointer rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors disabled:opacity-60"
+            class="sign-out"
             type="button"
             [attr.aria-busy]="signingOut() ? 'true' : null"
             [disabled]="signingOut()"
@@ -104,603 +77,445 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
         </div>
       </header>
 
-      <!-- Main two-pane workspace -->
-      <div class="grid min-h-0 grid-cols-1 lg:grid-cols-[20rem_minmax(0,1fr)]">
-        <!-- Sidebar: rooms, new room panel, local message search -->
-        <aside
-          aria-label="Salas"
-          class="border-field-line bg-field-deep flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain border-r px-4 py-5"
-          id="rooms-sidebar"
-          i18n-aria-label="@@chat.roomsAria"
-          [class.hidden]="activeRoom() && !showRoomsMobile()"
-          [class.lg:flex]="true"
-        >
-          <div class="flex items-center justify-between gap-3 px-2">
-            <h2
-              #roomsTitle
-              class="text-ink text-lg font-semibold tracking-tight"
-              id="rooms-title"
-              i18n="@@chat.roomsHeading"
-              tabindex="-1"
+      <!-- Narrow screens show the rooms list or the open room, never both (data-show-rooms). -->
+      <aside
+        aria-label="Salas"
+        class="sidebar"
+        id="rooms-sidebar"
+        i18n-aria-label="@@chat.roomsAria"
+      >
+        <div class="sidebar-head">
+          <h2 #roomsTitle id="rooms-title" i18n="@@chat.roomsHeading" tabindex="-1">Salas</h2>
+          @if (activeRoom()) {
+            <button
+              class="rooms-switch rooms-back"
+              type="button"
+              (click)="toggleRoomsMobile(false)"
             >
-              Salas
-            </h2>
-            @if (activeRoom()) {
+              <span i18n="@@chat.backToRoom">Volver a la sala</span>
+            </button>
+          }
+        </div>
+
+        <ul
+          aria-label="Lista de salas"
+          cdkDropList
+          class="rooms"
+          i18n-aria-label="@@chat.roomListAria"
+          (cdkDropListDropped)="onRoomDrop($event)"
+        >
+          @for (room of orderedRooms(); track room.id) {
+            <li cdkDrag>
               <button
-                class="border-field-line text-ink inline-flex min-h-11 items-center rounded-full border px-3 text-sm font-semibold lg:hidden"
                 type="button"
-                (click)="toggleRoomsMobile(false)"
+                [attr.aria-current]="selectedRoomId() === room.id ? 'true' : null"
+                (click)="selectRoom(room.id)"
               >
-                <span i18n="@@chat.backToRoom">Volver a la sala</span>
+                <span>{{ room.name }}</span>
+                <span class="room-count">
+                  {{ room.memberIds.length }}
+                  <span class="visually-hidden" i18n="@@chat.membersCountSr">miembros</span>
+                </span>
               </button>
+            </li>
+          } @empty {
+            <li class="hint rooms-empty" i18n="@@chat.noRooms">
+              Aún no tienes salas. Crea una abajo.
+            </li>
+          }
+        </ul>
+
+        <details class="panel">
+          <summary i18n="@@chat.newRoomTitle">Nueva sala</summary>
+          <form class="stack" novalidate (submit)="onCreateRoom($event)">
+            <div class="field">
+              <label for="room-name" i18n="@@chat.newRoomNameLabel">Nombre de la sala</label>
+              <input
+                autocomplete="off"
+                id="room-name"
+                type="text"
+                [attr.aria-invalid]="createRoomError() ? 'true' : null"
+                [formField]="createRoomForm.name"
+              />
+            </div>
+            <div class="field">
+              <label for="room-members" i18n="@@chat.newRoomMembersLabel">Miembros</label>
+              <input
+                aria-describedby="room-members-hint"
+                autocapitalize="none"
+                autocomplete="off"
+                autocorrect="off"
+                id="room-members"
+                spellcheck="false"
+                type="text"
+                [attr.aria-invalid]="createRoomError() ? 'true' : null"
+                [formField]="createRoomForm.memberNames"
+              />
+              <p class="hint" id="room-members-hint" i18n="@@chat.newRoomMembersHint">
+                Nombres de usuario, separados por comas o espacios.
+              </p>
+            </div>
+            @if (createRoomError()) {
+              <p class="form-message" role="alert">{{ createRoomError() }}</p>
+            }
+            <button
+              class="button-pill"
+              type="submit"
+              [attr.aria-busy]="createRoomMutation.isPending() ? 'true' : null"
+              [disabled]="createRoomMutation.isPending()"
+            >
+              <span i18n="@@chat.createRoomButton">Crear sala</span>
+            </button>
+          </form>
+        </details>
+
+        <!-- Local search over decrypted messages on this device -->
+        <search class="panel">
+          <div class="field">
+            <label for="search-query" i18n="@@chat.searchLabel">Buscar mensajes</label>
+            <input
+              aria-describedby="search-hint"
+              autocomplete="off"
+              id="search-query"
+              type="search"
+              [value]="searchInput()"
+              (input)="onSearchInput($event)"
+            />
+            <p class="hint" id="search-hint" i18n="@@chat.searchHint">
+              Solo busca en los mensajes descifrados en este dispositivo.
+            </p>
+          </div>
+          @if (debouncedSearch()) {
+            @if (searchMatches().length > 0) {
+              <ol
+                aria-label="Resultados de búsqueda"
+                class="search-results"
+                i18n-aria-label="@@chat.searchResultsAria"
+              >
+                @for (match of searchMatches(); track match.id) {
+                  <li>
+                    <button type="button" (click)="selectRoom(match.roomId)">
+                      <span class="search-result-meta">
+                        {{ match.roomName }}
+                        @if (match.senderName) {
+                          · {{ match.senderName }}
+                        }
+                        @if (match.formattedTime) {
+                          · {{ match.formattedTime }}
+                        }
+                      </span>
+                      <span class="search-result-text">{{ match.text }}</span>
+                    </button>
+                  </li>
+                }
+              </ol>
+            } @else {
+              <p class="hint search-empty" i18n="@@chat.searchEmpty">
+                No hay mensajes que coincidan en este dispositivo.
+              </p>
+            }
+          }
+        </search>
+      </aside>
+
+      @if (activeRoom(); as room) {
+        <main
+          aria-label="Mensajes de la sala"
+          class="room"
+          id="main"
+          i18n-aria-label="@@chat.messagesAria"
+          tabindex="-1"
+        >
+          <header class="room-header">
+            <button
+              aria-controls="rooms-sidebar"
+              class="rooms-switch rooms-open"
+              type="button"
+              [attr.aria-expanded]="showRoomsMobile()"
+              (click)="toggleRoomsMobile(true)"
+            >
+              <span i18n="@@chat.roomsHeading">Salas</span>
+            </button>
+
+            <div class="room-title">
+              <h2 #roomNameHeading data-room-name tabindex="-1">{{ room.name }}</h2>
+              <p class="tag">
+                @if (crypto.identityReady()) {
+                  <span i18n="@@chat.e2eeTag">Cifrado de extremo a extremo</span>
+                } @else {
+                  <span i18n="@@chat.e2eeInitializing">Inicializando claves E2EE…</span>
+                }
+              </p>
+            </div>
+
+            <ul aria-label="Miembros" class="members" i18n-aria-label="@@chat.membersAria">
+              @for (member of roomMembers(); track member.id) {
+                <li [attr.data-online]="isMemberOnline(room.id, member.id) ? 'true' : 'false'">
+                  <span>{{ member.name }}</span>
+                  @if (isMemberOnline(room.id, member.id)) {
+                    <span class="visually-hidden" i18n="@@chat.memberOnlineSr">(en línea)</span>
+                  } @else {
+                    <span class="visually-hidden" i18n="@@chat.memberOfflineSr"
+                      >(desconectado)</span
+                    >
+                  }
+                </li>
+              }
+            </ul>
+
+            <!-- TOFU identity-key change warning banner (S5) -->
+            @if (changedMembersForActiveRoom().length > 0) {
+              <div class="key-warnings" data-key-warnings role="alert">
+                <p>{{ keyChangeWarningText() }}</p>
+                <button data-trust-keys type="button" (click)="onTrustChangedKeys(room)">
+                  <span i18n="@@chat.trustNewKey">Confiar en la nueva clave</span>
+                </button>
+              </div>
+            }
+
+            <!-- Own-key mismatch (F-10) or chain-key conflict (F-01) notices -->
+            @if (securityNoticeText(); as secNotice) {
+              <div class="key-warnings" data-security-notices role="alert">
+                <p>{{ secNotice }}</p>
+              </div>
+            }
+
+            <div class="room-actions">
+              <button
+                aria-controls="room-actions-panel"
+                class="room-actions-trigger"
+                popovertarget="room-actions-panel"
+                type="button"
+                [attr.aria-expanded]="roomActionsOpen()"
+              >
+                <span i18n="@@chat.manageRoom">Administrar sala</span>
+              </button>
+              <div
+                class="room-actions-panel"
+                id="room-actions-panel"
+                popover="auto"
+                (toggle)="onRoomActionsToggle($event)"
+              >
+                <form class="stack" novalidate (submit)="onAddMember($event)">
+                  <div class="field">
+                    <label for="add-member-name" i18n="@@chat.addMemberLabel"
+                      >Agregar miembro</label
+                    >
+                    <input
+                      autocapitalize="none"
+                      autocomplete="off"
+                      autocorrect="off"
+                      id="add-member-name"
+                      spellcheck="false"
+                      type="text"
+                      [attr.aria-invalid]="addMemberError() ? 'true' : null"
+                      [formField]="addMemberForm.name"
+                    />
+                  </div>
+                  @if (addMemberError()) {
+                    <p class="form-message" role="alert">{{ addMemberError() }}</p>
+                  }
+                  <button
+                    class="button-pill"
+                    type="submit"
+                    [attr.aria-busy]="addMemberMutation.isPending() ? 'true' : null"
+                    [disabled]="addMemberMutation.isPending()"
+                  >
+                    <span i18n="@@chat.addMemberButton">Agregar</span>
+                  </button>
+                </form>
+
+                @if (leaveRoomError()) {
+                  <p class="form-message" role="alert">{{ leaveRoomError() }}</p>
+                }
+                <button
+                  class="danger"
+                  type="button"
+                  [disabled]="leaveRoomMutation.isPending()"
+                  (click)="onLeaveRoom(room.id)"
+                >
+                  <span i18n="@@chat.leaveRoom">Salir de la sala</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <!-- Messages: one centred reading column (TanStack Virtual rows + optimistic outbox). -->
+          <div #scrollContainer class="messages-scroller">
+            @if (hasOlderMessages()) {
+              <button
+                class="load-older"
+                data-load-older
+                type="button"
+                [attr.aria-busy]="loadingOlder() ? 'true' : null"
+                [disabled]="loadingOlder()"
+                (click)="loadOlderMessages()"
+              >
+                @if (loadingOlder()) {
+                  <span i18n="@@chat.loadingOlder">Cargando…</span>
+                } @else {
+                  <span i18n="@@chat.loadOlder">Cargar mensajes anteriores</span>
+                }
+              </button>
+            }
+
+            @if (messages().length === 0 && activeRoomOutbox().length === 0) {
+              <p class="messages-empty" i18n="@@chat.emptyRoom">Aún no hay mensajes. Saluda.</p>
+            } @else {
+              @if (messages().length > 0) {
+                <div
+                  aria-label="Mensajes"
+                  class="messages"
+                  i18n-aria-label="@@chat.messagesListAria"
+                  role="log"
+                  [style.height.px]="virtualizer.getTotalSize()"
+                >
+                  @for (row of virtualizer.getVirtualItems(); track row.key) {
+                    @if (messages()[row.index]; as msg) {
+                      <div
+                        class="message-row"
+                        [style.transform]="'translateY(' + row.start + 'px)'"
+                      >
+                        @if (decryptedByBinding()[bindingOf(msg)]; as text) {
+                          <article
+                            class="message"
+                            [attr.data-own]="isOwnMessage(msg) ? 'true' : 'false'"
+                            [attr.data-status]="
+                              isOwnMessage(msg) ? messageReceiptStatus(msg) : null
+                            "
+                          >
+                            <p class="message-meta">
+                              <span class="message-sender">{{ senderName(msg.senderId) }}</span>
+                              <time class="message-time" [attr.datetime]="msg.createdAt">
+                                {{ formatTime(msg.createdAt) }}
+                              </time>
+                            </p>
+                            <p class="message-text">{{ text }}</p>
+                            @if (isOwnMessage(msg)) {
+                              <p class="message-status">
+                                <span class="message-status-label">
+                                  {{ receiptStatusLabel(messageReceiptStatus(msg)) }}
+                                </span>
+                              </p>
+                            }
+                          </article>
+                        } @else if (undecryptableByBinding()[bindingOf(msg)]) {
+                          <article
+                            class="message"
+                            data-undecryptable="true"
+                            [attr.data-own]="isOwnMessage(msg) ? 'true' : 'false'"
+                          >
+                            <p class="message-meta">
+                              <span class="message-sender">{{ senderName(msg.senderId) }}</span>
+                              <time class="message-time" [attr.datetime]="msg.createdAt">
+                                {{ formatTime(msg.createdAt) }}
+                              </time>
+                            </p>
+                            <p class="message-text" i18n="@@chat.encryptedFallback">
+                              Mensaje cifrado (sin clave local)
+                            </p>
+                          </article>
+                        } @else {
+                          <article
+                            class="message"
+                            data-decrypting="true"
+                            [attr.data-own]="isOwnMessage(msg) ? 'true' : 'false'"
+                          >
+                            <p class="message-meta">
+                              <span class="message-sender">{{ senderName(msg.senderId) }}</span>
+                              <time class="message-time" [attr.datetime]="msg.createdAt">
+                                {{ formatTime(msg.createdAt) }}
+                              </time>
+                            </p>
+                            <p class="message-text" i18n="@@chat.decrypting">Descifrando…</p>
+                          </article>
+                        }
+                      </div>
+                    }
+                  }
+                </div>
+              }
+
+              <!-- Optimistic pending & failed outbox messages (S9) -->
+              @for (pending of activeRoomOutbox(); track pending.idempotencyKey) {
+                <article
+                  class="message"
+                  data-own="true"
+                  [attr.data-failed]="pending.status === 'failed' ? 'true' : null"
+                  [attr.data-status]="pending.status === 'pending' ? 'pending' : null"
+                >
+                  <p class="message-meta">
+                    <span class="message-sender">{{ auth.currentUser()?.name }}</span>
+                    <time class="message-time" [attr.datetime]="pending.createdAt">
+                      {{ formatTime(pending.createdAt) }}
+                    </time>
+                  </p>
+                  <p class="message-text">{{ pending.text }}</p>
+                  <p class="message-status">
+                    @if (pending.status === 'failed') {
+                      <span class="message-status-label">
+                        {{
+                          pending.error || (isSpanish() ? 'No se pudo enviar' : 'Failed to send')
+                        }}
+                      </span>
+                      <button
+                        class="message-retry"
+                        type="button"
+                        (click)="retryOutboxEntry(room, pending)"
+                      >
+                        <span i18n="@@chat.retry">Reintentar</span>
+                      </button>
+                    } @else {
+                      <span class="message-status-label" i18n="@@chat.sending">Enviando…</span>
+                    }
+                  </p>
+                </article>
+              }
             }
           </div>
 
-          <ul
-            aria-label="Lista de salas"
-            cdkDropList
-            class="grid gap-1"
-            i18n-aria-label="@@chat.roomListAria"
-            (cdkDropListDropped)="onRoomDrop($event)"
+          @if (typingText(); as typing) {
+            <p class="typing" role="status">{{ typing }}</p>
+          }
+
+          <form
+            aria-label="Enviar un mensaje"
+            class="composer"
+            i18n-aria-label="@@chat.composerAria"
+            novalidate
+            (submit)="onComposeSubmit($event)"
           >
-            @for (room of orderedRooms(); track room.id) {
-              <li cdkDrag>
-                <button
-                  class="text-ink hover:bg-field-raised flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-start transition-colors"
-                  type="button"
-                  [attr.aria-current]="selectedRoomId() === room.id ? 'true' : null"
-                  [class.bg-accent]="selectedRoomId() === room.id"
-                  [class.font-semibold]="selectedRoomId() === room.id"
-                  (click)="selectRoom(room.id)"
-                >
-                  <span class="min-w-0 truncate">{{ room.name }}</span>
-                  <span
-                    class="shrink-0 text-xs tabular-nums"
-                    [class.text-ink-muted]="selectedRoomId() === room.id"
-                    [class.text-ink-subtle]="selectedRoomId() !== room.id"
-                  >
-                    {{ room.memberIds.length }}
-                    <span class="sr-only" i18n="@@chat.membersCountSr">miembros</span>
-                  </span>
-                </button>
-              </li>
-            } @empty {
-              <li class="text-ink-subtle px-2 text-xs leading-relaxed" i18n="@@chat.noRooms">
-                Aún no tienes salas. Crea una abajo.
-              </li>
-            }
-          </ul>
-
-          <!-- Collapsible New Room panel -->
-          <details class="border-field-line bg-field rounded-2xl border p-4">
-            <summary
-              class="text-ink flex min-h-11 cursor-pointer list-none items-center justify-between font-semibold"
-              i18n="@@chat.newRoomTitle"
+            <label class="visually-hidden" for="composer-text" i18n="@@chat.composeLabel">
+              Mensaje
+            </label>
+            <textarea
+              autocomplete="off"
+              id="composer-text"
+              i18n-placeholder="@@chat.composePlaceholder"
+              placeholder="Escribe un mensaje. Enter envía, Mayús+Enter agrega una línea."
+              rows="2"
+              [formField]="composeForm.text"
+              (input)="onComposerInput()"
+              (keydown)="onComposerKeydown($event)"
+            ></textarea>
+            <button
+              class="button-primary composer-send"
+              type="submit"
+              [attr.aria-busy]="sending() ? 'true' : null"
+              [disabled]="sending()"
             >
-              Nueva sala
-            </summary>
-            <form class="mt-3 grid gap-3" novalidate (submit)="onCreateRoom($event)">
-              <div class="grid gap-1.5">
-                <label
-                  class="text-ink text-sm font-semibold"
-                  for="room-name"
-                  i18n="@@chat.newRoomNameLabel"
-                >
-                  Nombre de la sala
-                </label>
-                <input
-                  autocomplete="off"
-                  class="bg-surface text-on-surface placeholder:text-on-surface-muted min-h-11 w-full rounded-xl px-3 py-2 text-sm"
-                  id="room-name"
-                  type="text"
-                  [formField]="createRoomForm.name"
-                />
-              </div>
-              <div class="grid gap-1.5">
-                <label
-                  class="text-ink text-sm font-semibold"
-                  for="room-members"
-                  i18n="@@chat.newRoomMembersLabel"
-                >
-                  Miembros
-                </label>
-                <input
-                  aria-describedby="room-members-hint"
-                  autocapitalize="none"
-                  autocomplete="off"
-                  autocorrect="off"
-                  class="bg-surface text-on-surface placeholder:text-on-surface-muted min-h-11 w-full rounded-xl px-3 py-2 text-sm"
-                  id="room-members"
-                  spellcheck="false"
-                  type="text"
-                  [formField]="createRoomForm.memberNames"
-                />
-                <p
-                  class="text-ink-subtle text-xs leading-snug"
-                  id="room-members-hint"
-                  i18n="@@chat.newRoomMembersHint"
-                >
-                  Nombres de usuario, separados por comas o espacios.
-                </p>
-              </div>
-              @if (createRoomError()) {
-                <p class="text-danger text-xs font-medium" role="alert">{{ createRoomError() }}</p>
-              }
-              <button
-                class="btn btn-neutral min-h-11 justify-self-start rounded-full px-5 text-sm font-semibold"
-                type="submit"
-                [disabled]="createRoomMutation.isPending()"
-              >
-                <span i18n="@@chat.createRoomButton">Crear sala</span>
-              </button>
-            </form>
-          </details>
-
-          <!-- Local search over decrypted messages on this device -->
-          <search class="border-field-line bg-field rounded-2xl border p-4">
-            <div class="grid gap-1.5">
-              <label
-                class="text-ink text-sm font-semibold"
-                for="search-query"
-                i18n="@@chat.searchLabel"
-              >
-                Buscar mensajes
-              </label>
-              <input
-                aria-describedby="search-hint"
-                autocomplete="off"
-                class="bg-surface text-on-surface placeholder:text-on-surface-muted min-h-11 w-full rounded-xl px-3 py-2 text-sm"
-                id="search-query"
-                type="search"
-                [value]="searchInput()"
-                (input)="onSearchInput($event)"
-              />
-              <p
-                class="text-ink-subtle text-xs leading-snug"
-                id="search-hint"
-                i18n="@@chat.searchHint"
-              >
-                Solo busca en los mensajes descifrados en este dispositivo.
-              </p>
-            </div>
-            @if (debouncedSearch()) {
-              @if (searchMatches().length > 0) {
-                <ol
-                  aria-label="Resultados de búsqueda"
-                  class="mt-3 grid gap-2"
-                  i18n-aria-label="@@chat.searchResultsAria"
-                >
-                  @for (match of searchMatches(); track match.id) {
-                    <li>
-                      <button
-                        class="border-field-line bg-field-deep hover:border-ink-subtle grid min-h-11 w-full cursor-pointer gap-0.5 rounded-xl border px-3 py-2 text-start text-xs transition-colors"
-                        type="button"
-                        (click)="selectRoom(match.roomId)"
-                      >
-                        <span class="text-ink-subtle">
-                          {{ match.roomName }}
-                          @if (match.senderName) {
-                            · {{ match.senderName }}
-                          }
-                          @if (match.formattedTime) {
-                            · {{ match.formattedTime }}
-                          }
-                        </span>
-                        <span class="text-ink break-words">{{ match.text }}</span>
-                      </button>
-                    </li>
-                  }
-                </ol>
-              } @else {
-                <p class="text-ink-subtle mt-3 text-xs" i18n="@@chat.searchEmpty">
-                  No hay mensajes que coincidan en este dispositivo.
-                </p>
-              }
-            }
-          </search>
-        </aside>
-
-        <!-- Active room or placeholder -->
-        @if (activeRoom(); as room) {
-          <main
-            aria-label="Mensajes de la sala"
-            class="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto_auto]"
-            id="main"
-            i18n-aria-label="@@chat.messagesAria"
-            tabindex="-1"
-            [class.hidden]="showRoomsMobile()"
-            [class.lg:grid]="true"
-          >
-            <!-- Room header -->
-            <header
-              class="border-field-line relative flex flex-wrap items-center gap-x-5 gap-y-2 border-b px-4 py-3 sm:px-5"
-            >
-              <button
-                aria-controls="rooms-sidebar"
-                class="border-field-line text-ink inline-flex min-h-11 items-center rounded-full border px-3 text-sm font-semibold lg:hidden"
-                type="button"
-                [attr.aria-expanded]="showRoomsMobile()"
-                (click)="toggleRoomsMobile(true)"
-              >
-                <span i18n="@@chat.roomsHeading">Salas</span>
-              </button>
-
-              <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-                <h2
-                  #roomNameHeading
-                  class="text-ink truncate text-xl font-semibold tracking-tight"
-                  data-room-name
-                  tabindex="-1"
-                >
-                  {{ room.name }}
-                </h2>
-                <p
-                  class="bg-field-deep text-ok rounded-full px-3 py-1 text-xs font-semibold tracking-wide whitespace-nowrap"
-                >
-                  @if (crypto.identityReady()) {
-                    <span i18n="@@chat.e2eeTag">Cifrado de extremo a extremo</span>
-                  } @else {
-                    <span i18n="@@chat.e2eeInitializing">Inicializando claves E2EE…</span>
-                  }
-                </p>
-              </div>
-
-              <ul
-                aria-label="Miembros"
-                class="text-ink-muted flex flex-wrap gap-x-4 gap-y-1 text-sm"
-                i18n-aria-label="@@chat.membersAria"
-              >
-                @for (member of roomMembers(); track member.id) {
-                  <li class="inline-flex items-center gap-2 whitespace-nowrap">
-                    <span
-                      aria-hidden="true"
-                      class="size-2 rounded-full border-[1.5px]"
-                      [class.bg-ok]="isMemberOnline(room.id, member.id)"
-                      [class.border-ink-subtle]="!isMemberOnline(room.id, member.id)"
-                      [class.border-ok]="isMemberOnline(room.id, member.id)"
-                    ></span>
-                    <span>{{ member.name }}</span>
-                    @if (isMemberOnline(room.id, member.id)) {
-                      <span class="sr-only" i18n="@@chat.memberOnlineSr">(en línea)</span>
-                    } @else {
-                      <span class="sr-only" i18n="@@chat.memberOfflineSr">(desconectado)</span>
-                    }
-                  </li>
-                }
-              </ul>
-
-              <div class="ms-auto">
-                <button
-                  class="border-field-line text-ink hover:border-ink-subtle inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors"
-                  popovertarget="room-actions-panel"
-                  type="button"
-                >
-                  <span i18n="@@chat.manageRoom">Administrar sala</span>
-                </button>
-                <div
-                  class="border-field-line bg-field-raised text-ink m-auto w-[min(22rem,calc(100vw-2rem))] rounded-2xl border p-5 shadow-2xl"
-                  id="room-actions-panel"
-                  popover="auto"
-                >
-                  <form class="grid gap-3" novalidate (submit)="onAddMember($event)">
-                    <div class="grid gap-1.5">
-                      <label
-                        class="text-ink text-sm font-semibold"
-                        for="add-member-name"
-                        i18n="@@chat.addMemberLabel"
-                      >
-                        Agregar miembro
-                      </label>
-                      <input
-                        autocapitalize="none"
-                        autocomplete="off"
-                        autocorrect="off"
-                        class="bg-surface text-on-surface min-h-11 w-full rounded-xl px-3 py-2 text-sm"
-                        id="add-member-name"
-                        spellcheck="false"
-                        type="text"
-                        [formField]="addMemberForm.name"
-                      />
-                    </div>
-                    @if (addMemberError()) {
-                      <p class="text-danger text-xs font-medium" role="alert">
-                        {{ addMemberError() }}
-                      </p>
-                    }
-                    <button
-                      class="btn btn-neutral min-h-11 justify-self-start rounded-full px-5 text-sm font-semibold"
-                      type="submit"
-                      [disabled]="addMemberMutation.isPending()"
-                    >
-                      <span i18n="@@chat.addMemberButton">Agregar</span>
-                    </button>
-                  </form>
-
-                  <div class="border-field-line mt-4 grid gap-2 border-t pt-4">
-                    @if (leaveRoomError()) {
-                      <p class="text-danger text-xs font-medium" role="alert">
-                        {{ leaveRoomError() }}
-                      </p>
-                    }
-                    <button
-                      class="border-danger/55 text-danger hover:bg-danger/15 min-h-11 cursor-pointer justify-self-start rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors"
-                      type="button"
-                      [disabled]="leaveRoomMutation.isPending()"
-                      (click)="onLeaveRoom(room.id)"
-                    >
-                      <span i18n="@@chat.leaveRoom">Salir de la sala</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- TOFU identity-key change warning banner (S5) -->
-              @if (changedMembersForActiveRoom().length > 0) {
-                <div
-                  class="border-danger/55 bg-field-deep grid basis-full gap-3 rounded-xl border px-4 py-3 text-sm"
-                  data-key-warnings
-                  role="alert"
-                >
-                  <p class="text-danger font-medium">
-                    {{ keyChangeWarningText() }}
-                  </p>
-                  <button
-                    class="border-danger/55 text-danger hover:bg-danger/15 min-h-10 cursor-pointer justify-self-start rounded-full border bg-transparent px-4 text-xs font-semibold transition-colors"
-                    data-trust-keys
-                    type="button"
-                    (click)="onTrustChangedKeys(room)"
-                  >
-                    <span i18n="@@chat.trustNewKey">Confiar en la nueva clave</span>
-                  </button>
-                </div>
-              }
-
-              <!-- Own-key mismatch (F-10) or chain-key conflict (F-01) notices -->
-              @if (securityNoticeText(); as secNotice) {
-                <div
-                  class="border-danger/55 bg-field-deep text-danger basis-full rounded-xl border px-4 py-3 text-sm font-medium"
-                  data-security-notices
-                  role="alert"
-                >
-                  {{ secNotice }}
-                </div>
-              }
-            </header>
-
-            <!-- Messages scroller (centered reading column + pagination + TanStack Virtual + outbox) -->
-            <div #scrollContainer class="overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">
-              <div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
-                @if (hasOlderMessages()) {
-                  <button
-                    class="border-field-line text-ink-muted hover:border-ink-subtle hover:text-ink min-h-11 cursor-pointer self-center rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors disabled:opacity-60"
-                    data-load-older
-                    type="button"
-                    [disabled]="loadingOlder()"
-                    (click)="loadOlderMessages()"
-                  >
-                    @if (loadingOlder()) {
-                      <span i18n="@@chat.loadingOlder">Cargando…</span>
-                    } @else {
-                      <span i18n="@@chat.loadOlder">Cargar mensajes anteriores</span>
-                    }
-                  </button>
-                }
-
-                @if (messages().length === 0 && activeRoomOutbox().length === 0) {
-                  <p class="text-ink-muted py-12 text-center text-sm" i18n="@@chat.emptyRoom">
-                    Aún no hay mensajes. Saluda.
-                  </p>
-                } @else {
-                  @if (messages().length > 0) {
-                    <div
-                      aria-label="Mensajes"
-                      class="relative w-full"
-                      i18n-aria-label="@@chat.messagesListAria"
-                      role="log"
-                      [style.height.px]="virtualizer.getTotalSize()"
-                    >
-                      @for (row of virtualizer.getVirtualItems(); track row.key) {
-                        @if (messages()[row.index]; as msg) {
-                          <div
-                            class="absolute top-0 left-0 flex w-full py-1"
-                            [class.justify-end]="isOwnMessage(msg)"
-                            [class.justify-start]="!isOwnMessage(msg)"
-                            [style.transform]="'translateY(' + row.start + 'px)'"
-                          >
-                            @if (decryptedByBinding()[bindingOf(msg)]; as text) {
-                              <article
-                                class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2"
-                                [class.bg-accent]="isOwnMessage(msg)"
-                                [class.bg-surface-soft]="!isOwnMessage(msg)"
-                                [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
-                                [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
-                                [class.text-on-surface]="!isOwnMessage(msg)"
-                                [class.text-surface]="isOwnMessage(msg)"
-                              >
-                                <p
-                                  class="flex flex-wrap items-baseline gap-x-2 text-xs"
-                                  [class.text-on-surface-muted]="!isOwnMessage(msg)"
-                                  [class.text-surface/80]="isOwnMessage(msg)"
-                                >
-                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                    {{ formatTime(msg.createdAt) }}
-                                  </time>
-                                </p>
-                                <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">
-                                  {{ text }}
-                                </p>
-                                @if (isOwnMessage(msg)) {
-                                  <p
-                                    class="justify-self-end text-[0.75rem]"
-                                    [class.font-semibold]="messageReceiptStatus(msg) === 'read'"
-                                    [class.text-surface]="messageReceiptStatus(msg) === 'read'"
-                                    [class.text-surface/80]="messageReceiptStatus(msg) !== 'read'"
-                                  >
-                                    {{ receiptStatusLabel(messageReceiptStatus(msg)) }}
-                                  </p>
-                                }
-                              </article>
-                            } @else if (undecryptableByBinding()[bindingOf(msg)]) {
-                              <article
-                                class="border-ink-subtle text-ink-muted grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_18px_4px] border border-dashed bg-transparent px-4 py-2"
-                              >
-                                <p
-                                  class="text-ink-subtle flex flex-wrap items-baseline gap-x-2 text-xs"
-                                >
-                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                    {{ formatTime(msg.createdAt) }}
-                                  </time>
-                                </p>
-                                <p class="text-sm italic" i18n="@@chat.encryptedFallback">
-                                  Mensaje cifrado (sin clave local)
-                                </p>
-                              </article>
-                            } @else {
-                              <article
-                                class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2 opacity-75"
-                                [class.bg-accent]="isOwnMessage(msg)"
-                                [class.bg-surface-soft]="!isOwnMessage(msg)"
-                                [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
-                                [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
-                                [class.text-on-surface]="!isOwnMessage(msg)"
-                                [class.text-surface]="isOwnMessage(msg)"
-                              >
-                                <p
-                                  class="flex flex-wrap items-baseline gap-x-2 text-xs"
-                                  [class.text-on-surface-muted]="!isOwnMessage(msg)"
-                                  [class.text-surface/80]="isOwnMessage(msg)"
-                                >
-                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                    {{ formatTime(msg.createdAt) }}
-                                  </time>
-                                </p>
-                                <p class="text-sm opacity-70" i18n="@@chat.decrypting">
-                                  Descifrando…
-                                </p>
-                              </article>
-                            }
-                          </div>
-                        }
-                      }
-                    </div>
-                  }
-
-                  <!-- Optimistic pending & failed outbox messages (S9) -->
-                  @for (pending of activeRoomOutbox(); track pending.idempotencyKey) {
-                    <div class="flex w-full justify-end py-1">
-                      <article
-                        class="grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_4px_18px] border px-4 py-2"
-                        [class.bg-accent/65]="pending.status === 'pending'"
-                        [class.bg-transparent]="pending.status === 'failed'"
-                        [class.border-danger/60]="pending.status === 'failed'"
-                        [class.border-transparent]="pending.status === 'pending'"
-                        [class.text-ink]="pending.status === 'failed'"
-                        [class.text-surface]="pending.status === 'pending'"
-                      >
-                        <p class="flex flex-wrap items-baseline gap-x-2 text-xs opacity-80">
-                          <span class="font-semibold">{{ auth.currentUser()?.name }}</span>
-                          <time class="tabular-nums" [attr.datetime]="pending.createdAt">
-                            {{ formatTime(pending.createdAt) }}
-                          </time>
-                        </p>
-                        <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">
-                          {{ pending.text }}
-                        </p>
-                        <div class="flex items-center justify-end gap-2 text-xs">
-                          @if (pending.status === 'failed') {
-                            <span class="text-danger font-semibold">
-                              {{
-                                pending.error ||
-                                  (isSpanish() ? 'No se pudo enviar' : 'Failed to send')
-                              }}
-                            </span>
-                            <button
-                              class="text-ink underline underline-offset-2"
-                              type="button"
-                              (click)="retryOutboxEntry(room, pending)"
-                            >
-                              <span i18n="@@chat.retry">Reintentar</span>
-                            </button>
-                          } @else {
-                            <span class="opacity-80" i18n="@@chat.sending">Enviando…</span>
-                          }
-                        </div>
-                      </article>
-                    </div>
-                  }
-                }
-              </div>
-            </div>
-
-            <!-- Typing indicator -->
-            @if (typingText(); as typing) {
-              <p
-                class="text-ink-subtle mx-auto w-full max-w-4xl px-4 pb-2 text-xs sm:px-6"
-                role="status"
-              >
-                {{ typing }}
-              </p>
-            } @else {
-              <div></div>
-            }
-
-            <!-- Composer -->
-            <form
-              aria-label="Enviar un mensaje"
-              class="border-field-line border-t px-4 py-3 sm:px-6"
-              i18n-aria-label="@@chat.composerAria"
-              novalidate
-              (submit)="onComposeSubmit($event)"
-            >
-              <div class="mx-auto grid max-w-4xl grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
-                <label class="sr-only" for="composer-text" i18n="@@chat.composeLabel">
-                  Mensaje
-                </label>
-                <textarea
-                  autocomplete="off"
-                  class="bg-surface text-on-surface placeholder:text-on-surface-muted max-h-48 min-h-14 w-full resize-none rounded-[20px] px-4 py-3 text-sm leading-relaxed"
-                  id="composer-text"
-                  i18n-placeholder="@@chat.composePlaceholder"
-                  placeholder="Escribe un mensaje. Enter envía, Mayús+Enter agrega una línea."
-                  rows="2"
-                  [formField]="composeForm.text"
-                  (input)="onComposerInput()"
-                  (keydown)="onComposerKeydown($event)"
-                ></textarea>
-                <button
-                  class="btn btn-primary hover:bg-ok hover:text-field-deep min-h-14 min-w-24 rounded-full border-0 px-6 text-sm font-semibold transition-colors"
-                  type="submit"
-                  [disabled]="sending()"
-                >
-                  <span i18n="@@chat.sendButton">Enviar</span>
-                </button>
-              </div>
-            </form>
-          </main>
-        } @else {
-          <section
-            class="text-ink-muted hidden place-items-center p-8 text-center text-base text-balance lg:grid"
-            id="main"
-            tabindex="-1"
-          >
-            <p i18n="@@chat.pickRoomHint">Elige una sala, o crea una, para empezar a chatear.</p>
-          </section>
-        }
-      </div>
-
-      <!-- Bottom status/error notice bar -->
-      @if (notice()) {
-        <p
-          class="border-field-line bg-field-deep text-danger border-t px-5 py-3 text-xs font-medium"
-          role="status"
-        >
-          {{ notice() }}
-        </p>
+              <span i18n="@@chat.sendButton">Enviar</span>
+            </button>
+          </form>
+        </main>
       } @else {
-        <div></div>
+        <section class="room-placeholder" id="main" tabindex="-1">
+          <p i18n="@@chat.pickRoomHint">Elige una sala, o crea una, para empezar a chatear.</p>
+        </section>
+      }
+
+      @if (notice()) {
+        <p class="notice" role="status">{{ notice() }}</p>
       }
     </div>
   `,
@@ -941,6 +756,7 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected readonly otherLocaleLabel = computed(() => (this.isSpanish() ? 'English' : 'Español'));
 
+  protected readonly roomActionsOpen = signal(false);
   protected readonly roomNameHeading = viewChild<ElementRef<HTMLHeadingElement>>('roomNameHeading');
 
   protected readonly roomsTitle = viewChild<ElementRef<HTMLHeadingElement>>('roomsTitle');
@@ -1305,14 +1121,20 @@ export class ChatPage implements OnDestroy, OnInit {
     await this.flushAllPendingOutbox();
   }
 
+  /** Tracks the native popover so the trigger reports `aria-expanded` and the chevron turns. */
+  protected onRoomActionsToggle(event: Event): void {
+    this.roomActionsOpen.set('newState' in event && event.newState === 'open');
+  }
+
+  /** The status text; CSS draws the matching tick from the bubble's `data-status`. */
   protected receiptStatusLabel(status: 'delivered' | 'read' | 'sent'): string {
     if (status === 'read') {
-      return this.isSpanish() ? '✓✓ Leído' : '✓✓ Read';
+      return this.isSpanish() ? 'Leído' : 'Read';
     }
     if (status === 'delivered') {
-      return this.isSpanish() ? '✓✓ Entregado' : '✓✓ Delivered';
+      return this.isSpanish() ? 'Entregado' : 'Delivered';
     }
-    return this.isSpanish() ? '✓ Enviado' : '✓ Sent';
+    return this.isSpanish() ? 'Enviado' : 'Sent';
   }
 
   protected retryOutboxEntry(room: RoomSummary, entry: OutboxEntry): void {

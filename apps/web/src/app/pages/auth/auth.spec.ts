@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { hasLiveSessionHint } from '../../auth/auth-session';
+import { AuthService } from '../../auth/auth.service';
 import { SignInPage } from './sign-in.page';
 import { SignUpPage } from './sign-up.page';
 
@@ -48,6 +49,39 @@ describe('Auth pages & session hint', () => {
     expect(el.querySelector('a[href="/privacy"]')).not.toBeNull();
   });
 
+  it('marks the sign-in form aria-busy while the request is in flight, and clears it afterwards', async () => {
+    const pending = Promise.withResolvers<{ id: number; name: string }>();
+    const signIn = vi.fn<() => Promise<{ id: number; name: string }>>(async () => pending.promise);
+    TestBed.overrideProvider(AuthService, { useValue: { signIn } });
+    const fixture = TestBed.createComponent(SignInPage);
+    fixture.detectChanges();
+    const el = asHtmlElement(fixture.nativeElement);
+    const form = el.querySelector('form');
+    const name = el.querySelector<HTMLInputElement>('#sign-in-name');
+    const password = el.querySelector<HTMLInputElement>('#sign-in-password');
+    if (!form || !name || !password) {
+      throw new Error('sign-in form not rendered');
+    }
+    expect(form.getAttribute('aria-busy')).toBeNull();
+
+    name.value = 'zen';
+    name.dispatchEvent(new Event('input'));
+    password.value = 'correct horse battery staple';
+    password.dispatchEvent(new Event('input'));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await tick();
+    fixture.detectChanges();
+
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(el.querySelector('fieldset')?.disabled).toBe(true);
+
+    pending.resolve({ id: 1, name: 'zen' });
+    await tick();
+    fixture.detectChanges();
+    expect(form.getAttribute('aria-busy')).toBeNull();
+  });
+
   it('evaluates session hint expiry accurately', () => {
     const now = 1_700_000_000_000;
     const future = Math.floor(now / 1000) + 300;
@@ -59,3 +93,9 @@ describe('Auth pages & session hint', () => {
     expect(hasLiveSessionHint('', now)).toBe(false);
   });
 });
+
+async function tick(): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
