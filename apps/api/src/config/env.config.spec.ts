@@ -5,6 +5,8 @@ const BASE_DEFAULTS = {
   JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters-long',
   NODE_ENV: 'development',
   PORT: 3000,
+  RATE_LIMIT_SIGNIN_CAPACITY: 10,
+  RATE_LIMIT_SIGNIN_REFILL: 1 / 30,
   SESSION_MAX_AGE_SECONDS: 604_800,
 };
 
@@ -56,8 +58,30 @@ describe('validateEnv', () => {
     [{ STATIC_ROOT: '' }, /STATIC_ROOT/u],
     [{ APP_ORIGINS: '' }, /APP_ORIGINS/u],
     [{ JWT_SECRET: 'too-short' }, /JWT_SECRET/u],
+    // B1: logN 17 would need 128 MiB per derivation, over the legacy 64 MiB budget.
+    [{ AUTH_PASSWORD_LOG_N: '17' }, /AUTH_PASSWORD_LOG_N/u],
+    [{ AUTH_PASSWORD_LOG_N: '9' }, /AUTH_PASSWORD_LOG_N/u],
+    [{ RATE_LIMIT_SIGNIN_CAPACITY: '0' }, /RATE_LIMIT_SIGNIN_CAPACITY/u],
+    [{ RATE_LIMIT_SIGNIN_CAPACITY: '2.5' }, /RATE_LIMIT_SIGNIN_CAPACITY/u],
+    [{ RATE_LIMIT_SIGNIN_REFILL: '0' }, /RATE_LIMIT_SIGNIN_REFILL/u],
+    [{ RATE_LIMIT_SIGNIN_REFILL: 'fast' }, /RATE_LIMIT_SIGNIN_REFILL/u],
   ])('fails fast on %o', (env, message) => {
     expect(() => validateEnv(env)).toThrow(message);
+  });
+
+  it('reads the per-account sign-in bucket and the scrypt cost when set', () => {
+    expect(
+      validateEnv({
+        AUTH_PASSWORD_LOG_N: '16',
+        RATE_LIMIT_SIGNIN_CAPACITY: '3',
+        RATE_LIMIT_SIGNIN_REFILL: '0.5',
+      }),
+    ).toEqual({
+      ...BASE_DEFAULTS,
+      AUTH_PASSWORD_LOG_N: 16,
+      RATE_LIMIT_SIGNIN_CAPACITY: 3,
+      RATE_LIMIT_SIGNIN_REFILL: 0.5,
+    });
   });
 });
 

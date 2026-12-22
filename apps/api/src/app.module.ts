@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 import { API_PREFIX } from './app.setup.js';
 import { AuthModule } from './auth/auth.module.js';
+import { DEFAULT_SCRYPT_LOG_N } from './auth/password-hasher.js';
 import { HttpErrorFilter } from './common/filters/http-exception.filter.js';
 import { isObserveConfigured, ProxyThrottlerGuard } from './common/guards/proxy-throttler.guard.js';
 import { type Env, validateEnv } from './config/env.config.js';
@@ -73,10 +74,13 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
     // AuthenticationModule MUST be imported before AuthorizationModule so guards run in order.
     AuthenticationModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => {
-        const logN = config.get('AUTH_PASSWORD_LOG_N', { infer: true });
-        return logN ? { password: { logN } } : {};
-      },
+      // AuthService hashes through BoundedPasswordHasher; this module's own PasswordHasher gets the
+      // same 64 MiB ceiling, so no derivation in the app needs more (B1).
+      useFactory: (config: ConfigService<Env, true>) => ({
+        password: {
+          logN: config.get('AUTH_PASSWORD_LOG_N', { infer: true }) ?? DEFAULT_SCRYPT_LOG_N,
+        },
+      }),
     }),
     AuthorizationModule.forRoot(),
     I18nModule.forRoot({
