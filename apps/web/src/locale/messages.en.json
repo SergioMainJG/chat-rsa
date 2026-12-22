@@ -34,6 +34,7 @@
     "chat.composePlaceholder": "Write a message. Enter sends, Shift+Enter adds a line.",
     "chat.composerAria": "Send a message",
     "chat.createRoomButton": "Create room",
+    "chat.decrypting": "Decrypting…",
     "chat.e2eeInitializing": "Initializing E2EE keys…",
     "chat.e2eeTag": "End-to-end encrypted",
     "chat.emptyRoom": "No messages yet. Say hello.",

@@ -434,7 +434,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                                 {{ text }}
                               </p>
                             </article>
-                          } @else {
+                          } @else if (undecryptableById()[msg.id]) {
                             <article
                               class="border-ink-subtle text-ink-muted grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_18px_4px] border border-dashed bg-transparent px-4 py-2"
                             >
@@ -448,6 +448,30 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                               </p>
                               <p class="text-sm italic" i18n="@@chat.encryptedFallback">
                                 Mensaje cifrado (sin clave local)
+                              </p>
+                            </article>
+                          } @else {
+                            <article
+                              class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2 opacity-75"
+                              [class.bg-accent]="isOwnMessage(msg)"
+                              [class.bg-surface-soft]="!isOwnMessage(msg)"
+                              [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
+                              [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
+                              [class.text-on-surface]="!isOwnMessage(msg)"
+                              [class.text-surface]="isOwnMessage(msg)"
+                            >
+                              <p
+                                class="flex flex-wrap items-baseline gap-x-2 text-xs"
+                                [class.text-on-surface-muted]="!isOwnMessage(msg)"
+                                [class.text-surface/80]="isOwnMessage(msg)"
+                              >
+                                <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
+                                <time class="tabular-nums" [attr.datetime]="msg.createdAt">
+                                  {{ formatTime(msg.createdAt) }}
+                                </time>
+                              </p>
+                              <p class="text-sm opacity-70" i18n="@@chat.decrypting">
+                                Descifrando…
                               </p>
                             </article>
                           }
@@ -726,6 +750,7 @@ export class ChatPage implements OnDestroy, OnInit {
     const names = typers.map((id) => this.senderName(id)).join(', ');
     return this.isSpanish() ? `${names} está escribiendo…` : `${names} is typing…`;
   });
+  protected readonly undecryptableById = signal<Readonly<Record<string, true>>>({});
 
   protected readonly virtualizer = injectVirtualizer(() => ({
     count: this.messages().length,
@@ -757,7 +782,7 @@ export class ChatPage implements OnDestroy, OnInit {
     effect(() => {
       const incoming = this.socket.latestMessage();
       if (incoming) {
-        this.liveMessages.update((list) => [...list, incoming]);
+        void this.handleIncomingMessage(incoming);
       }
     });
 
@@ -765,6 +790,7 @@ export class ChatPage implements OnDestroy, OnInit {
       const ev = this.socket.senderKeysAvailable();
       if (ev) {
         this.crypto.invalidateEnvelopes(ev.roomId, ev.keyEpoch);
+        this.undecryptableById.set({});
         this.decryptRetryTick.update((n) => n + 1);
       }
     });
@@ -972,23 +998,49 @@ export class ChatPage implements OnDestroy, OnInit {
 
   private async decryptVisible(list: readonly MessageView[], selfId: number): Promise<void> {
     const existing = this.decryptedById();
+    const failed = this.undecryptableById();
     const pending = list
-      .filter((m) => !(m.id in existing))
+      .filter((m) => !(m.id in existing) && !(m.id in failed))
       .toSorted((a, b) => a.keyEpoch - b.keyEpoch || a.chainIndex - b.chainIndex);
     if (pending.length === 0) {
       return;
     }
     const updates: Record<string, string> = {};
+    const newFailed: Record<string, true> = {};
     // Decrypt sequentially in (keyEpoch, chainIndex) order so the HKDF ratchet advances deterministically.
     for (const msg of pending) {
       // eslint-disable-next-line no-await-in-loop -- sequential ratchet requires ordered decryption
       const text = await this.crypto.decryptMessage(msg, selfId).catch(() => null);
-      if (text !== null) {
+      if (text === null) {
+        newFailed[msg.id] = true;
+      } else {
         updates[msg.id] = text;
       }
     }
     if (Object.keys(updates).length > 0) {
       this.decryptedById.update((prev) => ({ ...prev, ...updates }));
     }
+    if (Object.keys(newFailed).length > 0) {
+      this.undecryptableById.update((prev) => ({ ...prev, ...newFailed }));
+    }
+  }
+
+  private async handleIncomingMessage(incoming: MessageView): Promise<void> {
+    const cached = this.crypto.getCachedPlaintext(incoming.id, incoming.idempotencyKey);
+    if (cached !== null) {
+      this.decryptedById.update((prev) => ({ ...prev, [incoming.id]: cached }));
+      this.liveMessages.update((list) => [...list, incoming]);
+      return;
+    }
+    const user = this.auth.currentUser();
+    if (user) {
+      const text = await this.crypto.decryptMessage(incoming, user.id).catch(() => null);
+      if (text === null) {
+        this.undecryptableById.update((prev) => ({ ...prev, [incoming.id]: true }));
+      } else {
+        this.decryptedById.update((prev) => ({ ...prev, [incoming.id]: text }));
+      }
+    }
+    this.liveMessages.update((list) => [...list, incoming]);
   }
 }
