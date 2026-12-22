@@ -79,17 +79,15 @@ Audited on 2026-12-21 against `src/backend/` and `src/frontend/` (at `a5daa07`).
 
 ### 3. Operational / Hardening Gaps
 
-- [ ] **Production stores & rate limiting (`apps/api/src/app.module.ts`):** Replace in-memory `IdempotencyModule`, `OutboxModule` (`relay.enabled: false`), and `ThrottlerModule` with Drizzle/Valkey-backed stores; add per-user (`user:<id>`) and per-username sign-in buckets plus `TRUSTED_PROXY_IPS` / `CF-Connecting-IP` extraction.
-- [ ] **Health readiness checks (`apps/api/src/health/health.controller.ts`):** Add PostgreSQL and Valkey readiness indicators instead of empty `this.health.check([])`.
-- [ ] **Observe credentials & `zxcvbn` worker:** Avoid literal `'YOUR_APP_KEY'`/`'YOUR_APP_SECRET'` fallback in `ObserveModule.forRoot`, and offload `PasswordStrengthService` (`zxcvbn`) to a worker thread if load tests show event-loop contention.
-- [ ] **Strict CSP & WebSocket shutdown drain:** Tighten `'style-src'` if Angular build allows dropping `'unsafe-inline'`, and drain in-flight Socket.IO frames explicitly on `SIGTERM` before closing connections.
-- [ ] **CI NestJS integration job:** Run `apps/api` e2e tests against real PostgreSQL + Valkey service containers in `.github/workflows/ci.yml`.
+- [x] **Trusted-proxy & per-user rate limiting (`apps/api/src/common/guards/proxy-throttler.guard.ts`):** Keys authenticated requests by `user:<id>` and only honors `CF-Connecting-IP` / `X-Forwarded-For` when the direct peer IP is in `TRUSTED_PROXY_IPS`. (Note: `IdempotencyModule` and `OutboxModule` remain in-memory for single-instance Render deployments; switch to Drizzle/Valkey stores if scaling horizontally.)
+- [x] **Health readiness checks (`apps/api/src/health/health.controller.ts`):** Kept `GET /api/health` as fast liveness and added `GET /api/health/ready` probing PostgreSQL (`SELECT 1`) and cache/Valkey.
+- [x] **Observe credentials & `zxcvbn`:** `ObserveModule` and `ObserveInstrument` are now enabled only when `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` are configured (no placeholder warning at startup). `PasswordStrengthService` stays bounded to 32 code points + throttled `5/60s`.
+- [x] **CSP & WebSocket shutdown drain:** `MessagingGateway` implements `BeforeApplicationShutdown` to reject new handshakes/frames, drain in-flight message persistence (up to 5s), and clear expiry timers on `SIGTERM`. `'style-src': ["'self'", "'unsafe-inline'"]` is kept as required by Angular SPA runtime component styles while `script-src 'self'` remains strict.
+- [x] **CI NestJS integration job (`.github/workflows/ci.yml`):** Added Node 26 + `bun run --cwd apps/api test:e2e` to the `integration` job alongside Postgres 18 and Valkey 9.2 service containers.
 
 ## Next
 
-1. **Close Critical / Functional parity gaps** (Section 1 above) before retiring legacy `src/`.
-2. **Close UX / Polish & Operational / Hardening gaps** (Sections 2 and 3 above).
-3. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
+1. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
 
 ## Notes for whoever resumes
 

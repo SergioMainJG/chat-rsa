@@ -13,6 +13,7 @@ import {
 import { Public } from '@nestjs/authentication';
 import {
   BadRequestException,
+  type BeforeApplicationShutdown,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -70,11 +71,15 @@ type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
   cors: false,
   path: SOCKET_IO_PATH,
 })
-export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class MessagingGateway
+  implements BeforeApplicationShutdown, OnGatewayConnection, OnGatewayDisconnect
+{
   @WebSocketServer()
   server!: TypedServer;
 
   private readonly bucketsBySocket = new Map<string, FrameBucket>();
+  private draining = false;
+  private readonly inFlightFrames = new Set<Promise<unknown>>();
   private readonly sessionBySocket = new Map<string, SocketSession>();
   /** Tracks active socket IDs per user for room presence broadcasts. */
   private readonly socketsByUser = new Map<number, Set<string>>();
@@ -86,7 +91,33 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     private readonly messaging: MessagingService,
   ) {}
 
+  /** Rejects new frames, drains in-flight handlers (up to 5s), and clears timers on SIGTERM. */
+  async beforeApplicationShutdown(): Promise<void> {
+    this.draining = true;
+    if (this.inFlightFrames.size > 0) {
+      await Promise.race([
+        Promise.allSettled(this.inFlightFrames),
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 5000);
+        }),
+      ]);
+    }
+    for (const session of this.sessionBySocket.values()) {
+      if (session.timer !== null) {
+        clearTimeout(session.timer);
+      }
+    }
+    this.sessionBySocket.clear();
+    this.bucketsBySocket.clear();
+    this.socketsByUser.clear();
+  }
+
   async handleConnection(client: TypedSocket): Promise<void> {
+    if (this.draining) {
+      client.emit('error', { code: 'internal', message: 'Server shutting down', ref: null });
+      client.disconnect(true);
+      return;
+    }
     if (!this.isOriginAllowed(client)) {
       client.emit('error', { code: 'forbidden', message: 'Origin not allowed', ref: null });
       client.disconnect(true);
@@ -237,21 +268,25 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     if (userId === null) {
       return;
     }
-    try {
-      const result = await this.messaging.sendMessage(userId, payload, 'ws');
-      client.emit('message.ack', {
-        duplicate: result.duplicate,
-        idempotencyKey: result.message.idempotencyKey,
-        message: result.message,
-      });
-      if (!result.duplicate) {
-        client.to(roomChannel(result.message.roomId)).emit('message.new', {
+    const work = (async () => {
+      try {
+        const result = await this.messaging.sendMessage(userId, payload, 'ws');
+        client.emit('message.ack', {
+          duplicate: result.duplicate,
+          idempotencyKey: result.message.idempotencyKey,
           message: result.message,
         });
+        if (!result.duplicate) {
+          client.to(roomChannel(result.message.roomId)).emit('message.new', {
+            message: result.message,
+          });
+        }
+      } catch (error: unknown) {
+        client.emit('error', mapSocketError(error, payload?.idempotencyKey ?? null));
       }
-    } catch (error: unknown) {
-      client.emit('error', mapSocketError(error, payload?.idempotencyKey ?? null));
-    }
+    })();
+    this.trackInFlight(work);
+    await work;
   }
 
   @SubscribeMessage('receipt')
@@ -360,6 +395,10 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   }
 
   private authorizeFrame(client: TypedSocket, ref: null | string): null | number {
+    if (this.draining) {
+      client.emit('error', { code: 'internal', message: 'Server shutting down', ref });
+      return null;
+    }
     const session = this.sessionBySocket.get(client.id);
     if (!session) {
       return null;
@@ -438,6 +477,13 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
       }
     }, delay);
     this.sessionBySocket.set(socketId, { ...current, timer });
+  }
+
+  private trackInFlight(work: Promise<unknown>): void {
+    this.inFlightFrames.add(work);
+    void work.finally(() => {
+      this.inFlightFrames.delete(work);
+    });
   }
 }
 

@@ -7,6 +7,7 @@ import type { Env } from './config/env.config.js';
 
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { configureApp } from './app.setup.js';
+import { isObserveConfigured } from './common/guards/proxy-throttler.guard.js';
 import {
   formatStartupBanner,
   PrettyLogger,
@@ -29,7 +30,7 @@ const logger = new PrettyLogger({
 const app = configureApp(
   await NestFactory.create(AppModule, {
     forceCloseConnections: true,
-    instrument: ObserveInstrument,
+    ...(isObserveConfigured() ? { instrument: ObserveInstrument } : {}),
     logger,
   }),
 );
