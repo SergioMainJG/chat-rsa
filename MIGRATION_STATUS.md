@@ -71,11 +71,11 @@ Audited on 2026-12-21 against `src/backend/` and `src/frontend/` (at `a5daa07`).
 
 ### 2. UX / Polish Gaps
 
-- [ ] **Auto-scroll to bottom:** `ChatPage` does not stick/scroll to the bottom of `#scrollContainer` when opening a room or sending/receiving messages.
-- [ ] **Cross-room local search & clickable results:** `ChatPage` search currently filters only the active room's loaded page and renders non-interactive `<li>` items; legacy searched IndexedDB across all rooms (`roomName · sender · time`) and opened the clicked room.
-- [ ] **Mobile drawer focus management & `#room=<id>` URL hash:** Persist active room in the URL hash and move focus to `#rooms-title` / room heading when toggling the mobile rooms view.
-- [ ] **Accessibility labels for presence & member count:** Add `sr-only` online/offline status text per member and `"{count} members"` label in the room list.
-- [ ] **Composer & session polish:** Guard Enter-to-send against IME composition (`event.isComposing`), enforce `maxlength="4000"`, show a "Sign in" link in the header banner on `unauthorized` socket state, and use `replaceUrl: true` on sign-out redirect.
+- [x] **Auto-scroll to bottom:** `ChatPage` sticks/scrolls `#scrollContainer` to the bottom on room open and when new messages arrive within `80px` of the bottom.
+- [x] **Cross-room local search & clickable results:** `ChatCryptoService.searchLocalPlaintexts()` searches decrypted messages across all rooms stored on the device, and `ChatPage` renders clickable `<button>` results (`roomName · sender · time`) that open the target room.
+- [x] **Mobile drawer focus management & `#room=<id>` URL hash:** Active room is persisted/restored via `#room=<id>` URL hash, and toggling the mobile rooms view moves focus to `#rooms-title` or `[data-room-name]`.
+- [x] **Accessibility labels for presence & member count:** Added `sr-only` `(online)` / `(offline)` status labels per member and `members` count label in the room list.
+- [x] **Composer & session polish:** Guarded Enter-to-send against IME composition (`event.isComposing`), enforced `maxLength(4000)` in Signal Forms, added the "Sign in" action link in the header banner on `unauthorized` socket state, added bfcache `pageshow` session check, and used `replaceUrl: true` on sign-out redirect.
 
 ### 3. Operational / Hardening Gaps
 
