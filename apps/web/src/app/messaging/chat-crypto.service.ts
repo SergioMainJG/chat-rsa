@@ -165,6 +165,13 @@ export class ChatCryptoService {
     }
   }
 
+  /** Synchronous cache lookup so own/already-decrypted messages render with zero flash. */
+  getCachedPlaintext(messageId: string, idempotencyKey: string): null | string {
+    return (
+      this.plaintextById.get(messageId) ?? this.plaintextByIdempotency.get(idempotencyKey) ?? null
+    );
+  }
+
   /** Invalidates cached sender-key envelopes for a room epoch (e.g. on `sender-keys.available`). */
   invalidateEnvelopes(roomId: string, keyEpoch: number): void {
     this.envelopesCache.delete(`${roomId}:${keyEpoch}`);
