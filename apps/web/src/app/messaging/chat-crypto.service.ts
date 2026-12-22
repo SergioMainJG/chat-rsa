@@ -13,11 +13,7 @@ import {
   InMemoryKeyStore,
   type KeyStore,
 } from './crypto/messaging.crypto.key-store';
-import {
-  type EpochMember,
-  type SenderKeyEnvelopeUpload,
-  SenderKeySession,
-} from './crypto/messaging.crypto.session';
+import { type EpochMember, SenderKeySession } from './crypto/messaging.crypto.session';
 import { MessagingApiService } from './messaging-api.service';
 
 type StoredPlaintext = {
@@ -40,7 +36,9 @@ export class ChatCryptoService {
   private readonly pendingEnvelopeUploads = new Map<
     string,
     {
-      readonly envelopes: readonly SenderKeyEnvelopeUpload[];
+      readonly envelopes: ReadonlyArray<
+        Omit<SenderKeyEnvelopeView, 'keyEpoch' | 'roomId' | 'senderId'>
+      >;
       readonly keyEpoch: number;
       readonly roomId: string;
     }
@@ -211,12 +209,20 @@ export class ChatCryptoService {
       selfId,
     });
     if (envelopes.length > 0) {
+      const wireEnvelopes = envelopes.map((env) => ({
+        authTag: env.authTag,
+        ciphertext: env.ciphertext,
+        ephemeralPublicKey: env.ephemeralPublicKey,
+        iv: env.iv,
+        recipientId: env.recipientId,
+        signature: env.signature,
+      }));
       this.pendingEnvelopeUploads.set(epochKey, {
-        envelopes,
+        envelopes: wireEnvelopes,
         keyEpoch: room.keyEpoch,
         roomId: room.id,
       });
-      await this.api.uploadSenderKeys(room.id, room.keyEpoch, envelopes);
+      await this.api.uploadSenderKeys(room.id, room.keyEpoch, wireEnvelopes);
       this.pendingEnvelopeUploads.delete(epochKey);
     }
     this.preparedEpochs.add(epochKey);

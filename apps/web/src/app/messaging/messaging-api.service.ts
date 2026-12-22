@@ -107,10 +107,20 @@ export class MessagingApiService {
     keyEpoch: number,
     envelopes: ReadonlyArray<Omit<SenderKeyEnvelopeView, 'keyEpoch' | 'roomId' | 'senderId'>>,
   ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+    // Strip extra fields (such as roomId/keyEpoch from SenderKeyEnvelopeUpload) so strict
+    // backend validation (`onUndeclaredKey('reject')`) accepts the payload.
+    const wireEnvelopes = envelopes.map((env) => ({
+      authTag: env.authTag,
+      ciphertext: env.ciphertext,
+      ephemeralPublicKey: env.ephemeralPublicKey,
+      iv: env.iv,
+      recipientId: env.recipientId,
+      signature: env.signature,
+    }));
     return firstValueFrom(
       this.http.post<{ readonly keyEpoch: number; readonly stored: number }>(
         `/api/rooms/${roomId}/sender-keys`,
-        { envelopes, keyEpoch },
+        { envelopes: wireEnvelopes, keyEpoch },
         { withCredentials: true },
       ),
     );
