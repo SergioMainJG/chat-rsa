@@ -12,12 +12,15 @@ test.describe('Slice 2: Auth views, Signal Forms validation, guards & AXE', () =
   test('unauthenticated visitor on /es/chat is redirected to /es/sign-in', async ({ page }) => {
     await page.goto('/es/chat');
     await page.waitForURL(/\/es\/sign-in$/u);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Entrar a Komwasai');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Entrar');
+    await expect(page.locator('aside')).toContainText('Solo tú y tus contactos pueden leer tus mensajes.');
   });
 
   test('sign-up Signal Form validates invalid input and missing terms before calling API', async ({ page }) => {
     await page.goto('/en/sign-up');
-    await page.getByLabel('User name').fill('bad user!');
+    await expect(page.locator('#privacy-notice')).toContainText('ARCO');
+    await expect(page.locator('aside')).toContainText('Your keys are made on this device.');
+    await page.getByLabel('Name').fill('bad user!');
     await page.getByLabel('Password').fill('');
     await page.getByRole('button', { name: 'Create account' }).click();
 

@@ -35,13 +35,15 @@ describe('Auth pages & session hint', () => {
     expect(passwordInput?.type).toBe('text');
   });
 
-  it('renders SignUpPage with terms checkbox and legal links', () => {
+  it('renders SignUpPage with terms checkbox, short privacy notice, aside, and legal links', () => {
     const fixture = TestBed.createComponent(SignUpPage);
     fixture.detectChanges();
     const el = asHtmlElement(fixture.nativeElement);
 
     expect(el.querySelector('h1')?.textContent).toContain('Crear cuenta');
     expect(el.querySelector('#sign-up-terms')).not.toBeNull();
+    expect(el.querySelector('#privacy-notice')?.textContent).toContain('ARCO');
+    expect(el.querySelector('aside')?.textContent).toContain('Tus claves se crean en este dispositivo.');
     expect(el.querySelector('a[href="/terms"]')).not.toBeNull();
     expect(el.querySelector('a[href="/privacy"]')).not.toBeNull();
   });

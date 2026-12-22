@@ -105,6 +105,25 @@ export class PrettyLogger extends ConsoleLogger {
   }
 }
 
+/**
+ * Decides whether to emit structured JSON logs vs. human-readable terminal logs. Explicit
+ * `LOG_FORMAT` (`json` | `pretty`) always wins. Otherwise, production uses JSON only when stdout is
+ * not an interactive TTY (e.g., containers and cloud log drains).
+ */
+export function shouldUseJsonLogs(options: {
+  readonly isProduction: boolean;
+  readonly isTty?: boolean;
+  readonly logFormat?: string;
+}): boolean {
+  if (options.logFormat === 'json') {
+    return true;
+  }
+  if (options.logFormat === 'pretty') {
+    return false;
+  }
+  return options.isProduction && options.isTty !== true;
+}
+
 /** Builds a compact startup banner for interactive terminal runs. */
 export function formatStartupBanner(options: {
   readonly env: string;

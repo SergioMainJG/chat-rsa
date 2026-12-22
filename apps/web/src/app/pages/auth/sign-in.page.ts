@@ -14,123 +14,168 @@ import { PublicHeader } from '../../shared/public-header';
       <app-public-header pagePath="/sign-in" [showSignUp]="true" />
 
       <main
-        class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12"
+        class="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 content-center items-center justify-center gap-10 px-4 py-8 md:px-6 lg:grid-cols-[minmax(0,28rem)_minmax(0,22rem)] lg:gap-12 lg:py-12"
         id="main"
         tabindex="-1"
       >
-        <div class="card border-surface-line bg-neutral text-neutral-content border p-7 shadow-lg">
-          <h1 class="text-on-surface text-2xl font-bold tracking-tight" i18n="@@auth.signInTitle">
-            Entrar a Komwasai
-          </h1>
-          <p class="text-on-surface-muted mt-1.5 text-sm" i18n="@@auth.signInLead">
-            Usa tu nombre de usuario y contraseña para abrir tus conversaciones.
-          </p>
+        <section
+          class="bg-neutral text-on-surface grid gap-5 rounded-2xl p-6 [color-scheme:light] shadow-[0_24px_48px_-24px_rgb(6_3_40/70%)] sm:p-8 sm:pb-6"
+          id="auth-panel"
+        >
+          <div class="space-y-2">
+            <h1
+              class="text-on-surface text-[clamp(1.75rem,1.5rem+1vw,2.25rem)] leading-[1.1] font-semibold tracking-[-0.025em]"
+              i18n="@@auth.signInTitle"
+            >
+              Entrar
+            </h1>
+            <p class="text-on-surface-muted text-base" i18n="@@auth.signInLead">
+              Usa el nombre y la contraseña con los que te registraste.
+            </p>
+          </div>
 
           @if (formError()) {
             <div
-              class="border-danger-on-surface/30 bg-danger-on-surface/10 text-danger-on-surface mt-4 rounded-xl border px-4 py-3 text-sm font-medium"
+              class="bg-danger-on-surface/10 text-danger-on-surface rounded-xl px-4 py-3 text-sm font-medium"
               role="alert"
             >
               {{ formError() }}
             </div>
           }
 
-          <form class="mt-6 space-y-5" novalidate (submit)="onSubmit($event)">
-            <div class="space-y-1.5">
-              <label
-                class="text-on-surface block text-sm font-semibold"
-                for="sign-in-name"
-                i18n="@@auth.usernameLabel"
-              >
-                Nombre de usuario
-              </label>
-              <input
-                autocomplete="username"
-                class="input border-surface-control-line bg-neutral text-on-surface w-full border"
-                id="sign-in-name"
-                type="text"
-                [attr.aria-describedby]="nameError() ? 'sign-in-name-error' : null"
-                [attr.aria-invalid]="nameError() ? 'true' : null"
-                [formField]="signInForm.name"
-              />
-              @if (nameError()) {
-                <p
-                  class="text-danger-on-surface text-xs font-medium"
-                  id="sign-in-name-error"
-                  role="alert"
-                >
-                  {{ nameError() }}
-                </p>
-              }
-            </div>
+          <form novalidate (submit)="onSubmit($event)">
+            <fieldset class="grid min-w-0 gap-5 border-0 p-0" [disabled]="submitting()">
+              <legend class="sr-only" i18n="@@auth.accountDetailsLegend">Datos de la cuenta</legend>
 
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between gap-2">
+              <div class="grid gap-2">
                 <label
-                  class="text-on-surface block text-sm font-semibold"
+                  class="text-on-surface text-base font-semibold"
+                  for="sign-in-name"
+                  i18n="@@auth.usernameLabel"
+                >
+                  Nombre
+                </label>
+                <input
+                  autocapitalize="none"
+                  autocomplete="username"
+                  autocorrect="off"
+                  class="border-surface-control-line bg-neutral text-on-surface hover:border-on-surface-muted focus-visible:border-accent min-h-11 w-full min-w-0 rounded-xl border px-3 py-2 text-base transition-colors"
+                  id="sign-in-name"
+                  spellcheck="false"
+                  type="text"
+                  [attr.aria-describedby]="nameError() ? 'sign-in-name-error' : null"
+                  [attr.aria-invalid]="nameError() ? 'true' : null"
+                  [formField]="signInForm.name"
+                />
+                @if (nameError()) {
+                  <p
+                    class="text-danger-on-surface text-sm font-medium"
+                    id="sign-in-name-error"
+                    role="alert"
+                  >
+                    {{ nameError() }}
+                  </p>
+                }
+              </div>
+
+              <div class="grid gap-2">
+                <label
+                  class="text-on-surface text-base font-semibold"
                   for="sign-in-password"
                   i18n="@@auth.passwordLabel"
                 >
                   Contraseña
                 </label>
-                <button
-                  class="text-accent min-h-8 text-xs font-semibold underline underline-offset-4"
-                  data-password-toggle
-                  type="button"
-                  [attr.aria-pressed]="showPassword()"
-                  (click)="togglePassword()"
-                >
-                  @if (showPassword()) {
-                    <span i18n="@@auth.hidePassword">Ocultar</span>
-                  } @else {
-                    <span i18n="@@auth.showPassword">Mostrar</span>
-                  }
-                </button>
+                <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <input
+                    autocomplete="current-password"
+                    class="border-surface-control-line bg-neutral text-on-surface hover:border-on-surface-muted focus-visible:border-accent min-h-11 w-full min-w-0 rounded-xl border px-3 py-2 text-base transition-colors"
+                    id="sign-in-password"
+                    [attr.aria-describedby]="passwordError() ? 'sign-in-password-error' : null"
+                    [attr.aria-invalid]="passwordError() ? 'true' : null"
+                    [formField]="signInForm.password"
+                    [type]="showPassword() ? 'text' : 'password'"
+                  />
+                  <button
+                    aria-controls="sign-in-password"
+                    class="border-surface-control-line bg-neutral text-accent hover:bg-surface-soft aria-pressed:border-accent aria-pressed:bg-surface-soft inline-grid min-h-11 cursor-pointer place-items-center rounded-xl border px-4 text-sm font-semibold whitespace-nowrap transition-colors"
+                    data-password-toggle
+                    type="button"
+                    [attr.aria-pressed]="showPassword()"
+                    (click)="togglePassword()"
+                  >
+                    <span
+                      class="col-start-1 row-start-1"
+                      [class.invisible]="showPassword()"
+                      i18n="@@auth.showPassword"
+                    >
+                      Mostrar contraseña
+                    </span>
+                    <span
+                      class="col-start-1 row-start-1"
+                      [class.invisible]="!showPassword()"
+                      i18n="@@auth.hidePassword"
+                    >
+                      Ocultar contraseña
+                    </span>
+                  </button>
+                </div>
+                @if (passwordError()) {
+                  <p
+                    class="text-danger-on-surface text-sm font-medium"
+                    id="sign-in-password-error"
+                    role="alert"
+                  >
+                    {{ passwordError() }}
+                  </p>
+                }
               </div>
-              <input
-                autocomplete="current-password"
-                class="input border-surface-control-line bg-neutral text-on-surface w-full border"
-                id="sign-in-password"
-                [attr.aria-describedby]="passwordError() ? 'sign-in-password-error' : null"
-                [attr.aria-invalid]="passwordError() ? 'true' : null"
-                [formField]="signInForm.password"
-                [type]="showPassword() ? 'text' : 'password'"
-              />
-              @if (passwordError()) {
-                <p
-                  class="text-danger-on-surface text-xs font-medium"
-                  id="sign-in-password-error"
-                  role="alert"
-                >
-                  {{ passwordError() }}
-                </p>
-              }
-            </div>
 
-            <button
-              class="btn btn-primary min-h-12 w-full rounded-full text-base font-semibold"
-              type="submit"
-              [disabled]="submitting()"
-            >
-              @if (submitting()) {
-                <span i18n="@@auth.submitting">Entrando…</span>
-              } @else {
-                <span i18n="@@nav.signIn">Entrar</span>
-              }
-            </button>
+              <button
+                class="btn btn-primary hover:bg-ok hover:text-field-deep mt-1 min-h-12 w-full rounded-full border-0 text-base font-semibold transition-colors"
+                type="submit"
+                [disabled]="submitting()"
+              >
+                @if (submitting()) {
+                  <span i18n="@@auth.submitting">Entrando…</span>
+                } @else {
+                  <span i18n="@@nav.signIn">Entrar</span>
+                }
+              </button>
+            </fieldset>
           </form>
 
-          <p class="text-on-surface-muted mt-6 text-center text-sm">
-            <span i18n="@@auth.noAccount">¿Todavía no tienes cuenta?</span>
+          <p class="border-surface-line text-on-surface-muted border-t pt-4 text-sm">
+            <span i18n="@@auth.noAccount">¿No tienes cuenta?</span>
             <a
-              class="text-accent ms-1 font-semibold underline underline-offset-4"
-              i18n="@@nav.signUp"
+              class="text-accent ms-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-2"
+              i18n="@@auth.createOne"
               routerLink="/sign-up"
             >
-              Crear cuenta
+              Crea una
             </a>
           </p>
-        </div>
+        </section>
+
+        <aside
+          aria-label="Sobre tu privacidad"
+          class="grid gap-4"
+          i18n-aria-label="@@auth.asideAria"
+        >
+          <p
+            class="text-ink max-w-[16ch] text-[clamp(1.5rem,1.125rem+1.5vw,2.5rem)] leading-[1.1] font-medium tracking-[-0.03em] text-balance"
+            i18n="@@auth.signInAsideLead"
+          >
+            Solo tú y tus contactos pueden leer tus mensajes.
+          </p>
+          <p
+            class="text-ink-muted max-w-[40ch] text-base leading-relaxed text-pretty"
+            i18n="@@auth.signInAsideNote"
+          >
+            Cada mensaje se cifra en tu dispositivo con X25519, HKDF-SHA256 y AES-256-GCM antes de
+            enviarse. Nuestro servidor solo guarda texto cifrado que no puede leer.
+          </p>
+        </aside>
       </main>
     </div>
   `,
