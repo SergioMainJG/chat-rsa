@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 
+import { TooManyRequestsException } from '../http/too-many-requests.exception.js';
 import { getRequestId } from '../request-context/request-context.js';
 
 @Catch()
@@ -58,6 +59,9 @@ export class HttpErrorFilter implements ExceptionFilter {
     };
 
     response.setHeader('X-Correlation-Id', correlationId);
+    if (exception instanceof TooManyRequestsException) {
+      response.setHeader('Retry-After', String(exception.retryAfterSeconds));
+    }
     response.status(statusCode).json(payload);
   }
 }

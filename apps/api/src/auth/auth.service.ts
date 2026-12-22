@@ -1,12 +1,18 @@
 import type { AuthResponse, PublicUser } from '@chat-rsa/contracts/auth';
 
-import { PasswordHasher } from '@nestjs/authentication';
-import { Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import type { Env } from '../config/env.config.js';
 
+import { TooManyRequestsException } from '../common/http/too-many-requests.exception.js';
 import {
   AUTH_EVENTS,
   type SessionRenewedEvent,
@@ -20,8 +26,10 @@ import {
   validateSignUpBody,
   validationFailed,
 } from './auth.schemas.js';
+import { BoundedPasswordHasher } from './password-hasher.js';
 import { PasswordStrengthService } from './password-strength.service.js';
 import { SessionTokenService } from './session-token.service.js';
+import { SignInThrottle } from './sign-in-throttle.service.js';
 import { USERS_REPOSITORY, type UsersRepository } from './users.repository.js';
 
 export type IssuedAuthResult = {
@@ -32,10 +40,13 @@ export type IssuedAuthResult = {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @Inject(USERS_REPOSITORY) private readonly users: UsersRepository,
-    private readonly hasher: PasswordHasher,
+    private readonly hasher: BoundedPasswordHasher,
     private readonly strength: PasswordStrengthService,
+    private readonly signInThrottle: SignInThrottle,
     private readonly tokens: SessionTokenService,
     private readonly config: ConfigService<Env, true>,
     private readonly events: EventEmitter2,
@@ -91,16 +102,21 @@ export class AuthService {
 
   async signIn(rawBody: unknown): Promise<IssuedAuthResult> {
     const { name, password } = validateSignInBody(rawBody);
+    // Spent before the hash is checked, for known and unknown names alike (A2).
+    await this.signInThrottle.spend(name);
+
     const found = await this.users.findByName(name);
+    // Unknown names are checked against a dummy hash, so the timing does not reveal them.
     const valid = await this.hasher.verify(password, found?.password);
 
+    // Same answer for an unknown name and a wrong password, so names cannot be enumerated.
     if (!found || !valid) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (this.hasher.needsRehash(found.password)) {
-      const upgraded = await this.hasher.hash(password);
-      await this.users.updatePasswordHash(found.id, upgraded);
+    // A legacy argon2id hash (B2) or older scrypt parameters: store the current scheme.
+    if (this.hasher.isLegacyArgon2(found.password) || this.hasher.needsRehash(found.password)) {
+      await this.rehash(found.id, password);
     }
 
     const user = serializePublicUser({ id: found.id, name: found.name });
@@ -129,7 +145,7 @@ export class AuthService {
     const { errors, name, password } = validateSignUpBody(rawBody);
 
     const hasPasswordError = errors.some((entry) => entry.field === 'password');
-    if (!hasPasswordError && !this.strength.isStrongEnough(password, name)) {
+    if (!hasPasswordError && !(await this.strength.isStrongEnough(password, name))) {
       errors.push({ field: 'password', message: 'Password is too weak' });
     }
 
@@ -151,5 +167,25 @@ export class AuthService {
       response: serializeAuthResponse(user),
       token: issued.token,
     };
+  }
+
+  /**
+   * Replaces a stored hash while the plaintext is at hand. With every derivation slot taken the
+   * sign-in still succeeds and keeps the old hash; the next sign-in tries again.
+   */
+  private async rehash(userId: number, password: string): Promise<void> {
+    let upgraded: string;
+    try {
+      upgraded = await this.hasher.hash(password);
+    } catch (error: unknown) {
+      if (error instanceof TooManyRequestsException) {
+        this.logger.warn(
+          `Password rehash for user ${String(userId)} deferred: hashing at capacity`,
+        );
+        return;
+      }
+      throw error;
+    }
+    await this.users.updatePasswordHash(userId, upgraded);
   }
 }

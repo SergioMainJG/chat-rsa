@@ -6,8 +6,11 @@ const TEST_FALLBACK_JWT_SECRET = 'test-only-jwt-secret-at-least-32-characters-lo
 export const EnvSchema = type({
   /** Comma-separated list of trusted origins for CORS and CSRF protection. */
   'APP_ORIGINS?': 'string > 0',
-  /** Optional scrypt logN cost override (10..18); tests use lower values for speed. */
-  'AUTH_PASSWORD_LOG_N?': type('string.integer.parse').to('10 <= number.integer <= 18'),
+  /**
+   * Optional scrypt logN cost override (10..16; default 16). 16 is the ceiling: with r=8 a
+   * derivation then needs 64 MiB, the legacy argon2id budget. Tests use lower values for speed.
+   */
+  'AUTH_PASSWORD_LOG_N?': type('string.integer.parse').to('10 <= number.integer <= 16'),
   DATABASE_URL: "string > 0 = 'postgres://chat:chat@localhost:5433/chat'",
   /** Optional direct/unpooled PostgreSQL URL used to apply `sql/index.sql` on startup. */
   'DATABASE_URL_UNPOOLED?': 'string > 0',
@@ -16,6 +19,14 @@ export const EnvSchema = type({
   'OBSERVE_APP_KEY?': 'string > 0',
   'OBSERVE_APP_SECRET?': 'string > 0',
   PORT: type('string.integer.parse').to('1 <= number.integer <= 65535').default('3000'),
+  /** Per-account sign-in bucket `signin:<name>`: burst of attempts. */
+  RATE_LIMIT_SIGNIN_CAPACITY: type('string.integer.parse')
+    .to('1 <= number.integer <= 1000000')
+    .default('10'),
+  /** Per-account sign-in bucket `signin:<name>`: tokens refilled per second (default one per 30 s). */
+  RATE_LIMIT_SIGNIN_REFILL: type('string.numeric.parse')
+    .to('0 < number <= 1000000')
+    .default(String(1 / 30)),
   SESSION_MAX_AGE_SECONDS: type('string.integer.parse')
     .to('60 <= number.integer <= 2592000')
     .default('604800'),
