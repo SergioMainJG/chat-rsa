@@ -507,7 +507,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                             [class.justify-start]="!isOwnMessage(msg)"
                             [style.transform]="'translateY(' + row.start + 'px)'"
                           >
-                            @if (decryptedById()[msg.id]; as text) {
+                            @if (decryptedByBinding()[bindingOf(msg)]; as text) {
                               <article
                                 class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2"
                                 [class.bg-accent]="isOwnMessage(msg)"
@@ -541,7 +541,7 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                                   </p>
                                 }
                               </article>
-                            } @else if (undecryptableById()[msg.id]) {
+                            } @else if (undecryptableByBinding()[bindingOf(msg)]) {
                               <article
                                 class="border-ink-subtle text-ink-muted grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_18px_4px] border border-dashed bg-transparent px-4 py-2"
                               >
@@ -818,7 +818,12 @@ export class ChatPage implements OnDestroy, OnInit {
   }));
   protected readonly debouncedSearch = signal('');
 
-  protected readonly decryptedById = signal<Readonly<Record<string, string>>>({});
+  /**
+   * Displayed plaintext keyed by the whole message binding (`messageBinding`), never by id alone,
+   * so a frame that reuses an id under another sender, room, time or idempotency key shows no text
+   * until it decrypts on its own (S9 F1, F-22).
+   */
+  protected readonly decryptedByBinding = signal<Readonly<Record<string, string>>>({});
   protected readonly messagesQuery = injectQuery(() => {
     const roomId = this.selectedRoomId();
     return {
@@ -946,8 +951,8 @@ export class ChatPage implements OnDestroy, OnInit {
     if (!term) {
       return [];
     }
-    // Subscribe to decryptedById so results refresh as messages decrypt.
-    this.decryptedById();
+    // Subscribe to decryptedByBinding so results refresh as messages decrypt.
+    this.decryptedByBinding();
     const roomNameById = new Map(this.orderedRooms().map((r) => [r.id, r.name]));
     const localHits = this.crypto.searchLocalPlaintexts(term);
     return localHits.map((record) => ({
@@ -996,7 +1001,8 @@ export class ChatPage implements OnDestroy, OnInit {
     const names = typers.map((id) => this.senderName(id)).join(', ');
     return this.isSpanish() ? `${names} está escribiendo…` : `${names} is typing…`;
   });
-  protected readonly undecryptableById = signal<Readonly<Record<string, true>>>({});
+  /** Messages that failed to decrypt, keyed like `decryptedByBinding`. */
+  protected readonly undecryptableByBinding = signal<Readonly<Record<string, true>>>({});
   protected readonly virtualizer = injectVirtualizer(() => ({
     count: this.messages().length,
     estimateSize: () => 92,
@@ -1054,7 +1060,7 @@ export class ChatPage implements OnDestroy, OnInit {
       const ev = this.socket.senderKeysAvailable();
       if (ev) {
         this.crypto.invalidateEnvelopes(ev.roomId, ev.keyEpoch);
-        this.undecryptableById.set({});
+        this.undecryptableByBinding.set({});
         this.decryptRetryTick.update((n) => n + 1);
       }
     });
@@ -1099,6 +1105,10 @@ export class ChatPage implements OnDestroy, OnInit {
   ngOnInit(): void {
     window.addEventListener('pageshow', this.onPageShow);
     void this.bootstrap();
+  }
+
+  protected bindingOf(msg: MessageView): string {
+    return messageBinding(msg);
   }
 
   protected formatTime(iso: string): string {
@@ -1360,10 +1370,14 @@ export class ChatPage implements OnDestroy, OnInit {
   }
 
   private async decryptVisible(list: readonly MessageView[], selfId: number): Promise<void> {
-    const existing = this.decryptedById();
-    const failed = this.undecryptableById();
+    const existing = this.decryptedByBinding();
+    const failed = this.undecryptableByBinding();
+    // A message whose binding was never checked (even if its id was) goes through decryption again.
     const pending = list
-      .filter((m) => !(m.id in existing) && !(m.id in failed))
+      .filter((m) => {
+        const binding = messageBinding(m);
+        return !(binding in existing) && !(binding in failed);
+      })
       .toSorted((a, b) => a.keyEpoch - b.keyEpoch || a.chainIndex - b.chainIndex);
     if (pending.length === 0) {
       return;
@@ -1374,16 +1388,16 @@ export class ChatPage implements OnDestroy, OnInit {
       // eslint-disable-next-line no-await-in-loop -- sequential ratchet requires ordered decryption
       const text = await this.crypto.decryptMessage(msg, selfId).catch(() => null);
       if (text === null) {
-        newFailed[msg.id] = true;
+        newFailed[messageBinding(msg)] = true;
       } else {
-        updates[msg.id] = text;
+        updates[messageBinding(msg)] = text;
       }
     }
     if (Object.keys(updates).length > 0) {
-      this.decryptedById.update((prev) => ({ ...prev, ...updates }));
+      this.decryptedByBinding.update((prev) => ({ ...prev, ...updates }));
     }
     if (Object.keys(newFailed).length > 0) {
-      this.undecryptableById.update((prev) => ({ ...prev, ...newFailed }));
+      this.markUndecryptable(Object.keys(newFailed));
     }
   }
 
@@ -1459,9 +1473,10 @@ export class ChatPage implements OnDestroy, OnInit {
   }
 
   private async handleIncomingMessage(incoming: MessageView): Promise<void> {
+    const binding = messageBinding(incoming);
     const cached = this.crypto.getCachedPlaintext(incoming);
     if (cached !== null) {
-      this.decryptedById.update((prev) => ({ ...prev, [incoming.id]: cached }));
+      this.decryptedByBinding.update((prev) => ({ ...prev, [binding]: cached }));
       this.liveMessages.update((list) => [...list, incoming]);
       return;
     }
@@ -1469,9 +1484,9 @@ export class ChatPage implements OnDestroy, OnInit {
     if (user) {
       const text = await this.crypto.decryptMessage(incoming, user.id).catch(() => null);
       if (text === null) {
-        this.undecryptableById.update((prev) => ({ ...prev, [incoming.id]: true }));
+        this.markUndecryptable([binding]);
       } else {
-        this.decryptedById.update((prev) => ({ ...prev, [incoming.id]: text }));
+        this.decryptedByBinding.update((prev) => ({ ...prev, [binding]: text }));
       }
     }
     this.liveMessages.update((list) => [...list, incoming]);
@@ -1529,6 +1544,18 @@ export class ChatPage implements OnDestroy, OnInit {
     }
   };
 
+  /** A frame that failed decryption shows no text, whatever was shown for that binding before. */
+  private markUndecryptable(bindings: readonly string[]): void {
+    const failed = new Set(bindings);
+    this.decryptedByBinding.update((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([binding]) => !failed.has(binding))),
+    );
+    this.undecryptableByBinding.update((prev) => ({
+      ...prev,
+      ...Object.fromEntries(bindings.map((binding) => [binding, true as const])),
+    }));
+  }
+
   private async retryOutboxEntryAsync(
     room: RoomSummary,
     selfId: number,
@@ -1581,6 +1608,14 @@ function formatLeaveRoomError(error: unknown, isSpanish: boolean): string {
     return rawMessage;
   }
   return isSpanish ? 'No se pudo salir de la sala.' : 'Could not leave the room.';
+}
+
+/**
+ * Display key bound to the whole message (S9 F1, F-22): id, senderId, roomId, createdAt and
+ * idempotencyKey, the same fields the crypto service requires before reusing a cached plaintext.
+ */
+function messageBinding(msg: MessageView): string {
+  return JSON.stringify([msg.id, msg.senderId, msg.roomId, msg.createdAt, msg.idempotencyKey]);
 }
 
 function readRoomIdFromHash(): null | string {
