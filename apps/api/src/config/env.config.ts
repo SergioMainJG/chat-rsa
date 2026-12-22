@@ -9,6 +9,8 @@ export const EnvSchema = type({
   /** Optional scrypt logN cost override (10..18); tests use lower values for speed. */
   'AUTH_PASSWORD_LOG_N?': type('string.integer.parse').to('10 <= number.integer <= 18'),
   DATABASE_URL: "string > 0 = 'postgres://chat:chat@localhost:5433/chat'",
+  /** Optional direct/unpooled PostgreSQL URL used to apply `sql/index.sql` on startup. */
+  'DATABASE_URL_UNPOOLED?': 'string > 0',
   'JWT_SECRET?': 'string >= 32',
   NODE_ENV: "'development' | 'production' | 'test' = 'development'",
   PORT: type('string.integer.parse').to('1 <= number.integer <= 65535').default('3000'),

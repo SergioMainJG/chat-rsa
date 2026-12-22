@@ -472,6 +472,56 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
         .get(`/api/rooms/${randomUUID()}/messages`)
         .set('Cookie', bobCookie)
         .expect(403);
+
+      // REST POST /api/rooms/:roomId/messages broadcasts message.new to Socket.IO room members
+      const restIdempotency = randomUUID();
+      const restBroadcastPromise = new Promise<{ message: MessageView }>((resolve) => {
+        bobSocket.once('message.new', resolve);
+      });
+      await request(app.getHttpServer())
+        .post(`/api/rooms/${roomId}/messages`)
+        .set('Cookie', aliceCookie)
+        .set('Idempotency-Key', restIdempotency)
+        .send({
+          authTag: b64(16),
+          chainIndex: 2,
+          ciphertext: b64(32),
+          idempotencyKey: restIdempotency,
+          iv: b64(12),
+          keyEpoch: 1,
+          signature: b64(64),
+        })
+        .expect(201);
+      const restDelivered = await restBroadcastPromise;
+      expect(restDelivered.message.idempotencyKey).toBe(restIdempotency);
+
+      // Frame rate limit rejects bursts past FRAME_BURST with code 'rate_limited'
+      const rateLimitPromise = new Promise<{ code: string }>((resolve) => {
+        const handler = (err: { code: string }): void => {
+          if (err.code === 'rate_limited') {
+            aliceSocket.off('error', handler);
+            resolve(err);
+          }
+        };
+        aliceSocket.on('error', handler);
+      });
+      for (let i = 0; i < 35; i += 1) {
+        aliceSocket.emit('typing', { active: true, roomId });
+      }
+      const rateLimited = await rateLimitPromise;
+      expect(rateLimited.code).toBe('rate_limited');
+
+      // Signing out kicks active Socket.IO connections for that session
+      const revokedErrPromise = new Promise<{ code: string }>((resolve) => {
+        bobSocket.once('error', resolve);
+      });
+      const bobDisconnectPromise = new Promise<string>((resolve) => {
+        bobSocket.once('disconnect', resolve);
+      });
+      await request(app.getHttpServer()).post('/api/auth/sign-out').set('Cookie', bobCookie).expect(204);
+      const [revokedErr, disconnectReason] = await Promise.all([revokedErrPromise, bobDisconnectPromise]);
+      expect(revokedErr.code).toBe('auth_failed');
+      expect(disconnectReason).toBeTruthy();
     } finally {
       aliceSocket.disconnect();
       bobSocket.disconnect();

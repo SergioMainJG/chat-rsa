@@ -12,6 +12,7 @@ import {
   PrettyLogger,
   shouldUseJsonLogs,
 } from './common/logger/pretty-logger.js';
+import { applyDatabaseSchema } from './database/apply-schema.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const useJsonLogs = shouldUseJsonLogs({
@@ -41,6 +42,12 @@ if (isHttpServer(httpServer)) {
 }
 
 const config = app.get(ConfigService<Env, true>);
+const migrationUrl =
+  config.get('DATABASE_URL_UNPOOLED', { infer: true }) ??
+  config.get('DATABASE_URL', { infer: true });
+await applyDatabaseSchema(migrationUrl);
+logger.log('Database schema applied', 'Bootstrap');
+
 const port = config.get('PORT', { infer: true });
 await app.listen(port, '0.0.0.0');
 

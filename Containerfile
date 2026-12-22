@@ -49,6 +49,7 @@ ENV NODE_ENV=production \
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=prod-deps --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
 COPY --chown=node:node package.json ./
+COPY --chown=node:node sql ./sql
 COPY --chown=node:node packages/contracts ./packages/contracts
 COPY --chown=node:node apps/api/package.json ./apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
