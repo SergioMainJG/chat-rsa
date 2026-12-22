@@ -116,7 +116,7 @@
     "privacy.s4Li1": "Render: hosting for the application server.",
     "privacy.s4Li2": "Neon: the PostgreSQL database holding the data described above.",
     "privacy.s4Li3": "Upstash: cache storage (Valkey) for rate limits and session revocation.",
-    "privacy.s4Li4": "Axiom: storage for technical logs.",
+    "privacy.s4Li4": "NestJS Observe: observability and storage for technical logs and traces.",
     "privacy.s4Outro": "These providers may host the data outside Mexico, for example in the United States. We do not transfer your personal data to third parties, except when the law or a competent authority requires it in the cases where the law allows it without your consent.",
     "privacy.s4Title": "4. Processors and transfers",
     "privacy.s5Intro": "Because we process your data only to provide the service, there are no secondary purposes to opt out of. You can limit the use of your data by:",

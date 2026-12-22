@@ -268,7 +268,9 @@ import { PublicHeader } from '../../shared/public-header';
               Upstash: almacenamiento en caché (Valkey) para los límites de tasa y la revocación de
               sesiones.
             </li>
-            <li i18n="@@privacy.s4Li4">Axiom: almacenamiento de registros técnicos.</li>
+            <li i18n="@@privacy.s4Li4">
+              NestJS Observe: observabilidad y almacenamiento de registros técnicos y trazas.
+            </li>
           </ul>
           <p class="text-ink-muted leading-relaxed" i18n="@@privacy.s4Outro">
             Estos proveedores pueden alojar los datos fuera de México, por ejemplo en Estados
