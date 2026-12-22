@@ -20,7 +20,13 @@ import { injectMutation, injectQuery, QueryClient } from '@tanstack/angular-quer
 import { injectVirtualizer } from '@tanstack/angular-virtual';
 
 import { AuthService } from '../../auth/auth.service';
-import { ChatCryptoService, RoomKeysNotReadyError } from '../../messaging/chat-crypto.service';
+import {
+  ChatCryptoService,
+  IdentityKeyChangedError,
+  OwnIdentityKeyMismatchError,
+  RoomKeysNotReadyError,
+} from '../../messaging/chat-crypto.service';
+import { ChatOutboxService, type OutboxEntry } from '../../messaging/chat-outbox.service';
 import { MessagingApiService } from '../../messaging/messaging-api.service';
 import { MessagingSocketService } from '../../messaging/messaging-socket.service';
 
@@ -57,8 +63,12 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
 
         @if (connectionBanner(); as bannerText) {
           <p
-            class="border-warning/45 bg-field-deep text-warning rounded-xl border px-4 py-1.5 text-sm"
+            class="bg-field-deep rounded-xl border px-4 py-1.5 text-sm"
             role="status"
+            [class.border-danger/45]="socket.connectionState() === 'unauthorized'"
+            [class.border-warning/45]="socket.connectionState() !== 'unauthorized'"
+            [class.text-danger]="socket.connectionState() === 'unauthorized'"
+            [class.text-warning]="socket.connectionState() !== 'unauthorized'"
           >
             {{ bannerText }}
           </p>
@@ -73,6 +83,15 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
           >
             {{ otherLocaleLabel() }}
           </a>
+          @if (socket.connectionState() === 'unauthorized') {
+            <a
+              class="btn btn-neutral min-h-11 rounded-full px-4 text-sm font-semibold no-underline"
+              i18n="@@nav.signIn"
+              routerLink="/sign-in"
+            >
+              Entrar
+            </a>
+          }
           <button
             class="border-field-line text-ink hover:border-ink-subtle min-h-11 cursor-pointer rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors disabled:opacity-60"
             type="button"
@@ -390,100 +409,204 @@ import { MessagingSocketService } from '../../messaging/messaging-socket.service
                   </div>
                 </div>
               </div>
+
+              <!-- TOFU identity-key change warning banner (S5) -->
+              @if (changedMembersForActiveRoom().length > 0) {
+                <div
+                  class="border-danger/55 bg-field-deep grid basis-full gap-3 rounded-xl border px-4 py-3 text-sm"
+                  data-key-warnings
+                  role="alert"
+                >
+                  <p class="text-danger font-medium">
+                    {{ keyChangeWarningText() }}
+                  </p>
+                  <button
+                    class="border-danger/55 text-danger hover:bg-danger/15 min-h-10 cursor-pointer justify-self-start rounded-full border bg-transparent px-4 text-xs font-semibold transition-colors"
+                    data-trust-keys
+                    type="button"
+                    (click)="onTrustChangedKeys(room)"
+                  >
+                    <span i18n="@@chat.trustNewKey">Confiar en la nueva clave</span>
+                  </button>
+                </div>
+              }
+
+              <!-- Own-key mismatch (F-10) or chain-key conflict (F-01) notices -->
+              @if (securityNoticeText(); as secNotice) {
+                <div
+                  class="border-danger/55 bg-field-deep text-danger basis-full rounded-xl border px-4 py-3 text-sm font-medium"
+                  data-security-notices
+                  role="alert"
+                >
+                  {{ secNotice }}
+                </div>
+              }
             </header>
 
-            <!-- Messages scroller (centered reading column + TanStack Virtual) -->
+            <!-- Messages scroller (centered reading column + pagination + TanStack Virtual + outbox) -->
             <div #scrollContainer class="overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">
               <div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
-                @if (messages().length === 0) {
+                @if (hasOlderMessages()) {
+                  <button
+                    class="border-field-line text-ink-muted hover:border-ink-subtle hover:text-ink min-h-11 cursor-pointer self-center rounded-full border bg-transparent px-4 text-sm font-semibold transition-colors disabled:opacity-60"
+                    data-load-older
+                    type="button"
+                    [disabled]="loadingOlder()"
+                    (click)="loadOlderMessages()"
+                  >
+                    @if (loadingOlder()) {
+                      <span i18n="@@chat.loadingOlder">Cargando…</span>
+                    } @else {
+                      <span i18n="@@chat.loadOlder">Cargar mensajes anteriores</span>
+                    }
+                  </button>
+                }
+
+                @if (messages().length === 0 && activeRoomOutbox().length === 0) {
                   <p class="text-ink-muted py-12 text-center text-sm" i18n="@@chat.emptyRoom">
                     Aún no hay mensajes. Saluda.
                   </p>
                 } @else {
-                  <div
-                    aria-label="Mensajes"
-                    class="relative w-full"
-                    i18n-aria-label="@@chat.messagesListAria"
-                    role="log"
-                    [style.height.px]="virtualizer.getTotalSize()"
-                  >
-                    @for (row of virtualizer.getVirtualItems(); track row.key) {
-                      @if (messages()[row.index]; as msg) {
-                        <div
-                          class="absolute top-0 left-0 flex w-full py-1"
-                          [class.justify-end]="isOwnMessage(msg)"
-                          [class.justify-start]="!isOwnMessage(msg)"
-                          [style.transform]="'translateY(' + row.start + 'px)'"
-                        >
-                          @if (decryptedById()[msg.id]; as text) {
-                            <article
-                              class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2"
-                              [class.bg-accent]="isOwnMessage(msg)"
-                              [class.bg-surface-soft]="!isOwnMessage(msg)"
-                              [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
-                              [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
-                              [class.text-on-surface]="!isOwnMessage(msg)"
-                              [class.text-surface]="isOwnMessage(msg)"
-                            >
-                              <p
-                                class="flex flex-wrap items-baseline gap-x-2 text-xs"
-                                [class.text-on-surface-muted]="!isOwnMessage(msg)"
-                                [class.text-surface/80]="isOwnMessage(msg)"
+                  @if (messages().length > 0) {
+                    <div
+                      aria-label="Mensajes"
+                      class="relative w-full"
+                      i18n-aria-label="@@chat.messagesListAria"
+                      role="log"
+                      [style.height.px]="virtualizer.getTotalSize()"
+                    >
+                      @for (row of virtualizer.getVirtualItems(); track row.key) {
+                        @if (messages()[row.index]; as msg) {
+                          <div
+                            class="absolute top-0 left-0 flex w-full py-1"
+                            [class.justify-end]="isOwnMessage(msg)"
+                            [class.justify-start]="!isOwnMessage(msg)"
+                            [style.transform]="'translateY(' + row.start + 'px)'"
+                          >
+                            @if (decryptedById()[msg.id]; as text) {
+                              <article
+                                class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2"
+                                [class.bg-accent]="isOwnMessage(msg)"
+                                [class.bg-surface-soft]="!isOwnMessage(msg)"
+                                [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
+                                [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
+                                [class.text-on-surface]="!isOwnMessage(msg)"
+                                [class.text-surface]="isOwnMessage(msg)"
                               >
-                                <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                  {{ formatTime(msg.createdAt) }}
-                                </time>
-                              </p>
-                              <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">
-                                {{ text }}
-                              </p>
-                            </article>
-                          } @else if (undecryptableById()[msg.id]) {
-                            <article
-                              class="border-ink-subtle text-ink-muted grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_18px_4px] border border-dashed bg-transparent px-4 py-2"
-                            >
-                              <p
-                                class="text-ink-subtle flex flex-wrap items-baseline gap-x-2 text-xs"
+                                <p
+                                  class="flex flex-wrap items-baseline gap-x-2 text-xs"
+                                  [class.text-on-surface-muted]="!isOwnMessage(msg)"
+                                  [class.text-surface/80]="isOwnMessage(msg)"
+                                >
+                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
+                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
+                                    {{ formatTime(msg.createdAt) }}
+                                  </time>
+                                </p>
+                                <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">
+                                  {{ text }}
+                                </p>
+                                @if (isOwnMessage(msg)) {
+                                  <p
+                                    class="justify-self-end text-[0.75rem]"
+                                    [class.font-semibold]="messageReceiptStatus(msg) === 'read'"
+                                    [class.text-surface]="messageReceiptStatus(msg) === 'read'"
+                                    [class.text-surface/80]="messageReceiptStatus(msg) !== 'read'"
+                                  >
+                                    {{ receiptStatusLabel(messageReceiptStatus(msg)) }}
+                                  </p>
+                                }
+                              </article>
+                            } @else if (undecryptableById()[msg.id]) {
+                              <article
+                                class="border-ink-subtle text-ink-muted grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_18px_4px] border border-dashed bg-transparent px-4 py-2"
                               >
-                                <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                  {{ formatTime(msg.createdAt) }}
-                                </time>
-                              </p>
-                              <p class="text-sm italic" i18n="@@chat.encryptedFallback">
-                                Mensaje cifrado (sin clave local)
-                              </p>
-                            </article>
+                                <p
+                                  class="text-ink-subtle flex flex-wrap items-baseline gap-x-2 text-xs"
+                                >
+                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
+                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
+                                    {{ formatTime(msg.createdAt) }}
+                                  </time>
+                                </p>
+                                <p class="text-sm italic" i18n="@@chat.encryptedFallback">
+                                  Mensaje cifrado (sin clave local)
+                                </p>
+                              </article>
+                            } @else {
+                              <article
+                                class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2 opacity-75"
+                                [class.bg-accent]="isOwnMessage(msg)"
+                                [class.bg-surface-soft]="!isOwnMessage(msg)"
+                                [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
+                                [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
+                                [class.text-on-surface]="!isOwnMessage(msg)"
+                                [class.text-surface]="isOwnMessage(msg)"
+                              >
+                                <p
+                                  class="flex flex-wrap items-baseline gap-x-2 text-xs"
+                                  [class.text-on-surface-muted]="!isOwnMessage(msg)"
+                                  [class.text-surface/80]="isOwnMessage(msg)"
+                                >
+                                  <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
+                                  <time class="tabular-nums" [attr.datetime]="msg.createdAt">
+                                    {{ formatTime(msg.createdAt) }}
+                                  </time>
+                                </p>
+                                <p class="text-sm opacity-70" i18n="@@chat.decrypting">
+                                  Descifrando…
+                                </p>
+                              </article>
+                            }
+                          </div>
+                        }
+                      }
+                    </div>
+                  }
+
+                  <!-- Optimistic pending & failed outbox messages (S9) -->
+                  @for (pending of activeRoomOutbox(); track pending.idempotencyKey) {
+                    <div class="flex w-full justify-end py-1">
+                      <article
+                        class="grid max-w-[min(36rem,82%)] gap-1 rounded-[18px_18px_4px_18px] border px-4 py-2"
+                        [class.bg-accent/65]="pending.status === 'pending'"
+                        [class.bg-transparent]="pending.status === 'failed'"
+                        [class.border-danger/60]="pending.status === 'failed'"
+                        [class.border-transparent]="pending.status === 'pending'"
+                        [class.text-ink]="pending.status === 'failed'"
+                        [class.text-surface]="pending.status === 'pending'"
+                      >
+                        <p class="flex flex-wrap items-baseline gap-x-2 text-xs opacity-80">
+                          <span class="font-semibold">{{ auth.currentUser()?.name }}</span>
+                          <time class="tabular-nums" [attr.datetime]="pending.createdAt">
+                            {{ formatTime(pending.createdAt) }}
+                          </time>
+                        </p>
+                        <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">
+                          {{ pending.text }}
+                        </p>
+                        <div class="flex items-center justify-end gap-2 text-xs">
+                          @if (pending.status === 'failed') {
+                            <span class="text-danger font-semibold">
+                              {{
+                                pending.error ||
+                                  (isSpanish() ? 'No se pudo enviar' : 'Failed to send')
+                              }}
+                            </span>
+                            <button
+                              class="text-ink underline underline-offset-2"
+                              type="button"
+                              (click)="retryOutboxEntry(room, pending)"
+                            >
+                              <span i18n="@@chat.retry">Reintentar</span>
+                            </button>
                           } @else {
-                            <article
-                              class="grid max-w-[min(36rem,82%)] gap-1 px-4 py-2 opacity-75"
-                              [class.bg-accent]="isOwnMessage(msg)"
-                              [class.bg-surface-soft]="!isOwnMessage(msg)"
-                              [class.rounded-[18px_18px_18px_4px]]="!isOwnMessage(msg)"
-                              [class.rounded-[18px_18px_4px_18px]]="isOwnMessage(msg)"
-                              [class.text-on-surface]="!isOwnMessage(msg)"
-                              [class.text-surface]="isOwnMessage(msg)"
-                            >
-                              <p
-                                class="flex flex-wrap items-baseline gap-x-2 text-xs"
-                                [class.text-on-surface-muted]="!isOwnMessage(msg)"
-                                [class.text-surface/80]="isOwnMessage(msg)"
-                              >
-                                <span class="font-semibold">{{ senderName(msg.senderId) }}</span>
-                                <time class="tabular-nums" [attr.datetime]="msg.createdAt">
-                                  {{ formatTime(msg.createdAt) }}
-                                </time>
-                              </p>
-                              <p class="text-sm opacity-70" i18n="@@chat.decrypting">
-                                Descifrando…
-                              </p>
-                            </article>
+                            <span class="opacity-80" i18n="@@chat.sending">Enviando…</span>
                           }
                         </div>
-                      }
-                    }
-                  </div>
+                      </article>
+                    </div>
+                  }
                 }
               </div>
             </div>
@@ -579,11 +702,19 @@ export class ChatPage implements OnDestroy, OnInit {
         (indexMap.get(b.id) ?? Number.MAX_SAFE_INTEGER),
     );
   });
-  protected readonly selectedRoomId = signal<null | string>(null);
 
+  protected readonly selectedRoomId = signal<null | string>(null);
   protected readonly activeRoom = computed(() => {
     const id = this.selectedRoomId();
     return this.orderedRooms().find((r) => r.id === id) ?? null;
+  });
+  protected readonly outbox = inject(ChatOutboxService);
+  protected readonly activeRoomOutbox = computed(() => {
+    const roomId = this.selectedRoomId();
+    if (!roomId) {
+      return [];
+    }
+    return this.outbox.entries().filter((entry) => entry.roomId === roomId);
   });
 
   protected readonly addMemberError = signal('');
@@ -604,27 +735,39 @@ export class ChatPage implements OnDestroy, OnInit {
       this.addMemberModel.set({ name: '' });
     },
   }));
+  protected readonly crypto = inject(ChatCryptoService);
+
+  protected readonly changedMembersForActiveRoom = computed(() => {
+    const roomId = this.selectedRoomId();
+    return roomId ? (this.crypto.changedMembersByRoom()[roomId] ?? []) : [];
+  });
 
   protected readonly composeModel = signal({ text: '' });
   protected readonly composeForm = form(this.composeModel, (path) => {
     required(path.text);
   });
-
   private readonly locale = inject(LOCALE_ID);
   protected readonly isSpanish = computed(() => this.locale.toLowerCase().startsWith('es'));
+
   protected readonly socket = inject(MessagingSocketService);
+
   protected readonly connectionBanner = computed(() => {
     const state = this.socket.connectionState();
     if (state === 'connected') {
       return '';
+    }
+    if (state === 'unauthorized') {
+      return this.isSpanish()
+        ? 'Tu sesión expiró. Vuelve a entrar.'
+        : 'Your session expired. Please sign in again.';
     }
     if (state === 'connecting') {
       return this.isSpanish() ? 'Conectando…' : 'Connecting…';
     }
     return this.isSpanish() ? 'Sin conexión. Reintentando…' : 'Disconnected. Reconnecting…';
   });
-
   protected readonly createRoomError = signal('');
+
   protected readonly createRoomModel = signal({ memberNames: '', name: '' });
   protected readonly createRoomForm = form(this.createRoomModel, (path) => {
     required(path.name);
@@ -648,24 +791,53 @@ export class ChatPage implements OnDestroy, OnInit {
       this.createRoomModel.set({ memberNames: '', name: '' });
     },
   }));
-  protected readonly crypto = inject(ChatCryptoService);
-
   protected readonly debouncedSearch = signal('');
 
   protected readonly decryptedById = signal<Readonly<Record<string, string>>>({});
+  protected readonly messagesQuery = injectQuery(() => {
+    const roomId = this.selectedRoomId();
+    return {
+      enabled: roomId !== null && this.auth.currentUser() !== null,
+      queryFn: async () => this.api.listMessages(roomId ?? ''),
+      queryKey: ['messages', roomId] as const,
+    };
+  });
+  protected readonly olderPageState = signal<{ loaded: boolean; nextBefore: null | string }>({
+    loaded: false,
+    nextBefore: null,
+  });
+  protected readonly hasOlderMessages = computed(() => {
+    const state = this.olderPageState();
+    if (state.loaded) {
+      return state.nextBefore !== null;
+    }
+    return (this.messagesQuery.data()?.nextBefore ?? null) !== null;
+  });
+  protected readonly keyChangeWarningText = computed(() => {
+    const changed = this.changedMembersForActiveRoom();
+    if (changed.length === 0) {
+      return '';
+    }
+    const names = changed.map((id) => this.senderName(id)).join(', ');
+    return this.isSpanish()
+      ? `La clave de identidad de ${names} cambió. Los envíos están pausados hasta que confíes en la nueva clave.`
+      : `The identity key for ${names} changed. Sending is paused until you trust the new key.`;
+  });
 
   protected readonly leaveRoomError = signal('');
   protected readonly leaveRoomMutation = injectMutation(() => ({
     mutationFn: async (roomId: string) => this.api.leaveRoom(roomId),
     onSuccess: async (_room: RoomSummary, roomId: string) => {
       await this.crypto.deleteRoomKeys(roomId).catch(() => null);
+      await this.outbox.removeForRoom(roomId);
       this.selectedRoomId.set(null);
       this.showRoomsMobile.set(true);
       await this.queryClient.invalidateQueries({ queryKey: ['rooms'] });
     },
   }));
-
   protected readonly liveMessages = signal<readonly MessageView[]>([]);
+  protected readonly loadingOlder = signal(false);
+
   protected readonly membersQuery = injectQuery(() => {
     const roomId = this.selectedRoomId();
     return {
@@ -674,7 +846,9 @@ export class ChatPage implements OnDestroy, OnInit {
       queryKey: ['members', roomId] as const,
     };
   });
+
   protected readonly roomMembers = computed(() => this.membersQuery.data() ?? []);
+
   protected readonly memberNameById = computed(() => {
     const map = new Map<number, string>();
     const current = this.auth.currentUser();
@@ -686,21 +860,43 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     return map;
   });
-  protected readonly messagesQuery = injectQuery(() => {
+
+  protected readonly receiptsQuery = injectQuery(() => {
     const roomId = this.selectedRoomId();
     return {
       enabled: roomId !== null && this.auth.currentUser() !== null,
-      queryFn: async () => this.api.listMessages(roomId ?? ''),
-      queryKey: ['messages', roomId] as const,
+      queryFn: async () => this.api.listReceipts(roomId ?? ''),
+      queryKey: ['receipts', roomId] as const,
     };
   });
+
+  protected readonly mergedReceipts = computed(() => {
+    const roomId = this.selectedRoomId();
+    const map: Record<number, { delivered: null | string; read: null | string }> = {};
+    for (const row of this.receiptsQuery.data() ?? []) {
+      map[row.userId] = { delivered: row.delivered, read: row.read };
+    }
+    if (roomId) {
+      const live = this.socket.receiptsByRoom()[roomId];
+      if (live) {
+        for (const [idStr, rec] of Object.entries(live)) {
+          map[Number(idStr)] = { delivered: rec.delivered, read: rec.read };
+        }
+      }
+    }
+    return map;
+  });
+
+  protected readonly olderMessages = signal<readonly MessageView[]>([]);
+
   protected readonly messages = computed(() => {
     const roomId = this.selectedRoomId();
+    const older = this.olderMessages().filter((m) => m.roomId === roomId);
     const history = this.messagesQuery.data()?.messages ?? [];
     const live = this.liveMessages().filter((m) => m.roomId === roomId);
     const seen = new Set<string>();
     const combined: MessageView[] = [];
-    for (const item of [...history.toReversed(), ...live]) {
+    for (const item of [...older, ...history.toReversed(), ...live]) {
       if (!seen.has(item.id)) {
         seen.add(item.id);
         combined.push(item);
@@ -708,12 +904,15 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     return combined;
   });
+
   protected readonly notice = signal('');
+
   protected readonly otherLocale = computed(() => (this.isSpanish() ? 'en' : 'es'));
 
   protected readonly otherLocaleLabel = computed(() => (this.isSpanish() ? 'English' : 'Español'));
 
   protected readonly scrollContainer = viewChild<ElementRef<HTMLDivElement>>('scrollContainer');
+
   protected readonly searchInput = signal('');
   protected readonly searchMatches = computed(() => {
     const term = this.debouncedSearch();
@@ -740,9 +939,29 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     return matches;
   });
+  protected readonly securityNoticeText = computed(() => {
+    const roomId = this.selectedRoomId();
+    if (!roomId) {
+      return '';
+    }
+    if (this.crypto.ownKeyMismatchRooms()[roomId]) {
+      return this.isSpanish()
+        ? 'Tu clave de identidad en el servidor no coincide con la de este dispositivo.'
+        : 'Your identity key on the server does not match this device.';
+    }
+    const conflicts = this.crypto.keyConflictsByRoom()[roomId] ?? [];
+    if (conflicts.length > 0) {
+      const names = conflicts.map((id) => this.senderName(id)).join(', ');
+      return this.isSpanish()
+        ? `Conflicto de clave detectado para ${names}.`
+        : `Sender key conflict detected for ${names}.`;
+    }
+    return '';
+  });
   protected readonly sending = signal(false);
   protected readonly showRoomsMobile = signal(false);
   protected readonly signingOut = signal(false);
+
   protected readonly switchLocaleHref = computed(() => `/chat?lang=${this.otherLocale()}`);
   protected readonly typingText = computed(() => {
     const roomId = this.selectedRoomId();
@@ -758,17 +977,16 @@ export class ChatPage implements OnDestroy, OnInit {
     return this.isSpanish() ? `${names} está escribiendo…` : `${names} is typing…`;
   });
   protected readonly undecryptableById = signal<Readonly<Record<string, true>>>({});
-
   protected readonly virtualizer = injectVirtualizer(() => ({
     count: this.messages().length,
-    estimateSize: () => 86,
+    estimateSize: () => 92,
     overscan: 8,
     scrollElement: this.scrollContainer(),
   }));
-
   private readonly api = inject(MessagingApiService);
-
   private readonly decryptRetryTick = signal(0);
+
+  private readonly lastReceiptSentByRoom = new Map<string, string>();
 
   private readonly queryClient = inject(QueryClient);
   private readonly router = inject(Router);
@@ -794,6 +1012,26 @@ export class ChatPage implements OnDestroy, OnInit {
     });
 
     effect(() => {
+      const ack = this.socket.latestAck();
+      if (ack) {
+        void this.outbox.markSent(ack.idempotencyKey);
+      }
+    });
+
+    effect(() => {
+      const err = this.socket.lastError();
+      if (err) {
+        void this.handleSocketError(err);
+      }
+    });
+
+    effect(() => {
+      if (this.socket.connectionState() === 'connected') {
+        void this.flushAllPendingOutbox();
+      }
+    });
+
+    effect(() => {
       const ev = this.socket.senderKeysAvailable();
       if (ev) {
         this.crypto.invalidateEnvelopes(ev.roomId, ev.keyEpoch);
@@ -805,8 +1043,7 @@ export class ChatPage implements OnDestroy, OnInit {
     effect(() => {
       const ev = this.socket.roomRotated();
       if (ev) {
-        void this.queryClient.invalidateQueries({ queryKey: ['rooms'] });
-        void this.queryClient.invalidateQueries({ queryKey: ['members', ev.roomId] });
+        void this.handleRoomRotated(ev.roomId, ev.keyEpoch);
       }
     });
 
@@ -818,6 +1055,7 @@ export class ChatPage implements OnDestroy, OnInit {
         return;
       }
       void this.decryptVisible(list, user.id);
+      this.emitReceiptsIfNeeded(list, user.id);
     });
   }
 
@@ -849,6 +1087,50 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected isOwnMessage(msg: MessageView): boolean {
     return msg.senderId === this.auth.currentUser()?.id;
+  }
+
+  protected async loadOlderMessages(): Promise<void> {
+    const roomId = this.selectedRoomId();
+    const state = this.olderPageState();
+    const cursor = state.loaded
+      ? state.nextBefore
+      : (this.messagesQuery.data()?.nextBefore ?? null);
+    if (!roomId || !cursor || this.loadingOlder()) {
+      return;
+    }
+    this.loadingOlder.set(true);
+    const scroller = this.scrollContainer()?.nativeElement;
+    const prevHeight = scroller?.scrollHeight ?? 0;
+    try {
+      const page = await this.api.listMessages(roomId, cursor);
+      const batch = page.messages.toReversed();
+      this.olderMessages.update((prev) => [...batch, ...prev]);
+      this.olderPageState.set({ loaded: true, nextBefore: page.nextBefore });
+      if (scroller) {
+        requestAnimationFrame(() => {
+          scroller.scrollTop += scroller.scrollHeight - prevHeight;
+        });
+      }
+    } finally {
+      this.loadingOlder.set(false);
+    }
+  }
+
+  protected messageReceiptStatus(msg: MessageView): 'delivered' | 'read' | 'sent' {
+    const selfId = this.auth.currentUser()?.id;
+    const receipts = this.mergedReceipts();
+    let delivered = false;
+    for (const [idStr, rec] of Object.entries(receipts)) {
+      if (Number(idStr) !== selfId) {
+        if (rec.read && rec.read >= msg.id) {
+          return 'read';
+        }
+        if (rec.delivered && rec.delivered >= msg.id) {
+          delivered = true;
+        }
+      }
+    }
+    return delivered ? 'delivered' : 'sent';
   }
 
   protected onAddMember(event: Event): void {
@@ -884,6 +1166,9 @@ export class ChatPage implements OnDestroy, OnInit {
   }
 
   protected onComposerKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) {
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       this.onComposeSubmit(event);
@@ -905,24 +1190,10 @@ export class ChatPage implements OnDestroy, OnInit {
       }
       this.sending.set(true);
       try {
-        const payload = await this.crypto.encryptForRoom(room, user.id, text);
-        this.socket.sendMessage(payload);
-        this.socket.emitTyping({ active: false, roomId: room.id });
+        const entry = await this.outbox.enqueue(room.id, text);
         this.composeModel.set({ text: '' });
-      } catch (error: unknown) {
-        if (error instanceof RoomKeysNotReadyError) {
-          this.notice.set(
-            this.isSpanish()
-              ? 'Esperando a que todos los miembros abran el chat para intercambiar claves de cifrado.'
-              : 'Waiting for all members to open the chat to exchange encryption keys.',
-          );
-        } else {
-          this.notice.set(
-            this.isSpanish()
-              ? 'No se pudo cifrar ni enviar el mensaje.'
-              : 'Could not encrypt or send message.',
-          );
-        }
+        this.socket.emitTyping({ active: false, roomId: room.id });
+        await this.flushOutboxEntry(room, user.id, entry);
       } finally {
         this.sending.set(false);
       }
@@ -971,17 +1242,49 @@ export class ChatPage implements OnDestroy, OnInit {
     try {
       this.socket.disconnect();
       this.crypto.reset();
+      this.outbox.reset();
       await this.auth.signOut();
-      await this.router.navigateByUrl('/sign-in');
+      await this.router.navigateByUrl('/sign-in', { replaceUrl: true });
     } finally {
       this.signingOut.set(false);
     }
+  }
+
+  protected async onTrustChangedKeys(room: RoomSummary): Promise<void> {
+    const user = this.auth.currentUser();
+    if (!user) {
+      return;
+    }
+    this.notice.set('');
+    await this.crypto.trustChangedKeys(room.id, user.id);
+    await this.crypto.prepareRoomEpoch(room, user.id).catch(() => null);
+    await this.flushAllPendingOutbox();
+  }
+
+  protected receiptStatusLabel(status: 'delivered' | 'read' | 'sent'): string {
+    if (status === 'read') {
+      return this.isSpanish() ? '✓✓ Leído' : '✓✓ Read';
+    }
+    if (status === 'delivered') {
+      return this.isSpanish() ? '✓✓ Entregado' : '✓✓ Delivered';
+    }
+    return this.isSpanish() ? '✓ Enviado' : '✓ Sent';
+  }
+
+  protected retryOutboxEntry(room: RoomSummary, entry: OutboxEntry): void {
+    const user = this.auth.currentUser();
+    if (!user) {
+      return;
+    }
+    void this.retryOutboxEntryAsync(room, user.id, entry);
   }
 
   protected selectRoom(roomId: string): void {
     this.notice.set('');
     this.leaveRoomError.set('');
     this.addMemberError.set('');
+    this.olderMessages.set([]);
+    this.olderPageState.set({ loaded: false, nextBefore: null });
     this.selectedRoomId.set(roomId);
     this.showRoomsMobile.set(false);
     this.socket.subscribeRoom(roomId);
@@ -989,7 +1292,6 @@ export class ChatPage implements OnDestroy, OnInit {
     const user = this.auth.currentUser();
     const room = this.orderedRooms().find((r) => r.id === roomId);
     if (user && room) {
-      // Proactively prepare and upload sender keys so contacts can decrypt immediately.
       void this.crypto.prepareRoomEpoch(room, user.id).catch(() => null);
     }
   }
@@ -1001,10 +1303,13 @@ export class ChatPage implements OnDestroy, OnInit {
   private async bootstrap(): Promise<void> {
     const user = this.auth.currentUser() ?? (await this.auth.refresh());
     if (!user) {
-      await this.router.navigateByUrl('/sign-in');
+      await this.router.navigateByUrl('/sign-in', { replaceUrl: true });
       return;
     }
-    await this.crypto.ensureSession(user.id).catch(() => null);
+    await Promise.all([
+      this.outbox.init(user.id),
+      this.crypto.ensureSession(user.id).catch(() => null),
+    ]);
     this.socket.connect();
   }
 
@@ -1019,7 +1324,6 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     const updates: Record<string, string> = {};
     const newFailed: Record<string, true> = {};
-    // Decrypt sequentially in (keyEpoch, chainIndex) order so the HKDF ratchet advances deterministically.
     for (const msg of pending) {
       // eslint-disable-next-line no-await-in-loop -- sequential ratchet requires ordered decryption
       const text = await this.crypto.decryptMessage(msg, selfId).catch(() => null);
@@ -1034,6 +1338,77 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     if (Object.keys(newFailed).length > 0) {
       this.undecryptableById.update((prev) => ({ ...prev, ...newFailed }));
+    }
+  }
+
+  private emitReceiptsIfNeeded(list: readonly MessageView[], selfId: number): void {
+    if (this.socket.connectionState() !== 'connected') {
+      return;
+    }
+    const roomId = this.selectedRoomId();
+    if (!roomId) {
+      return;
+    }
+    const latestFromPeer = list.findLast((m) => m.senderId !== selfId);
+    if (!latestFromPeer) {
+      return;
+    }
+    const alreadySent = this.lastReceiptSentByRoom.get(roomId);
+    if (alreadySent && alreadySent >= latestFromPeer.id) {
+      return;
+    }
+    this.lastReceiptSentByRoom.set(roomId, latestFromPeer.id);
+    const kind = document.visibilityState === 'visible' ? 'read' : 'delivered';
+    this.socket.emitReceipt({ kind, messageId: latestFromPeer.id, roomId });
+  }
+
+  private async flushAllPendingOutbox(): Promise<void> {
+    const user = this.auth.currentUser();
+    if (!user || this.socket.connectionState() !== 'connected') {
+      return;
+    }
+    const roomsById = new Map(this.orderedRooms().map((r) => [r.id, r]));
+    for (const entry of this.outbox.entries()) {
+      const room = roomsById.get(entry.roomId);
+      if (entry.status === 'pending' && room) {
+        // eslint-disable-next-line no-await-in-loop -- preserve send ordering per room
+        await this.flushOutboxEntry(room, user.id, entry);
+      }
+    }
+  }
+
+  private async flushOutboxEntry(
+    room: RoomSummary,
+    selfId: number,
+    entry: OutboxEntry,
+  ): Promise<void> {
+    if (this.socket.connectionState() !== 'connected') {
+      return;
+    }
+    try {
+      let { payload } = entry;
+      if (payload?.keyEpoch !== room.keyEpoch) {
+        payload = await this.crypto.encryptForRoom(room, selfId, entry.text, entry.idempotencyKey);
+        await this.outbox.attachPayload(entry.idempotencyKey, payload);
+      }
+      this.socket.sendMessage(payload);
+    } catch (error: unknown) {
+      if (error instanceof RoomKeysNotReadyError) {
+        this.notice.set(
+          this.isSpanish()
+            ? 'Esperando a que todos los miembros abran el chat para intercambiar claves de cifrado.'
+            : 'Waiting for all members to open the chat to exchange encryption keys.',
+        );
+      } else if (error instanceof IdentityKeyChangedError) {
+        this.notice.set(this.keyChangeWarningText());
+      } else if (error instanceof OwnIdentityKeyMismatchError) {
+        this.notice.set(this.securityNoticeText());
+      } else {
+        await this.outbox.markFailed(
+          entry.idempotencyKey,
+          this.isSpanish() ? 'No se pudo cifrar ni enviar' : 'Could not encrypt or send',
+        );
+      }
     }
   }
 
@@ -1054,6 +1429,56 @@ export class ChatPage implements OnDestroy, OnInit {
       }
     }
     this.liveMessages.update((list) => [...list, incoming]);
+  }
+
+  private async handleRoomRotated(roomId: string, keyEpoch: number): Promise<void> {
+    await this.crypto.pruneOldEpochs(roomId, keyEpoch).catch(() => null);
+    await Promise.all([
+      this.queryClient.invalidateQueries({ queryKey: ['rooms'] }),
+      this.queryClient.invalidateQueries({ queryKey: ['members', roomId] }),
+    ]);
+    const user = this.auth.currentUser();
+    if (!user) {
+      return;
+    }
+    const updatedRooms = await this.api.listRooms().catch(() => []);
+    const rotatedRoom = updatedRooms.find((r) => r.id === roomId);
+    if (rotatedRoom) {
+      await this.crypto.prepareRoomEpoch(rotatedRoom, user.id).catch(() => null);
+      await this.flushAllPendingOutbox();
+    }
+  }
+
+  private async handleSocketError(err: {
+    readonly code: string;
+    readonly message: string;
+    readonly ref: null | string;
+  }): Promise<void> {
+    if (!err.ref) {
+      return;
+    }
+    const matching = this.outbox.entries().find((e) => e.idempotencyKey === err.ref);
+    if (!matching) {
+      return;
+    }
+    if (err.code === 'conflict') {
+      await this.outbox.clearPayload(matching.idempotencyKey);
+      await this.queryClient.invalidateQueries({ queryKey: ['rooms'] });
+      await this.flushAllPendingOutbox();
+      return;
+    }
+    if (err.code === 'forbidden' || err.code === 'not_found' || err.code === 'validation') {
+      await this.outbox.markFailed(matching.idempotencyKey, err.message);
+    }
+  }
+
+  private async retryOutboxEntryAsync(
+    room: RoomSummary,
+    selfId: number,
+    entry: OutboxEntry,
+  ): Promise<void> {
+    await this.outbox.clearPayload(entry.idempotencyKey);
+    await this.flushOutboxEntry(room, selfId, { ...entry, payload: undefined, status: 'pending' });
   }
 }
 

@@ -12,6 +12,12 @@ import { HttpClient } from '@angular/common/http';
 import { inject, Service } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+export type RoomReceiptView = {
+  readonly delivered: null | string;
+  readonly read: null | string;
+  readonly userId: number;
+};
+
 @Service()
 export class MessagingApiService {
   private readonly http = inject(HttpClient);
@@ -54,6 +60,14 @@ export class MessagingApiService {
     const query = before ? `?before=${encodeURIComponent(before)}` : '';
     return firstValueFrom(
       this.http.get<HistoryPage>(`/api/rooms/${roomId}/messages${query}`, {
+        withCredentials: true,
+      }),
+    );
+  }
+
+  async listReceipts(roomId: string): Promise<RoomReceiptView[]> {
+    return firstValueFrom(
+      this.http.get<RoomReceiptView[]>(`/api/rooms/${roomId}/receipts`, {
         withCredentials: true,
       }),
     );
