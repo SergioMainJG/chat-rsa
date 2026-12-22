@@ -7,11 +7,18 @@ import type { Env } from './config/env.config.js';
 
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { configureApp } from './app.setup.js';
-import { formatStartupBanner, PrettyLogger } from './common/logger/pretty-logger.js';
+import {
+  formatStartupBanner,
+  PrettyLogger,
+  shouldUseJsonLogs,
+} from './common/logger/pretty-logger.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
-const logFormat = process.env['LOG_FORMAT'];
-const useJsonLogs = logFormat === 'json' || (isProduction && logFormat !== 'pretty');
+const useJsonLogs = shouldUseJsonLogs({
+  isProduction,
+  isTty: process.stdout.isTTY,
+  logFormat: process.env['LOG_FORMAT'],
+});
 
 const logger = new PrettyLogger({
   json: useJsonLogs,

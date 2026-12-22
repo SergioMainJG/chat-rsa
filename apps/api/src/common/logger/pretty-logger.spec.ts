@@ -1,6 +1,14 @@
-import { formatStartupBanner, PrettyLogger } from './pretty-logger.js';
+import { formatStartupBanner, PrettyLogger, shouldUseJsonLogs } from './pretty-logger.js';
 
 describe('PrettyLogger', () => {
+  it('selects pretty logs in interactive terminals even in production, and JSON in non-TTY prod', () => {
+    expect(shouldUseJsonLogs({ isProduction: true, isTty: true })).toBe(false);
+    expect(shouldUseJsonLogs({ isProduction: true, isTty: false })).toBe(true);
+    expect(shouldUseJsonLogs({ isProduction: false, isTty: false })).toBe(false);
+    expect(shouldUseJsonLogs({ isProduction: true, isTty: true, logFormat: 'json' })).toBe(true);
+    expect(shouldUseJsonLogs({ isProduction: true, isTty: false, logFormat: 'pretty' })).toBe(false);
+  });
+
   it('formats aligned plain-text lines when colors are disabled', () => {
     const logger = new PrettyLogger({ colors: false });
     const fixed = new Date(2026, 11, 21, 18, 9, 42, 104);
