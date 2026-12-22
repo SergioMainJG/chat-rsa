@@ -85,9 +85,27 @@ Audited on 2026-12-21 against `src/backend/` and `src/frontend/` (at `a5daa07`).
 - [x] **CSP & WebSocket shutdown drain:** `MessagingGateway` implements `BeforeApplicationShutdown` to reject new handshakes/frames, drain in-flight message persistence (up to 5s), and clear expiry timers on `SIGTERM`. `'style-src': ["'self'", "'unsafe-inline'"]` is kept as required by Angular SPA runtime component styles while `script-src 'self'` remains strict.
 - [x] **CI NestJS integration job (`.github/workflows/ci.yml`):** Added Node 26 + `bun run --cwd apps/api test:e2e` to the `integration` job alongside Postgres 18 and Valkey 9.2 service containers.
 
+## Security and style audit at `939cb7e` (supersedes the parity claims above)
+
+The parity audit above overstated the result. An independent audit (L10–L12 and S9/S10 in the feature doc) found:
+
+- **High/Medium, being fixed in T7a–T7c:**
+  - B2: legacy argon2id accounts always get 401.
+  - B1: the scrypt cost (128 MiB per derivation) allows memory and threadpool exhaustion.
+  - F1: the plaintext cache skips signature and sender binding (F-22 regression).
+  - F2: the key roster is not filtered to room members.
+  - B3: a socket opened during sign-out survives revocation.
+  - B4: no handshake throttle and no socket cap; reconnecting refills the frame bucket.
+  - A1: the outbox is not transactional.
+  - A2: the per-account sign-in bucket is lost.
+  - A3: zxcvbn runs on the main thread.
+- **Low/Info, T7d:** B5–B12, F3–F6, A4–A6 and the advisories (S9).
+- **Style, T8:** the colour tokens match. Layout, type scale, breakpoints (1024 instead of 900), focus ring (1.26:1 contrast), invalid states, motion and the home/legal/chat components drifted. The owner chose to restore the original and keep the new FAQ.
+
 ## Next
 
-1. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
+1. **T7a–T7d, then T8** (see the feature doc). Legacy `src/` stays as the reference until they land.
+2. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
 
 ## Notes for whoever resumes
 
