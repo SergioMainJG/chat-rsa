@@ -48,6 +48,9 @@ function createFakeServer(): {
     },
     uploadSenderKeys: async (roomId, keyEpoch, batch) => {
       for (const item of batch) {
+        // Mirror backend UploadSenderKeysSchema `onUndeclaredKey('reject')`: no roomId/keyEpoch in items.
+        expect('roomId' in item).toBe(false);
+        expect('keyEpoch' in item).toBe(false);
         envelopes.push({
           ...item,
           keyEpoch,
