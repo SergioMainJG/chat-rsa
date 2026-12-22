@@ -29,6 +29,7 @@ import { API_PREFIX } from './app.setup.js';
 import { AuthModule } from './auth/auth.module.js';
 import { HttpErrorFilter } from './common/filters/http-exception.filter.js';
 import { type Env, validateEnv } from './config/env.config.js';
+import { normalizePgConnectionUrl } from './database/apply-schema.js';
 import { schema } from './database/schema.js';
 import { HealthModule } from './health/health.module.js';
 import { LocaleRedirectModule } from './i18n/locale-redirect.module.js';
@@ -123,24 +124,3 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
   ],
 })
 export class AppModule {}
-
-/**
- * Upgrades `sslmode=prefer|require|verify-ca` to explicit `verify-full` so pg-connection-string
- * preserves its current TLS verification semantics without emitting the v3 deprecation warning.
- */
-function normalizePgConnectionUrl(raw: string): string {
-  try {
-    const parsed = new URL(raw);
-    const sslMode = parsed.searchParams.get('sslmode');
-    if (
-      (sslMode === 'prefer' || sslMode === 'require' || sslMode === 'verify-ca') &&
-      !parsed.searchParams.has('uselibpqcompat')
-    ) {
-      parsed.searchParams.set('sslmode', 'verify-full');
-      return parsed.toString();
-    }
-  } catch {
-    // Non-URL connection strings pass through unchanged.
-  }
-  return raw;
-}

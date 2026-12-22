@@ -35,15 +35,29 @@ import { SessionTokenService } from '../auth/session-token.service.js';
 import { USERS_REPOSITORY, type UsersRepository } from '../auth/users.repository.js';
 import { type Env, parseTrustedOrigins } from '../config/env.config.js';
 import {
+  AUTH_EVENTS,
   type MembersChangedEvent,
+  type MessageCreatedEvent,
   MESSAGING_EVENTS,
   type SenderKeysAvailableEvent,
+  type SessionRenewedEvent,
+  type SessionRevokedEvent,
 } from './messaging.events.js';
 import { MessagingService } from './messaging.service.js';
 
+const FRAME_BURST = 30;
+const FRAME_REFILL_PER_SECOND = 10;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+type FrameBucket = {
+  lastRefillMs: number;
+  tokens: number;
+};
+
 type SocketSession = {
-  readonly expiresAt: number;
+  expiresAt: number;
   readonly sessionId: string;
+  timer: null | ReturnType<typeof setTimeout>;
   readonly userId: number;
 };
 
@@ -60,6 +74,7 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   @WebSocketServer()
   server!: TypedServer;
 
+  private readonly bucketsBySocket = new Map<string, FrameBucket>();
   private readonly sessionBySocket = new Map<string, SocketSession>();
   /** Tracks active socket IDs per user for room presence broadcasts. */
   private readonly socketsByUser = new Map<number, Set<string>>();
@@ -93,11 +108,15 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
       return;
     }
 
-    this.sessionBySocket.set(client.id, {
+    const session: SocketSession = {
       expiresAt: verified.expiresAt,
       sessionId: verified.sessionId,
+      timer: null,
       userId: user.id,
-    });
+    };
+    this.sessionBySocket.set(client.id, session);
+    this.bucketsBySocket.set(client.id, { lastRefillMs: Date.now(), tokens: FRAME_BURST });
+    this.scheduleExpiry(client, client.id, session.expiresAt);
 
     const existing = this.socketsByUser.get(user.id) ?? new Set<string>();
     const isFirstSocket = existing.size === 0;
@@ -133,8 +152,13 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
   async handleDisconnect(client: TypedSocket): Promise<void> {
     const session = this.sessionBySocket.get(client.id);
     this.sessionBySocket.delete(client.id);
+    this.bucketsBySocket.delete(client.id);
     if (!session) {
       return;
+    }
+    if (session.timer !== null) {
+      clearTimeout(session.timer);
+      session.timer = null;
     }
     const sockets = this.socketsByUser.get(session.userId);
     if (!sockets) {
@@ -194,17 +218,27 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     });
   }
 
+  @OnEvent(MESSAGING_EVENTS.MESSAGE_CREATED)
+  onMessageCreated(event: MessageCreatedEvent): void {
+    if (event.duplicate || event.origin !== 'rest') {
+      return;
+    }
+    this.server.to(roomChannel(event.message.roomId)).emit('message.new', {
+      message: event.message,
+    });
+  }
+
   @SubscribeMessage('message.send')
   async onMessageSend(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: MessageSendPayload | null | undefined,
   ): Promise<void> {
-    const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId) {
+    const userId = this.authorizeFrame(client, payload?.idempotencyKey ?? null);
+    if (userId === null) {
       return;
     }
     try {
-      const result = await this.messaging.sendMessage(userId, payload);
+      const result = await this.messaging.sendMessage(userId, payload, 'ws');
       client.emit('message.ack', {
         duplicate: result.duplicate,
         idempotencyKey: result.message.idempotencyKey,
@@ -225,8 +259,8 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | ReceiptPayload | undefined,
   ): Promise<void> {
-    const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId || !payload) {
+    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    if (userId === null || !payload) {
       return;
     }
     try {
@@ -252,8 +286,8 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | RoomSubscribePayload | undefined,
   ): Promise<void> {
-    const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId || !payload) {
+    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    if (userId === null || !payload) {
       return;
     }
     try {
@@ -277,13 +311,40 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     });
   }
 
+  @OnEvent(AUTH_EVENTS.SESSION_RENEWED)
+  onSessionRenewed(event: SessionRenewedEvent): void {
+    for (const [socketId, session] of this.sessionBySocket.entries()) {
+      if (session.sessionId === event.sessionId) {
+        const updated: SocketSession = { ...session, expiresAt: event.expiresAt };
+        this.sessionBySocket.set(socketId, updated);
+        const sock = this.server.sockets.sockets.get(socketId);
+        if (sock) {
+          this.scheduleExpiry(sock, socketId, updated.expiresAt);
+        }
+      }
+    }
+  }
+
+  @OnEvent(AUTH_EVENTS.SESSION_REVOKED)
+  onSessionRevoked(event: SessionRevokedEvent): void {
+    for (const [socketId, session] of this.sessionBySocket.entries()) {
+      if (session.sessionId === event.sessionId) {
+        const sock = this.server.sockets.sockets.get(socketId);
+        if (sock) {
+          sock.emit('error', { code: 'auth_failed', message: 'Session revoked', ref: null });
+          sock.disconnect(true);
+        }
+      }
+    }
+  }
+
   @SubscribeMessage('typing')
   async onTyping(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: null | TypingPayload | undefined,
   ): Promise<void> {
-    const userId = this.sessionBySocket.get(client.id)?.userId;
-    if (!userId || typeof payload?.active !== 'boolean') {
+    const userId = this.authorizeFrame(client, payload?.roomId ?? null);
+    if (userId === null || typeof payload?.active !== 'boolean') {
       return;
     }
     try {
@@ -296,6 +357,31 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     } catch (error: unknown) {
       client.emit('error', mapSocketError(error, payload.roomId));
     }
+  }
+
+  private authorizeFrame(client: TypedSocket, ref: null | string): null | number {
+    const session = this.sessionBySocket.get(client.id);
+    if (!session) {
+      return null;
+    }
+    const nowMs = Date.now();
+    if (nowMs >= session.expiresAt * 1000) {
+      client.emit('error', { code: 'auth_failed', message: 'Session expired', ref });
+      client.disconnect(true);
+      return null;
+    }
+    const bucket = this.bucketsBySocket.get(client.id);
+    if (bucket) {
+      const elapsedSec = Math.max(0, (nowMs - bucket.lastRefillMs) / 1000);
+      bucket.tokens = Math.min(FRAME_BURST, bucket.tokens + elapsedSec * FRAME_REFILL_PER_SECOND);
+      bucket.lastRefillMs = nowMs;
+      if (bucket.tokens < 1) {
+        client.emit('error', { code: 'rate_limited', message: 'Too many requests', ref });
+        return null;
+      }
+      bucket.tokens -= 1;
+    }
+    return session.userId;
   }
 
   private isOriginAllowed(client: TypedSocket): boolean {
@@ -321,6 +407,37 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
 
   private onlineMembers(memberIds: readonly number[]): number[] {
     return memberIds.filter((id) => (this.socketsByUser.get(id)?.size ?? 0) > 0);
+  }
+
+  private scheduleExpiry(client: TypedSocket, socketId: string, expiresAt: number): void {
+    const current = this.sessionBySocket.get(socketId);
+    if (!current) {
+      return;
+    }
+    if (current.timer !== null) {
+      clearTimeout(current.timer);
+    }
+    const remainingMs = expiresAt * 1000 - Date.now();
+    if (remainingMs <= 0) {
+      this.sessionBySocket.set(socketId, { ...current, timer: null });
+      client.emit('error', { code: 'auth_failed', message: 'Session expired', ref: null });
+      client.disconnect(true);
+      return;
+    }
+    const delay = Math.min(remainingMs, MAX_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      const latest = this.sessionBySocket.get(socketId);
+      if (!latest) {
+        return;
+      }
+      if (Date.now() >= latest.expiresAt * 1000) {
+        client.emit('error', { code: 'auth_failed', message: 'Session expired', ref: null });
+        client.disconnect(true);
+      } else {
+        this.scheduleExpiry(client, socketId, latest.expiresAt);
+      }
+    }, delay);
+    this.sessionBySocket.set(socketId, { ...current, timer });
   }
 }
 

@@ -154,12 +154,16 @@ export class MessagingService {
     return serialized;
   }
 
-  async sendMessage(actorId: number, rawBody: unknown): Promise<PersistMessageResult> {
+  async sendMessage(
+    actorId: number,
+    rawBody: unknown,
+    origin: 'rest' | 'ws' = 'rest',
+  ): Promise<PersistMessageResult> {
     const input = validateSendMessageBody(rawBody);
     const result = await this.executeDb(async () => this.repo.persistMessage(actorId, input));
     const message = serializeMessageView(result.message);
     if (!result.duplicate) {
-      const event: MessageCreatedEvent = { duplicate: false, message };
+      const event: MessageCreatedEvent = { duplicate: false, message, origin };
       const outboxEntry = {
         key: message.roomId,
         payload: event,

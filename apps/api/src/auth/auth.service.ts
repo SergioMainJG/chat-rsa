@@ -3,9 +3,15 @@ import type { AuthResponse, PublicUser } from '@chat-rsa/contracts/auth';
 import { PasswordHasher } from '@nestjs/authentication';
 import { Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import type { Env } from '../config/env.config.js';
 
+import {
+  AUTH_EVENTS,
+  type SessionRenewedEvent,
+  type SessionRevokedEvent,
+} from '../messaging/messaging.events.js';
 import {
   CURRENT_TERMS_VERSION,
   serializeAuthResponse,
@@ -32,6 +38,7 @@ export class AuthService {
     private readonly strength: PasswordStrengthService,
     private readonly tokens: SessionTokenService,
     private readonly config: ConfigService<Env, true>,
+    private readonly events: EventEmitter2,
   ) {}
 
   async lookupByName(name: string): Promise<PublicUser> {
@@ -55,6 +62,8 @@ export class AuthService {
     const now = Math.floor(Date.now() / 1000);
     if (now - verified.sessionStartedAt > maxAge) {
       await this.tokens.revoke(verified.sessionId);
+      const revoked: SessionRevokedEvent = { sessionId: verified.sessionId };
+      this.events.emit(AUTH_EVENTS.SESSION_REVOKED, revoked);
       throw new UnauthorizedException('Invalid or expired token');
     }
 
@@ -68,6 +77,11 @@ export class AuthService {
       sessionId: verified.sessionId,
       sessionStartedAt: verified.sessionStartedAt,
     });
+    const renewed: SessionRenewedEvent = {
+      expiresAt: issued.expiresAt,
+      sessionId: verified.sessionId,
+    };
+    this.events.emit(AUTH_EVENTS.SESSION_RENEWED, renewed);
     return {
       expiresAt: issued.expiresAt,
       response: serializeAuthResponse(user),
@@ -107,6 +121,8 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired token');
     }
     await this.tokens.revoke(verified.sessionId);
+    const revoked: SessionRevokedEvent = { sessionId: verified.sessionId };
+    this.events.emit(AUTH_EVENTS.SESSION_REVOKED, revoked);
   }
 
   async signUp(rawBody: unknown): Promise<IssuedAuthResult> {
