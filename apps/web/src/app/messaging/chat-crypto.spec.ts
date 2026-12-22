@@ -2,7 +2,9 @@ import type { IdentityKeyView, MessageView, RoomSummary, SenderKeyEnvelopeView }
 
 import { Injector, runInInjectionContext } from '@angular/core';
 
+import { createFakeIndexedDb } from '../testing/fake-indexed-db';
 import { ChatCryptoService, IdentityKeyChangedError, RoomKeysNotReadyError } from './chat-crypto.service';
+import { INDEXED_DB } from './indexed-db';
 import { MessagingApiService } from './messaging-api.service';
 
 type FakeMessagingApi = Pick<
@@ -10,9 +12,12 @@ type FakeMessagingApi = Pick<
   'listIdentityKeys' | 'listSenderKeys' | 'publishIdentityKey' | 'uploadSenderKeys'
 >;
 
-function createCryptoService(api: FakeMessagingApi): ChatCryptoService {
+function createCryptoService(api: FakeMessagingApi, indexedDb: IDBFactory | null = null): ChatCryptoService {
   const injector = Injector.create({
-    providers: [{ provide: MessagingApiService, useValue: api }],
+    providers: [
+      { provide: MessagingApiService, useValue: api },
+      { provide: INDEXED_DB, useValue: indexedDb },
+    ],
   });
   return runInInjectionContext(injector, () => new ChatCryptoService());
 }
@@ -103,8 +108,8 @@ describe('ChatCryptoService two-browser E2EE exchange', () => {
     };
 
     // Zen decrypts both messages cleanly.
-    expect(await zenClient.decryptMessage(msg1, 2)).toBe('Hola desde Edge');
-    expect(await zenClient.decryptMessage(msg2, 2)).toBe('Segundo mensaje');
+    expect(await zenClient.decryptMessage(msg1, 2, room.memberIds)).toBe('Hola desde Edge');
+    expect(await zenClient.decryptMessage(msg2, 2, room.memberIds)).toBe('Segundo mensaje');
 
     // Zen replies and Edge decrypts without stale empty envelope cache.
     const replyPayload = await zenClient.encryptForRoom(room, 2, 'Hola desde Zen');
@@ -114,7 +119,7 @@ describe('ChatCryptoService two-browser E2EE exchange', () => {
       id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
       senderId: 2,
     };
-    expect(await edgeClient.decryptMessage(replyMsg, 1)).toBe('Hola desde Zen');
+    expect(await edgeClient.decryptMessage(replyMsg, 1, room.memberIds)).toBe('Hola desde Zen');
   });
 
   it('blocks sending on TOFU identity key change until explicitly trusted (S5)', async () => {
@@ -176,7 +181,7 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       senderId: 1,
     };
-    expect(await zenClient.decryptMessage(message, 2)).toBe('secreto original');
+    expect(await zenClient.decryptMessage(message, 2, room.memberIds)).toBe('secreto original');
     return { message, server, zenClient };
   }
 
@@ -203,7 +208,7 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
       roomId: otherRoomId,
       senderId: 3,
     };
-    expect(await zenClient.decryptMessage(forged, 2)).toBeNull();
+    expect(await zenClient.decryptMessage(forged, 2, room.memberIds)).toBeNull();
     expect(zenClient.getCachedPlaintext(forged)).toBeNull();
     expect(storedRecords(zenClient)).toEqual(before);
   });
@@ -218,7 +223,7 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
       id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
       senderId: 2,
     };
-    expect(await zenClient.decryptMessage(forged, 2)).toBeNull();
+    expect(await zenClient.decryptMessage(forged, 2, room.memberIds)).toBeNull();
     expect(zenClient.getCachedPlaintext(forged)).toBeNull();
     expect(storedRecords(zenClient)).toEqual(before);
   });
@@ -229,7 +234,7 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
     // The ratchet index is consumed and the envelopes are gone: only the cache can answer.
     server.envelopes.length = 0;
     server.identities.clear();
-    expect(await zenClient.decryptMessage({ ...message }, 2)).toBe('secreto original');
+    expect(await zenClient.decryptMessage({ ...message }, 2, room.memberIds)).toBe('secreto original');
     expect(zenClient.getCachedPlaintext({ ...message })).toBe('secreto original');
     expect(storedRecords(zenClient)).toEqual(before);
   });
@@ -246,10 +251,13 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
     for (const [field, variant] of variants) {
       expect({ field, text: zenClient.getCachedPlaintext(variant) }).toEqual({ field, text: null });
       // eslint-disable-next-line no-await-in-loop -- decryption is sequential
-      expect({ field, text: await zenClient.decryptMessage(variant, 2) }).toEqual({ field, text: null });
+      expect({ field, text: await zenClient.decryptMessage(variant, 2, room.memberIds) }).toEqual({
+        field,
+        text: null,
+      });
       expect(storedRecords(zenClient)).toEqual(before);
     }
-    expect(await zenClient.decryptMessage({ ...message }, 2)).toBe('secreto original');
+    expect(await zenClient.decryptMessage({ ...message }, 2, room.memberIds)).toBe('secreto original');
   });
 
   it('never resolves an own outbox echo under another sender and forgets the outbox text once stored', async () => {
@@ -298,7 +306,7 @@ describe('ChatCryptoService plaintext cache binding (S9 F1, F-22)', () => {
       senderId: 1,
     };
     expect(edgeClient.getCachedPlaintext(echo)).toBe('mi eco');
-    expect(await edgeClient.decryptMessage(echo, 1)).toBe('mi eco');
+    expect(await edgeClient.decryptMessage(echo, 1, room.memberIds)).toBe('mi eco');
     // Another member reusing that key in the same room never gets the outbox text.
     expect(edgeClient.getCachedPlaintext({ ...echo, senderId: 2 })).toBeNull();
   });
@@ -332,7 +340,7 @@ describe('ChatCryptoService roster filtered to room members (S9 F2)', () => {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       senderId: 1,
     };
-    expect(await zenClient.decryptMessage(message, 2)).toBe('solo miembros');
+    expect(await zenClient.decryptMessage(message, 2, room.memberIds)).toBe('solo miembros');
 
     // User 3 rotates keys. Had either client pinned the first key, a room that really includes
     // user 3 would now fail with IdentityKeyChangedError.
@@ -343,5 +351,145 @@ describe('ChatCryptoService roster filtered to room members (S9 F2)', () => {
     await expect(zenClient.encryptForRoom(withThree, 2, 'ahora sí')).resolves.toMatchObject({ keyEpoch: 2 });
     expect(edgeClient.changedMembersByRoom()[room.id]).toBeUndefined();
     expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+  });
+});
+
+/** A message `sender` encrypted in `room`, as the server would deliver it. */
+async function sent(
+  sender: ChatCryptoService,
+  senderId: number,
+  room: RoomSummary,
+  text: string,
+  id: string,
+): Promise<MessageView> {
+  const payload = await sender.encryptForRoom(room, senderId, text);
+  return { ...payload, createdAt: '2026-01-01T00:00:00.000Z', id, senderId };
+}
+
+describe('ChatCryptoService key roster per room epoch (S9 F4)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+
+  it('fetches the roster once per epoch for many messages, and again after sender-keys.available and room.rotated', async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenApi = server.apiFor(2);
+    let rosterFetches = 0;
+    const zenClient = createCryptoService({
+      ...zenApi,
+      listIdentityKeys: async (roomId: string) => {
+        rosterFetches += 1;
+        return zenApi.listIdentityKeys(roomId);
+      },
+    });
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+
+    const texts = ['uno', 'dos', 'tres'];
+    const batch: MessageView[] = [];
+    for (const [index, text] of texts.entries()) {
+      // eslint-disable-next-line no-await-in-loop -- the sender's ratchet is sequential
+      batch.push(await sent(edgeClient, 1, room, text, `aaaaaaaa-aaaa-4aaa-8aaa-00000000000${index}`));
+    }
+    const decrypted: Array<null | string> = [];
+    for (const message of batch) {
+      // eslint-disable-next-line no-await-in-loop -- decryption is sequential
+      decrypted.push(await zenClient.decryptMessage(message, 2, room.memberIds));
+    }
+    expect(decrypted).toEqual(texts);
+    expect(rosterFetches).toBe(1);
+
+    zenClient.invalidateEnvelopes(room.id, 1);
+    const fourth = await sent(edgeClient, 1, room, 'cuatro', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000004');
+    expect(await zenClient.decryptMessage(fourth, 2, room.memberIds)).toBe('cuatro');
+    expect(rosterFetches).toBe(2);
+
+    await zenClient.pruneOldEpochs(room.id, 1);
+    const fifth = await sent(edgeClient, 1, room, 'cinco', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000005');
+    expect(await zenClient.decryptMessage(fifth, 2, room.memberIds)).toBe('cinco');
+    expect(rosterFetches).toBe(3);
+  });
+});
+
+describe('ChatCryptoService decrypt path pins room members only (T7b advisory)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+
+  it('never pins a non-member sender of a received message', async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+    const intruder = createCryptoService(server.apiFor(3));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    await intruder.ensureSession(3);
+
+    const message = await sent(edgeClient, 1, room, 'hola', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    // The server attributes a frame to user 3, who is in its key roster but not in the room.
+    const forged: MessageView = { ...message, id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', senderId: 3 };
+    expect(await zenClient.decryptMessage(forged, 2, room.memberIds)).toBeNull();
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+
+    // Had the decrypt path pinned user 3's first key, a room that really adds user 3 would now refuse it.
+    const intruderNewDevice = createCryptoService(server.apiFor(3));
+    await intruderNewDevice.ensureSession(3);
+    const withThree: RoomSummary = { ...room, keyEpoch: 2, memberIds: [1, 2, 3] };
+    await expect(zenClient.encryptForRoom(withThree, 2, 'ahora sí')).resolves.toMatchObject({ keyEpoch: 2 });
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+  });
+
+  it("still decrypts an ex-member's history with the key pinned while they were a member", async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    const first = await sent(edgeClient, 1, room, 'antes', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1');
+    const second = await sent(edgeClient, 1, room, 'después', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2');
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBe('antes');
+    // User 1 left: the room's members no longer include them, but their pinned key still verifies.
+    expect(await zenClient.decryptMessage(second, 2, [2, 3])).toBe('después');
+  });
+});
+
+describe('ChatCryptoService re-reads the local store after a failed decrypt (F-23)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+
+  it('shows the text another tab stored meanwhile, but never for a frame with another binding', async () => {
+    const server = createFakeServer();
+    const idb = createFakeIndexedDb();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const firstTab = createCryptoService(server.apiFor(2), idb.factory);
+    await firstTab.ensureSession(2);
+    await edgeClient.ensureSession(1);
+    const message = await sent(edgeClient, 1, room, 'de otra pestaña', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+
+    // The second tab loaded the store before the first tab decrypted the message.
+    const secondTab = createCryptoService(server.apiFor(2), idb.factory);
+    await secondTab.ensureSession(2);
+    expect(await firstTab.decryptMessage(message, 2, room.memberIds)).toBe('de otra pestaña');
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toHaveLength(1);
+
+    // The ratchet index is consumed on this device: the second tab can only read the stored text.
+    server.envelopes.length = 0;
+    const forged: MessageView = { ...message, senderId: 3 };
+    expect(await secondTab.decryptMessage(forged, 2, room.memberIds)).toBeNull();
+    expect(secondTab.searchLocalPlaintexts('pestaña')).toEqual([]);
+    expect(await secondTab.decryptMessage(message, 2, room.memberIds)).toBe('de otra pestaña');
+    expect(secondTab.getCachedPlaintext(message)).toBe('de otra pestaña');
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toHaveLength(1);
   });
 });

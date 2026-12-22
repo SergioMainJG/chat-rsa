@@ -2,6 +2,9 @@ import type { MessageSendPayload } from '@chat-rsa/contracts/messaging-socket';
 
 import { Service, signal } from '@angular/core';
 
+import { injectIndexedDb } from './indexed-db';
+import { migrateLegacyOutbox } from './legacy-stores.migration';
+
 export type OutboxEntry = {
   readonly createdAt: string;
   readonly error?: string;
@@ -25,6 +28,7 @@ export class ChatOutboxService {
 
   private activeUserId: null | number = null;
   private db: IDBDatabase | null = null;
+  private readonly indexedDb = injectIndexedDb();
 
   async attachPayload(idempotencyKey: string, payload: MessageSendPayload): Promise<void> {
     let updated: OutboxEntry | undefined;
@@ -77,12 +81,15 @@ export class ChatOutboxService {
       return;
     }
     this.activeUserId = userId;
-    if (typeof indexedDB === 'undefined') {
+    const factory = this.indexedDb;
+    if (factory === null) {
       return;
     }
     try {
-      const db = await openOutboxDb(userId);
+      const db = await openOutboxDb(factory, userId);
       this.db = db;
+      // S9 F5: queued messages of the Bun app (`chat-rsa.outbox.<userId>`) move in, then it is deleted.
+      await migrateLegacyOutbox(factory, userId, db, OUTBOX_STORE_NAME).catch(() => null);
       const loaded = await readAllOutboxEntries(db);
       this.entries.set(loaded.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)));
     } catch {
@@ -190,9 +197,9 @@ function isOutboxEntry(value: unknown): value is OutboxEntry {
   );
 }
 
-async function openOutboxDb(userId: number): Promise<IDBDatabase> {
+async function openOutboxDb(factory: IDBFactory, userId: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(`komwasai-outbox-${userId}`, 1);
+    const request = factory.open(`komwasai-outbox-${userId}`, 1);
     request.addEventListener('upgradeneeded', () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(OUTBOX_STORE_NAME)) {

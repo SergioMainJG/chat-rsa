@@ -1,4 +1,5 @@
 import type { MessageView, RoomSummary } from '@chat-rsa/contracts/messaging';
+import type { ReceiptPayload } from '@chat-rsa/contracts/messaging-socket';
 
 import { provideHttpClient } from '@angular/common/http';
 import { signal } from '@angular/core';
@@ -9,7 +10,7 @@ import { provideTanStackQuery, QueryClient } from '@tanstack/angular-query';
 import { AuthService } from '../../auth/auth.service';
 import { ChatCryptoService } from '../../messaging/chat-crypto.service';
 import { ChatOutboxService } from '../../messaging/chat-outbox.service';
-import { MessagingApiService } from '../../messaging/messaging-api.service';
+import { MessagingApiService, type RoomReceiptView } from '../../messaging/messaging-api.service';
 import { MessagingSocketService } from '../../messaging/messaging-socket.service';
 import { ChatPage } from './chat.page';
 
@@ -74,17 +75,32 @@ const own: MessageView = {
 
 type Harness = {
   readonly fixture: ComponentFixture<ChatPage>;
+  /** Receipt frames the page emitted, in order. */
+  readonly receipts: ReceiptPayload[];
   readonly socket: { readonly latestMessage: ReturnType<typeof signal<MessageView | null>> };
 };
 
-async function createHarness(rows: Readonly<Record<string, MessageView[]>>): Promise<Harness> {
+type HarnessOptions = {
+  /** Socket state; `connected` lets the page send receipts. */
+  readonly connected?: boolean;
+  /** Receipt watermarks GET /api/rooms/:id/receipts answers. */
+  readonly receipts?: RoomReceiptView[];
+};
+
+async function createHarness(
+  rows: Readonly<Record<string, MessageView[]>>,
+  options: HarnessOptions = {},
+): Promise<Harness> {
   const history = new Map<string, MessageView[]>(Object.entries(rows));
   const latestMessage = signal<MessageView | null>(null);
+  const receipts: ReceiptPayload[] = [];
   const socket: Partial<MessagingSocketService> = {
     connect: noop,
-    connectionState: signal('disconnected'),
+    connectionState: signal(options.connected ? 'connected' : 'disconnected'),
     disconnect: noop,
-    emitReceipt: noop,
+    emitReceipt: (payload: ReceiptPayload) => {
+      receipts.push(payload);
+    },
     emitTyping: noop,
     lastError: signal(null),
     latestAck: signal(null),
@@ -99,7 +115,7 @@ async function createHarness(rows: Readonly<Record<string, MessageView[]>>): Pro
   const api: Partial<MessagingApiService> = {
     listMembers: async () => [],
     listMessages: async (roomId: string) => ({ messages: history.get(roomId) ?? [], nextBefore: null }),
-    listReceipts: async () => [],
+    listReceipts: async () => options.receipts ?? [],
     listRooms: async () => [roomA, roomB],
   };
   const auth: Partial<AuthService> = {
@@ -128,7 +144,7 @@ async function createHarness(rows: Readonly<Record<string, MessageView[]>>): Pro
   const fixture = TestBed.createComponent(ChatPage);
   fixture.detectChanges();
   await settle(fixture);
-  return { fixture, socket: { latestMessage } };
+  return { fixture, receipts, socket: { latestMessage } };
 }
 
 function logText(fixture: ComponentFixture<ChatPage>): string {
@@ -321,5 +337,225 @@ describe('ChatPage message states and room actions (S10)', () => {
     panel?.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }));
     fixture.detectChanges();
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+/** IntersectionObserver double: jsdom has no layout, so the test says which rows are on screen. */
+class FakeIntersectionObserver {
+  static readonly instances: FakeIntersectionObserver[] = [];
+  readonly targets = new Set<Element>();
+
+  constructor(
+    private readonly callback: IntersectionObserverCallback,
+    readonly options?: IntersectionObserverInit,
+  ) {
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  disconnect(): void {
+    this.targets.clear();
+  }
+
+  observe(target: Element): void {
+    this.targets.add(target);
+  }
+
+  /** Reports `targets` entering (or leaving) the viewport. */
+  show(targets: Iterable<Element>, isIntersecting = true): void {
+    const entries = [...targets].map((target) => ({ isIntersecting, target }));
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal entries/observer doubles
+    this.callback(entries as unknown as IntersectionObserverEntry[], this as unknown as IntersectionObserver);
+  }
+
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+
+  unobserve(target: Element): void {
+    this.targets.delete(target);
+  }
+}
+
+/** A newer message from user 1 in room A that does not decrypt on this device. */
+const undecryptablePeer: MessageView = {
+  ...legit,
+  ciphertext: 'Z2FyYmFnZQ==',
+  id: '0190a000-0000-7000-8000-000000000003',
+  idempotencyKey: 'f0000000-0000-4000-8000-000000000003',
+};
+
+function observedIds(): Array<string | undefined> {
+  return [...observer().targets].map((row) => (row instanceof HTMLElement ? row.dataset['readId'] : undefined));
+}
+
+function observer(): FakeIntersectionObserver {
+  const only = FakeIntersectionObserver.instances.at(0);
+  if (!only) {
+    throw new Error('no IntersectionObserver created');
+  }
+  return only;
+}
+
+/** Room ids inside the binding keys of a page map. */
+function roomsOf(map: Readonly<Record<string, unknown>>): unknown[] {
+  return Object.keys(map).map((binding): unknown => {
+    const parsed: unknown = JSON.parse(binding);
+    return Array.isArray(parsed) ? parsed[2] : null;
+  });
+}
+
+describe('ChatPage read receipts only for decrypted rows seen on screen (S9 F3)', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    FakeIntersectionObserver.instances.length = 0;
+    visibility = 'visible';
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('sends only delivered until a decrypted row is on screen, then read for it, never for an undecryptable row', async () => {
+    const { fixture, receipts } = await createHarness(
+      { [roomA.id]: [undecryptablePeer, legit, own] },
+      { connected: true },
+    );
+    select(fixture, 'Room A');
+    await settle(fixture);
+
+    expect(receipts).toEqual([{ kind: 'delivered', messageId: undecryptablePeer.id, roomId: roomA.id }]);
+    expect(observer().options).toEqual({ threshold: 0.6 });
+    // Only the decrypted other-member row may count as read: not own, not undecryptable.
+    expect(observedIds()).toEqual([legit.id]);
+
+    observer().show(observer().targets);
+    expect(receipts).toEqual([
+      { kind: 'delivered', messageId: undecryptablePeer.id, roomId: roomA.id },
+      { kind: 'read', messageId: legit.id, roomId: roomA.id },
+    ]);
+
+    // Seen again: the watermark only moves forward, so nothing new is sent.
+    observer().show(observer().targets);
+    await settle(fixture);
+    expect(receipts).toHaveLength(2);
+  });
+
+  it('waits for the page to be visible before sending read', async () => {
+    visibility = 'hidden';
+    const { fixture, receipts } = await createHarness({ [roomA.id]: [legit] }, { connected: true });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    observer().show(observer().targets);
+    expect(receipts).toEqual([{ kind: 'delivered', messageId: legit.id, roomId: roomA.id }]);
+
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(receipts).toEqual([
+      { kind: 'delivered', messageId: legit.id, roomId: roomA.id },
+      { kind: 'read', messageId: legit.id, roomId: roomA.id },
+    ]);
+  });
+
+  it('sends no read for a row that left the screen', async () => {
+    const { fixture, receipts } = await createHarness({ [roomA.id]: [legit] }, { connected: true });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    observer().show(observer().targets);
+    observer().show(observer().targets, false);
+    expect(receipts.filter((r) => r.kind === 'read')).toHaveLength(1);
+  });
+
+  it('still draws an own message as read from the receipt watermarks (existing behaviour)', async () => {
+    const { fixture } = await createHarness(
+      { [roomA.id]: [own, legit] },
+      { connected: true, receipts: [{ delivered: own.id, read: own.id, userId: 1 }] },
+    );
+    select(fixture, 'Room A');
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+    const ownBubble = host.querySelector<HTMLElement>('.message[data-own="true"]');
+    expect(ownBubble?.textContent).toContain('hello own');
+    expect(ownBubble?.getAttribute('data-status')).toBe('read');
+    expect(ownBubble?.querySelector('.message-status')?.textContent.trim()).toBe('Leído');
+    expect(logText(fixture)).toContain('secret A');
+  });
+});
+
+describe('ChatPage message list and room hash (S9 F6, T7b advisories)', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  it('never lets an earlier forged row with the same id hide the legitimate message', async () => {
+    const forgedSameId: MessageView = { ...legit, ciphertext: 'Z2FyYmFnZQ==', senderId: 3 };
+    // History is newest first: the forged copy is drawn before the legitimate one.
+    const { fixture } = await createHarness({ [roomA.id]: [legit, forgedSameId] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+    expect(logText(fixture)).toContain('secret A');
+    expect(host.querySelectorAll('.message[data-undecryptable="true"]')).toHaveLength(1);
+  });
+
+  it('keeps displayed plaintext and failures of the open room only (bounded maps)', async () => {
+    const { fixture } = await createHarness({ [roomA.id]: [legit], [roomB.id]: [forged] });
+    const page = fixture.componentInstance;
+    select(fixture, 'Room A');
+    await settle(fixture);
+    expect(roomsOf(page['decryptedByBinding']())).toEqual([roomA.id]);
+
+    select(fixture, 'Room B');
+    await settle(fixture);
+    expect(roomsOf(page['decryptedByBinding']())).toEqual([]);
+    expect(roomsOf(page['undecryptableByBinding']())).toEqual([roomB.id]);
+
+    select(fixture, 'Room A');
+    await settle(fixture);
+    expect(roomsOf(page['undecryptableByBinding']())).toEqual([]);
+    expect(logText(fixture)).toContain('secret A');
+  });
+
+  it('marks a failed frame without rebuilding the displayed-plaintext map', async () => {
+    const { fixture, socket } = await createHarness({ [roomA.id]: [legit] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    const before = fixture.componentInstance['decryptedByBinding']();
+    socket.latestMessage.set(undecryptablePeer);
+    await settle(fixture);
+    expect(fixture.componentInstance['decryptedByBinding']()).toBe(before);
+    expect(fixture.nativeElement.querySelectorAll('.message[data-undecryptable="true"]')).toHaveLength(1);
+  });
+
+  for (const hash of ['#room=%E0', '#room=%', '#room=__proto__', '#room=constructor', '#room=not-a-room']) {
+    it(`ignores the malformed room hash ${hash} without throwing`, async () => {
+      window.history.replaceState(null, '', hash);
+      const { fixture } = await createHarness({ [roomA.id]: [legit] });
+      const host: HTMLElement = fixture.nativeElement;
+      expect(host.querySelector('.room-placeholder')).not.toBeNull();
+      expect(host.querySelector('[aria-current="true"]')).toBeNull();
+    });
+  }
+
+  it('still opens the room named by a valid hash', async () => {
+    window.history.replaceState(null, '', `#room=${roomA.id}`);
+    const { fixture } = await createHarness({ [roomA.id]: [legit] });
+    await settle(fixture);
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('[aria-current="true"]')?.textContent).toContain('Room A');
+    expect(logText(fixture)).toContain('secret A');
   });
 });
