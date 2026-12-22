@@ -20,6 +20,9 @@ import { InMemoryMessagingRepository } from './support/in-memory-messaging.repos
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
 import { connectSocket, countEvents, nextError, nextEvent, quietFor, sendPayload } from './support/socket-client.js';
 
+/** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
+const ORIGIN = 'http://localhost:3000';
+
 /** Holds `findById` for one user on a gate, to stop a handshake between its token check and its registration. */
 class GatedUsersRepository extends InMemoryUsersRepository {
   private held: null | { readonly entered: Gate; readonly gate: Gate; readonly userId: number } = null;
@@ -121,6 +124,7 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
     await request(app.getHttpServer())
       .post('/api/auth/sign-out')
       .set('Cookie', `chat_rsa_session=${token}`)
+      .set('Origin', ORIGIN)
       .expect(204);
     hold.release();
 

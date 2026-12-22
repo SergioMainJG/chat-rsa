@@ -1,10 +1,9 @@
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import type { Env } from '../config/env.config.js';
 
-import { createRateLimiter, RATE_LIMITER } from '../common/rate-limit/rate-limiter.js';
+import { RateLimitModule } from '../common/rate-limit/rate-limit.module.js';
 import { AuthController, UsersController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { BoundedPasswordHasher, PasswordDerivationLimiter } from './password-hasher.js';
@@ -17,6 +16,8 @@ import { DrizzleUsersRepository, USERS_REPOSITORY } from './users.repository.js'
 @Module({
   controllers: [AuthController, UsersController],
   exports: [AuthService, SessionTokenService, USERS_REPOSITORY],
+  // The one shared `RATE_LIMITER` (MessagingModule imports the same module, so one instance).
+  imports: [RateLimitModule],
   providers: [
     AuthService,
     {
@@ -37,11 +38,6 @@ import { DrizzleUsersRepository, USERS_REPOSITORY } from './users.repository.js'
     {
       provide: PasswordStrengthService,
       useFactory: (): PasswordStrengthService => new PasswordStrengthService(),
-    },
-    {
-      inject: [CACHE_MANAGER],
-      provide: RATE_LIMITER,
-      useFactory: createRateLimiter,
     },
     SessionJwtProvider,
     SessionTokenService,

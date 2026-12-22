@@ -12,6 +12,11 @@ import type { Env } from '../config/env.config.js';
 export const TOKEN_LIFETIME_SECONDS = 3600;
 const REVOCATION_TTL_MS = (TOKEN_LIFETIME_SECONDS + 60) * 1000;
 const REVOCATION_PREFIX = 'revoked-session:';
+/**
+ * `Secure` always, like the legacy app: browsers accept it over `http://localhost` and
+ * `http://127.0.0.1`, so development and the Playwright run keep their sessions.
+ */
+const COOKIE_ATTRIBUTES = 'SameSite=Strict; Secure';
 
 export type VerifiedSessionToken = {
   readonly expiresAt: number;
@@ -34,8 +39,7 @@ export class SessionTokenService {
 
   /** Clears both session cookies on sign-out (always called even when the token was invalid). */
   clearSessionCookies(res: Response): void {
-    const secure = this.isProduction() ? '; Secure' : '';
-    const base = `Path=/; Max-Age=0; SameSite=Strict${secure}`;
+    const base = `Path=/; Max-Age=0; ${COOKIE_ATTRIBUTES}`;
     res.setHeader('Set-Cookie', [
       `${SESSION_COOKIE}=; HttpOnly; ${base}`,
       `${SESSION_HINT_COOKIE}=; ${base}`,
@@ -94,8 +98,7 @@ export class SessionTokenService {
 
   /** Sets both `chat_rsa_session` (HttpOnly) and `chat_rsa_session_hint` (JS-readable expiry). */
   setSessionCookies(res: Response, token: string, expiresAt: number): void {
-    const secure = this.isProduction() ? '; Secure' : '';
-    const base = `Path=/; Max-Age=${TOKEN_LIFETIME_SECONDS}; SameSite=Strict${secure}`;
+    const base = `Path=/; Max-Age=${TOKEN_LIFETIME_SECONDS}; ${COOKIE_ATTRIBUTES}`;
     res.setHeader('Set-Cookie', [
       `${SESSION_COOKIE}=${token}; HttpOnly; ${base}`,
       `${SESSION_HINT_COOKIE}=${expiresAt}; ${base}`,
@@ -124,10 +127,6 @@ export class SessionTokenService {
     } catch {
       return null;
     }
-  }
-
-  private isProduction(): boolean {
-    return this.config.get('NODE_ENV', { infer: true }) === 'production';
   }
 }
 

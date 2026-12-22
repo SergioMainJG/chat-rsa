@@ -25,6 +25,33 @@ describe('PrettyLogger', () => {
     expect(logger.formatPrettyLine('Failed', 'AuthService', 'error', undefined, fixed)).toContain('✖ ERROR');
   });
 
+  // S9 B10: the terminal format masks the same keys as the JSON format.
+  it.each([true, false])('redacts secrets in structured params (json: %s)', (json) => {
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      new PrettyLogger({ colors: false, json }).log('Signed in', {
+        authorization: 'Bearer abc.def.ghi',
+        cookie: 'chat_rsa_session=abc',
+        name: 'alice',
+        password: 'hunter2-hunter2',
+        secret: 'jwt-secret-value',
+        token: 'abc.def.ghi',
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const output = written.join('');
+    expect(output).toContain('alice');
+    for (const leaked of ['abc.def.ghi', 'chat_rsa_session=abc', 'hunter2-hunter2', 'jwt-secret-value']) {
+      expect(output).not.toContain(leaked);
+    }
+    expect(output.match(/\[REDACTED\]/gu)).toHaveLength(5);
+  });
+
   it('renders a clean startup banner with URL and runtime info', () => {
     const banner = formatStartupBanner({
       env: 'development',

@@ -1,20 +1,31 @@
 import { type } from 'arktype';
 
 const TEST_FALLBACK_JWT_SECRET = 'test-only-jwt-secret-at-least-32-characters-long';
+const JWT_SECRET_MIN_LENGTH = 32;
+/** The pod's PostgreSQL (`bun run pod:infra`); outside production only. */
+const DEVELOPMENT_DATABASE_URL = 'postgres://chat:chat@localhost:5433/chat';
 
 /** Environment the API accepts; undeclared variables are dropped. */
 export const EnvSchema = type({
-  /** Comma-separated list of trusted origins for CORS and CSRF protection. */
+  /**
+   * Comma-separated origins allowed for unsafe API requests, CORS and Socket.IO handshakes; the
+   * public URL first. Default `http://localhost:<PORT>,http://127.0.0.1:<PORT>` (legacy).
+   */
   'APP_ORIGINS?': 'string > 0',
   /**
    * Optional scrypt logN cost override (10..16; default 16). 16 is the ceiling: with r=8 a
    * derivation then needs 64 MiB, the legacy argon2id budget. Tests use lower values for speed.
    */
   'AUTH_PASSWORD_LOG_N?': type('string.integer.parse').to('10 <= number.integer <= 16'),
-  DATABASE_URL: "string > 0 = 'postgres://chat:chat@localhost:5433/chat'",
+  /**
+   * Required in production; elsewhere defaults to the pod's
+   * `postgres://chat:chat@localhost:5433/chat`.
+   */
+  'DATABASE_URL?': 'string > 0',
   /** Optional direct/unpooled PostgreSQL URL used to apply `sql/index.sql` on startup. */
   'DATABASE_URL_UNPOOLED?': 'string > 0',
-  'JWT_SECRET?': 'string >= 32',
+  /** At least 32 characters; only `NODE_ENV=test` may leave it unset (test-only fallback). */
+  'JWT_SECRET?': 'string',
   NODE_ENV: "'development' | 'production' | 'test' = 'development'",
   'OBSERVE_APP_KEY?': 'string > 0',
   'OBSERVE_APP_SECRET?': 'string > 0',
@@ -52,13 +63,21 @@ export const EnvSchema = type({
   SOCKET_MAX_PER_USER: type('string.integer.parse').to('1 <= number.integer <= 1000').default('5'),
   /** Directory with the Angular build; defaults to `apps/api/public`. */
   'STATIC_ROOT?': 'string > 0',
-  /** Optional comma-separated proxy IPs allowed to supply CF-Connecting-IP / X-Forwarded-For. */
+  /**
+   * Optional comma-separated proxy IPs whose valid `CF-Connecting-IP` is taken as the client IP.
+   * `X-Forwarded-For` is never read.
+   */
   'TRUSTED_PROXY_IPS?': 'string > 0',
-  /** Valkey/Redis URL for cache and session revocation; omitted uses in-memory cache. */
+  /**
+   * Valkey/Redis URL for the cache, session revocation and rate limits; required in production.
+   * Elsewhere, omitted uses in-process stores.
+   */
   'VALKEY_URL?': 'string > 0',
 }).onUndeclaredKey('delete');
 
 export type Env = typeof EnvSchema.infer & {
+  APP_ORIGINS: string;
+  DATABASE_URL: string;
   JWT_SECRET: string;
 };
 
@@ -73,18 +92,35 @@ export function parseTrustedOrigins(raw?: string): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-/** `ConfigModule` validator: returns the parsed env or throws, so the app stops at startup. */
+/**
+ * `ConfigModule` validator: returns the parsed env or throws, so the app stops at startup. Like the
+ * legacy `loadConfig`: `JWT_SECRET` has no fallback outside `NODE_ENV=test`; production also needs
+ * `DATABASE_URL` and `VALKEY_URL` (no local defaults there).
+ */
 export function validateEnv(raw: Record<string, unknown>): Env {
   const env = EnvSchema(raw);
   if (env instanceof type.errors) {
     throw new TypeError(`Invalid environment: ${env.summary}`);
   }
-  const secret = env.JWT_SECRET;
-  if (!secret) {
-    if (env.NODE_ENV === 'production') {
-      throw new TypeError('Invalid environment: JWT_SECRET is required in production');
-    }
-    return { ...env, JWT_SECRET: TEST_FALLBACK_JWT_SECRET };
+  const secret = env.JWT_SECRET ?? (env.NODE_ENV === 'test' ? TEST_FALLBACK_JWT_SECRET : '');
+  if (secret.length < JWT_SECRET_MIN_LENGTH) {
+    throw new TypeError(
+      `JWT_SECRET must be set to at least ${String(JWT_SECRET_MIN_LENGTH)} characters`,
+    );
   }
-  return { ...env, JWT_SECRET: secret };
+  if (env.NODE_ENV === 'production') {
+    for (const key of ['DATABASE_URL', 'VALKEY_URL'] as const) {
+      if (env[key] === undefined) {
+        throw new TypeError(`Invalid environment: ${key} is required in production`);
+      }
+    }
+  }
+  return {
+    ...env,
+    APP_ORIGINS:
+      env.APP_ORIGINS ??
+      `http://localhost:${String(env.PORT)},http://127.0.0.1:${String(env.PORT)}`,
+    DATABASE_URL: env.DATABASE_URL ?? DEVELOPMENT_DATABASE_URL,
+    JWT_SECRET: secret,
+  };
 }

@@ -7,14 +7,23 @@ import {
   type ExceptionFilter,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 
 import { TooManyRequestsException } from '../http/too-many-requests.exception.js';
 import { getRequestId } from '../request-context/request-context.js';
 
+const UNEXPECTED_MESSAGE = 'An unexpected error occurred';
+
+/**
+ * Every HTTP error in the API's `ErrorResponse` shape. An unexpected error (anything but an
+ * `HttpException`) answers a generic 500 and is logged with its request id and stack (S9 B10).
+ */
 @Catch()
 export class HttpErrorFilter implements ExceptionFilter {
+  private readonly logger = new Logger(HttpErrorFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -24,28 +33,12 @@ export class HttpErrorFilter implements ExceptionFilter {
     const isHttp = exception instanceof HttpException;
     const statusCode = isHttp ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    let message = 'An unexpected error occurred';
-    let errorName = statusName(statusCode);
-    let fieldErrors: readonly FieldError[] | undefined;
+    const { errorName, fieldErrors, message } = isHttp
+      ? describeHttpException(exception, statusCode)
+      : { errorName: statusName(statusCode), fieldErrors: undefined, message: UNEXPECTED_MESSAGE };
 
-    if (isHttp) {
-      const raw = exception.getResponse();
-      if (typeof raw === 'string') {
-        message = raw;
-      } else if (isRecord(raw)) {
-        const rawMessage = raw['message'];
-        if (typeof rawMessage === 'string') {
-          message = rawMessage;
-        } else if (Array.isArray(rawMessage) && typeof rawMessage[0] === 'string') {
-          message = rawMessage[0];
-        }
-        if (typeof raw['error'] === 'string') {
-          errorName = raw['error'];
-        }
-        if (isFieldErrors(raw['errors'])) {
-          fieldErrors = raw['errors'];
-        }
-      }
+    if (!isHttp) {
+      this.logUnexpected(exception, request, correlationId);
     }
 
     const payload: ErrorResponse = {
@@ -64,6 +57,43 @@ export class HttpErrorFilter implements ExceptionFilter {
     }
     response.status(statusCode).json(payload);
   }
+
+  /** Method and path only: the query string may carry values that do not belong in logs. */
+  private logUnexpected(exception: unknown, request: Request, correlationId: string): void {
+    const path = (request.originalUrl || request.url).split('?')[0] ?? '';
+    this.logger.error(
+      `Unhandled error on ${request.method} ${path} (request ${correlationId})`,
+      exception instanceof Error ? exception.stack : String(exception),
+    );
+  }
+}
+
+/** The message, error name and field errors an `HttpException` carries. */
+function describeHttpException(
+  exception: HttpException,
+  statusCode: number,
+): { errorName: string; fieldErrors: readonly FieldError[] | undefined; message: string } {
+  let message = UNEXPECTED_MESSAGE;
+  let errorName = statusName(statusCode);
+  let fieldErrors: readonly FieldError[] | undefined;
+  const raw = exception.getResponse();
+  if (typeof raw === 'string') {
+    message = raw;
+  } else if (isRecord(raw)) {
+    const rawMessage = raw['message'];
+    if (typeof rawMessage === 'string') {
+      message = rawMessage;
+    } else if (Array.isArray(rawMessage) && typeof rawMessage[0] === 'string') {
+      message = rawMessage[0];
+    }
+    if (typeof raw['error'] === 'string') {
+      errorName = raw['error'];
+    }
+    if (isFieldErrors(raw['errors'])) {
+      fieldErrors = raw['errors'];
+    }
+  }
+  return { errorName, fieldErrors, message };
 }
 
 function isFieldErrors(value: unknown): value is readonly FieldError[] {

@@ -1,8 +1,21 @@
 import { parseTrustedOrigins, validateEnv } from './env.config.js';
 
+const SECRET = 'a-very-long-development-jwt-secret-over-32-chars';
+const PRODUCTION = {
+  DATABASE_URL: 'postgres://app:pw@db.internal:5432/chat',
+  JWT_SECRET: 'a-very-long-production-jwt-secret-key-over-32-chars',
+  NODE_ENV: 'production',
+  VALKEY_URL: 'redis://cache.internal:6379',
+};
+/** `env` without `key`, as `process.env` has no key for an unset variable. */
+function without(env: Record<string, string>, key: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => name !== key));
+}
+
 const BASE_DEFAULTS = {
+  APP_ORIGINS: 'http://localhost:3000,http://127.0.0.1:3000',
   DATABASE_URL: 'postgres://chat:chat@localhost:5433/chat',
-  JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters-long',
+  JWT_SECRET: SECRET,
   NODE_ENV: 'development',
   PORT: 3000,
   RATE_LIMIT_FRAME_CAPACITY: 30,
@@ -18,27 +31,51 @@ const BASE_DEFAULTS = {
 };
 
 describe('validateEnv', () => {
-  it('applies the defaults when nothing is set', () => {
-    expect(validateEnv({})).toEqual(BASE_DEFAULTS);
+  it('applies the defaults when only JWT_SECRET is set', () => {
+    expect(validateEnv({ JWT_SECRET: SECRET })).toEqual(BASE_DEFAULTS);
   });
 
-  it('parses PORT and requires JWT_SECRET in production', () => {
-    const secret = 'a-very-long-production-jwt-secret-key-over-32-chars';
-    expect(validateEnv({ JWT_SECRET: secret, NODE_ENV: 'production', PORT: '8080' })).toEqual({
+  it('parses PORT and takes the production URLs as given', () => {
+    expect(validateEnv({ ...PRODUCTION, PORT: '8080' })).toEqual({
       ...BASE_DEFAULTS,
-      JWT_SECRET: secret,
-      NODE_ENV: 'production',
+      ...PRODUCTION,
+      APP_ORIGINS: 'http://localhost:8080,http://127.0.0.1:8080',
       PORT: 8080,
     });
   });
 
-  it('fails fast in production when JWT_SECRET is missing', () => {
-    expect(() => validateEnv({ NODE_ENV: 'production' })).toThrow(/JWT_SECRET/u);
+  // S9 advisory: no development fallback; only NODE_ENV=test may run without JWT_SECRET (legacy).
+  it.each([{}, { NODE_ENV: 'development' }, without(PRODUCTION, 'JWT_SECRET')])(
+    'refuses to start without JWT_SECRET outside tests (%o)',
+    (env) => {
+      expect(() => validateEnv(env)).toThrow(new TypeError('JWT_SECRET must be set to at least 32 characters'));
+    },
+  );
+
+  it('refuses a JWT_SECRET shorter than 32 characters, even in tests', () => {
+    expect(() => validateEnv({ JWT_SECRET: 'x'.repeat(31), NODE_ENV: 'test' })).toThrow(
+      new TypeError('JWT_SECRET must be set to at least 32 characters'),
+    );
+  });
+
+  it('falls back to a test-only secret under NODE_ENV=test', () => {
+    const env = validateEnv({ NODE_ENV: 'test' });
+    expect(env.JWT_SECRET.length).toBeGreaterThanOrEqual(32);
+    expect(env.NODE_ENV).toBe('test');
+  });
+
+  // S9 B11 / advisory: production has no chat:chat database default and needs Valkey.
+  it.each([
+    ['DATABASE_URL', 'Invalid environment: DATABASE_URL is required in production'],
+    ['VALKEY_URL', 'Invalid environment: VALKEY_URL is required in production'],
+  ])('refuses to start in production without %s', (key, message) => {
+    expect(() => validateEnv(without(PRODUCTION, key))).toThrow(new TypeError(message));
   });
 
   it('drops variables the schema does not declare', () => {
-    expect(validateEnv({ PATH: '/usr/bin', PORT: '3001' })).toEqual({
+    expect(validateEnv({ JWT_SECRET: SECRET, PATH: '/usr/bin', PORT: '3001' })).toEqual({
       ...BASE_DEFAULTS,
+      APP_ORIGINS: 'http://localhost:3001,http://127.0.0.1:3001',
       PORT: 3001,
     });
   });
@@ -47,6 +84,7 @@ describe('validateEnv', () => {
     expect(
       validateEnv({
         APP_ORIGINS: 'https://a.example, https://b.example',
+        JWT_SECRET: SECRET,
         STATIC_ROOT: '/srv/public',
         VALKEY_URL: 'redis://localhost:6380',
       }),
@@ -77,13 +115,14 @@ describe('validateEnv', () => {
     [{ RATE_LIMIT_FRAME_CAPACITY: '1.5' }, /RATE_LIMIT_FRAME_CAPACITY/u],
     [{ SOCKET_MAX_PER_USER: '0' }, /SOCKET_MAX_PER_USER/u],
   ])('fails fast on %o', (env, message) => {
-    expect(() => validateEnv(env)).toThrow(message);
+    expect(() => validateEnv({ JWT_SECRET: SECRET, ...env })).toThrow(message);
   });
 
   it('reads the per-account sign-in bucket and the scrypt cost when set', () => {
     expect(
       validateEnv({
         AUTH_PASSWORD_LOG_N: '16',
+        JWT_SECRET: SECRET,
         RATE_LIMIT_SIGNIN_CAPACITY: '3',
         RATE_LIMIT_SIGNIN_REFILL: '0.5',
       }),
@@ -98,6 +137,7 @@ describe('validateEnv', () => {
   it('reads the Socket.IO handshake, frame and connection limits when set', () => {
     expect(
       validateEnv({
+        JWT_SECRET: SECRET,
         RATE_LIMIT_FRAME_CAPACITY: '3',
         RATE_LIMIT_FRAME_REFILL: '0.001',
         RATE_LIMIT_IP_CAPACITY: '500',

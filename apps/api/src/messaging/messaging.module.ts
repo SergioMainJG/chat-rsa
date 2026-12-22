@@ -6,6 +6,7 @@ import { MessagingController } from './messaging.controller.js';
 import { MessagingGateway } from './messaging.gateway.js';
 import { DrizzleMessagingRepository, MESSAGING_REPOSITORY } from './messaging.repository.js';
 import { MessagingService } from './messaging.service.js';
+import { OutboxRetention } from './outbox-retention.service.js';
 
 @Module({
   controllers: [MessagingController],
@@ -14,6 +15,7 @@ import { MessagingService } from './messaging.service.js';
   providers: [
     MessagingGateway,
     MessagingService,
+    OutboxRetention,
     { provide: MESSAGING_REPOSITORY, useClass: DrizzleMessagingRepository },
   ],
 })

@@ -11,6 +11,9 @@ import { configureApp } from '../src/app.setup.js';
 import { applyDatabaseSchema } from '../src/database/apply-schema.js';
 import { sendPayload } from './support/socket-client.js';
 
+/** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
+const ORIGIN = 'http://localhost:3000';
+
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://chat:chat@localhost:5433/chat';
 const STRONG_PASSWORD = 'C0rrect-H0rse-Battery-Staple!99';
 
@@ -60,7 +63,11 @@ describe.skipIf(!reachable)('Message + outbox entry in one transaction (e2e, Pos
 
   async function postMessage(idempotencyKey: string): Promise<request.Response> {
     const { roomId: _room, ...body } = sendPayload(roomId, idempotencyKey, { keyEpoch });
-    return request(app.getHttpServer()).post(`/api/rooms/${roomId}/messages`).set('Cookie', aliceCookie).send(body);
+    return request(app.getHttpServer())
+      .post(`/api/rooms/${roomId}/messages`)
+      .set('Cookie', aliceCookie)
+      .set('Origin', ORIGIN)
+      .send(body);
   }
 
   beforeAll(async () => {
@@ -81,6 +88,7 @@ describe.skipIf(!reachable)('Message + outbox entry in one transaction (e2e, Pos
     const room = await request(app.getHttpServer())
       .post('/api/rooms')
       .set('Cookie', aliceCookie)
+      .set('Origin', ORIGIN)
       .send({ memberIds: [bob.id], name: 'outbox' })
       .expect(201);
     roomId = String(room.body.id);

@@ -5,8 +5,8 @@ import { createRateLimiter, RATE_LIMITER } from './rate-limiter.js';
 
 /**
  * Exports `RATE_LIMITER`: token buckets in Valkey when the cache uses it (`VALKEY_URL`), in process
- * memory otherwise. Every adapter keys its buckets `rl:<key>`, so modules that build their own
- * limiter still share the Valkey buckets.
+ * memory otherwise, keyed `rl:<key>`. Every module that spends buckets (auth, messaging) imports
+ * this one module, so the process has one limiter.
  */
 @Module({
   exports: [RATE_LIMITER],

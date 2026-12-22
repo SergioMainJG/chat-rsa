@@ -1,0 +1,337 @@
+import type { PublicUser } from '@chat-rsa/contracts/auth';
+import type { INestApplication } from '@nestjs/common';
+import type { App } from 'supertest/types.js';
+
+import { Test, type TestingModule } from '@nestjs/testing';
+import { randomInt, randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { configureApp } from '../src/app.setup.js';
+import { SessionTokenService } from '../src/auth/session-token.service.js';
+import { SignInThrottle } from '../src/auth/sign-in-throttle.service.js';
+import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
+import { RateLimitModule } from '../src/common/rate-limit/rate-limit.module.js';
+import { RATE_LIMITER, RateLimiter } from '../src/common/rate-limit/rate-limiter.js';
+import { MessagingGateway } from '../src/messaging/messaging.gateway.js';
+import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
+import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
+import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+
+/** The default `APP_ORIGINS` for `PORT` 3000 (legacy `http://localhost:<PORT>,http://127.0.0.1:<PORT>`). */
+const ORIGIN = 'http://localhost:3000';
+const STRONG_PASSWORD = 'C0rrect-H0rse-Battery-Staple!99';
+const MAX_BODY = 64 * 1024;
+const LEGACY_CSP = [
+  "base-uri 'self'",
+  "connect-src 'self'",
+  "default-src 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data:",
+  "object-src 'none'",
+  "script-src 'self'",
+  "script-src-attr 'none'",
+  "style-src 'self' 'unsafe-inline'",
+].join(';');
+
+function setCookies(res: request.Response): string[] {
+  const raw: unknown = res.headers['set-cookie'];
+  return Array.isArray(raw) ? raw.map(String) : [];
+}
+
+describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
+  let app: INestApplication<App>;
+  let moduleRef: TestingModule;
+  const users = new InMemoryUsersRepository(randomInt(1_000_000, 1_000_000_000));
+  const messaging = new InMemoryMessagingRepository(users);
+
+  async function newUser(): Promise<{ token: string; user: PublicUser }> {
+    const user = await users.create({
+      name: `sec${randomUUID().replaceAll('-', '').slice(0, 20)}`,
+      passwordHash: 'unused',
+      termsVersion: 'test',
+    });
+    const { token } = await app.get(SessionTokenService).issueToken(user);
+    return { token, user };
+  }
+
+  function server(): App {
+    return app.getHttpServer();
+  }
+
+  beforeAll(async () => {
+    process.env.NODE_ENV = 'test';
+    process.env.AUTH_PASSWORD_LOG_N = '10';
+    process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
+    const { AppModule } = await import('../src/app.module.js');
+    moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(USERS_REPOSITORY)
+      .useValue(users)
+      .overrideProvider(MESSAGING_REPOSITORY)
+      .useValue(messaging)
+      .compile();
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    delete process.env.AUTH_PASSWORD_LOG_N;
+    delete process.env.TRUSTED_PROXY_IPS;
+  });
+
+  describe('B8: JSON-only bodies', () => {
+    it('answers 415 to a body route sent as text/plain, and stores nothing', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .set('Content-Type', 'text/plain')
+        .send(JSON.stringify({ memberIds: [peer.user.id], name: 'plain' }))
+        .expect(415);
+
+      expect(res.body).toMatchObject({
+        error: 'Unsupported Media Type',
+        message: 'Content-Type must be application/json',
+        path: '/api/rooms',
+        statusCode: 415,
+      });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('answers 415 to a body route sent with no body and no Content-Type', async () => {
+      const { token, user } = await newUser();
+      const res = await request(server()).post('/api/rooms').set('Authorization', `Bearer ${token}`).expect(415);
+
+      expect(res.body).toMatchObject({ message: 'Content-Type must be application/json', statusCode: 415 });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('answers 415 to a urlencoded sign-in and sets no cookie', async () => {
+      const res = await request(server())
+        .post('/api/auth/sign-in')
+        .type('form')
+        .send({ name: 'alice', password: STRONG_PASSWORD })
+        .expect(415);
+
+      expect(res.body).toMatchObject({ message: 'Content-Type must be application/json', statusCode: 415 });
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('answers 413 to a body over 64 KiB, and stores nothing', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const prefix = JSON.stringify({ memberIds: [peer.user.id], name: 'big', pad: '' });
+      const body = `${prefix.slice(0, -2)}${'a'.repeat(MAX_BODY + 1 - prefix.length)}"}`;
+      expect(Buffer.byteLength(body)).toBe(MAX_BODY + 1);
+
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/json')
+        .send(body)
+        .expect(413);
+
+      expect(res.body).toMatchObject({
+        error: 'Payload Too Large',
+        message: `Request body must be at most ${String(MAX_BODY)} bytes`,
+        statusCode: 413,
+      });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('reads a body of exactly 64 KiB (and then validates it)', async () => {
+      const { token } = await newUser();
+      const prefix = JSON.stringify({ name: 'x', pad: '' });
+      const body = `${prefix.slice(0, -2)}${'a'.repeat(MAX_BODY - prefix.length)}"}`;
+      expect(Buffer.byteLength(body)).toBe(MAX_BODY);
+
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/json')
+        .send(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).not.toMatch(/bytes|JSON/u);
+    });
+
+    it.each([
+      ['{"name":', 'Request body must be valid JSON'],
+      ['[1,2]', 'Request body must be a JSON object'],
+      ['"room"', 'Request body must be a JSON object'],
+      ['null', 'Request body must be a JSON object'],
+    ])('answers 400 to the body %s', async (body, message) => {
+      const { token, user } = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/json; charset=utf-8')
+        .send(body)
+        .expect(400);
+
+      expect(res.body).toMatchObject({ error: 'Bad Request', message, statusCode: 400 });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('still accepts bodiless unsafe routes: leave a room (DELETE) and sign out', async () => {
+      const { token, user } = await newUser();
+      const second = await newUser();
+      const third = await newUser();
+      const room = await messaging.createRoom(user.id, 'trio', [user.id, second.user.id, third.user.id]);
+
+      const left = await request(server())
+        .delete(`/api/rooms/${room.id}/members/me`)
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .expect(200);
+      expect(left.body.memberIds).toEqual([second.user.id, third.user.id]);
+
+      await request(server())
+        .post('/api/auth/sign-out')
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .expect(204);
+    });
+  });
+
+  describe('B8: CSRF (legacy http.guard.ts checkOrigin)', () => {
+    it('refuses a cookie-authenticated unsafe request without Origin with 403, and stores nothing', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .send({ memberIds: [peer.user.id], name: 'csrf' })
+        .expect(403);
+
+      expect(res.body).toMatchObject({ error: 'Forbidden', message: 'Origin not allowed', statusCode: 403 });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('refuses an Origin outside APP_ORIGINS with 403, bearer or not', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Origin', 'https://evil.example')
+        .send({ memberIds: [peer.user.id], name: 'csrf' })
+        .expect(403);
+
+      expect(res.body).toMatchObject({ message: 'Origin not allowed', statusCode: 403 });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('refuses the Origin of the request Host when APP_ORIGINS does not list it', async () => {
+      const res = await request(server())
+        .post('/api/auth/sign-in')
+        .set('Host', 'chat.example')
+        .set('Origin', 'http://chat.example')
+        .send({ name: 'alice', password: STRONG_PASSWORD })
+        .expect(403);
+
+      expect(res.body).toMatchObject({ message: 'Origin not allowed', statusCode: 403 });
+    });
+
+    it('refuses a cross-site browser request (Sec-Fetch-Site) without an allowed Origin', async () => {
+      const res = await request(server())
+        .post('/api/auth/sign-in')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .send({ name: 'alice', password: STRONG_PASSWORD })
+        .expect(403);
+
+      expect(res.body).toMatchObject({ message: 'Origin not allowed', statusCode: 403 });
+    });
+
+    it('lets a bearer client without Origin through', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ memberIds: [peer.user.id], name: 'bearer' })
+        .expect(201);
+
+      expect(res.body.memberIds).toEqual([user.id, peer.user.id].toSorted((a, b) => a - b));
+    });
+
+    it('lets a cookie client with an allowed Origin through, and safe methods without one', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      await request(server())
+        .post('/api/rooms')
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .send({ memberIds: [peer.user.id], name: 'cookie' })
+        .expect(201);
+
+      const listed = await request(server()).get('/api/rooms').set('Cookie', `chat_rsa_session=${token}`).expect(200);
+      expect(listed.body.map((room: { name: string }) => room.name)).toEqual(['cookie']);
+      expect(await messaging.listRoomsForUser(user.id)).toHaveLength(1);
+    });
+  });
+
+  describe('B11: security headers', () => {
+    it('serves the legacy CSP (no font-src data:), HSTS without includeSubDomains', async () => {
+      const res = await request(server()).get('/api/health').expect(200);
+
+      expect(res.headers['content-security-policy']).toBe(LEGACY_CSP);
+      expect(res.headers['strict-transport-security']).toBe('max-age=31536000');
+    });
+  });
+
+  describe('advisories', () => {
+    it('sets both session cookies Secure outside production too (legacy)', async () => {
+      const res = await request(server())
+        .post('/api/auth/sign-up')
+        .set('CF-Connecting-IP', '198.51.100.7')
+        .send({ acceptedTerms: true, name: `cookie${String(randomInt(1e9))}`, password: STRONG_PASSWORD })
+        .expect(201);
+
+      const cookies = setCookies(res);
+      expect(cookies).toHaveLength(2);
+      for (const cookie of cookies) {
+        expect(cookie).toMatch(/; SameSite=Strict; Secure$/u);
+      }
+
+      const session = cookies.find((c) => c.startsWith('chat_rsa_session=')) ?? '';
+      const out = await request(server())
+        .post('/api/auth/sign-out')
+        .set('Cookie', session.split(';')[0] ?? '')
+        .set('Origin', ORIGIN)
+        .expect(204);
+      for (const cookie of setCookies(out)) {
+        expect(cookie).toMatch(/Max-Age=0; SameSite=Strict; Secure$/u);
+      }
+    });
+
+    it('AuthModule and MessagingModule share one RateLimitModule limiter', () => {
+      const signIn: unknown = Reflect.get(app.get(SignInThrottle), 'limiter');
+      const gateway: unknown = Reflect.get(app.get(MessagingGateway), 'limiter');
+      expect(signIn).toBeInstanceOf(RateLimiter);
+      expect(signIn).toBe(gateway);
+      expect(signIn).toBe(moduleRef.select(RateLimitModule).get(RATE_LIMITER));
+    });
+
+    // Runs last: it spends the peer's sign-up quota (5 per minute).
+    it('ignores X-Forwarded-For and invalid CF-Connecting-IP from a trusted proxy (throttler keys by peer)', async () => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        // eslint-disable-next-line no-await-in-loop -- the throttler counts them in order
+        const res = await request(server())
+          .post('/api/auth/sign-up')
+          .set('X-Forwarded-For', `203.0.113.${String(i + 1)}`)
+          .send({});
+        statuses.push(res.status);
+      }
+      expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
+
+      await request(server()).post('/api/auth/sign-up').set('CF-Connecting-IP', 'not-an-ip').send({}).expect(429);
+      // A valid one from the trusted proxy is still its own client.
+      await request(server()).post('/api/auth/sign-up').set('CF-Connecting-IP', '198.51.100.8').send({}).expect(400);
+    });
+  });
+});
