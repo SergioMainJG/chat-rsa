@@ -24,6 +24,12 @@ export const DEFAULT_BUILD_CHECK_INTERVAL_MS = 1000;
 
 const INDEX_FILE = 'index.html';
 
+/**
+ * The `renderPath` every `ServeStaticModule` mount registers (`AppModule`). Its render function
+ * sends the raw `index.html`, so the root mount's render path must be answered here as a page too.
+ */
+export const STATIC_RENDER_PATH = '/_static_assets_only_';
+
 export type SpaPagesOptions = {
   /** Defaults to `DEFAULT_BUILD_CHECK_INTERVAL_MS`. */
   readonly buildCheckIntervalMs?: number;
@@ -122,8 +128,10 @@ export function createSpaPagesHandler(
       next();
       return;
     }
-    const asksForIndex = target.file.toLowerCase() === INDEX_FILE;
-    if (target.root && !isIndexName(target.file)) {
+    const rendersIndex =
+      target.root && target.file.replace(/\/+$/u, '').toLowerCase() === STATIC_RENDER_PATH.slice(1);
+    const asksForIndex = rendersIndex || target.file.toLowerCase() === INDEX_FILE;
+    if (target.root && !rendersIndex && !isIndexName(target.file)) {
       next();
       return;
     }

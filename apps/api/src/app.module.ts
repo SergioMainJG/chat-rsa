@@ -38,6 +38,7 @@ import { schema } from './database/schema.js';
 import { HealthModule } from './health/health.module.js';
 import { LocaleRedirectModule } from './i18n/locale-redirect.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
+import { STATIC_RENDER_PATH } from './static/spa-pages.js';
 import { StaticPagesModule, staticRoot } from './static/static-pages.module.js';
 
 export const { ObserveInstrument, ObserveModule } = createObserveModule();
@@ -129,14 +130,14 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
         return [
           ...LOCALES.map((locale) => ({
             exclude: apiExclude,
-            renderPath: '/_static_assets_only_',
+            renderPath: STATIC_RENDER_PATH,
             rootPath: join(root, locale),
             serveRoot: `/${locale}`,
             serveStaticOptions: { index: false },
           })),
           {
             exclude: apiExclude,
-            renderPath: '/_static_assets_only_',
+            renderPath: STATIC_RENDER_PATH,
             rootPath: join(root, DEFAULT_LOCALE),
             serveStaticOptions: { index: false, maxAge: '1d' },
           },

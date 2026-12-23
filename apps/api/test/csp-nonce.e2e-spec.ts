@@ -248,6 +248,10 @@ describe('CSP style nonce per HTML response (e2e)', () => {
     '/es/./index.html',
     '/es/%69ndex.html',
     '/en/x/..%2findex.html',
+    // ServeStaticModule's render path on the root mount sends the raw index.html (verify of 4c71bb1, B2).
+    '/_static_assets_only_',
+    '/_static_assets_only_/',
+    '/_STATIC_ASSETS_ONLY_',
   ])("%s (sent as is) is the nonce'd page, never the raw index.html", async (path) => {
     const res = await rawGet(app, path);
     const nonce = expectNoncePage({ headers: res.headers, status: res.status, text: res.body });
