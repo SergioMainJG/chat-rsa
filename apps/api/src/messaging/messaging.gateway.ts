@@ -2,15 +2,10 @@ import type { RoomSummary } from '@chat-rsa/contracts/messaging';
 import type { ExtendedError, Server, Socket } from 'socket.io';
 
 import {
-  type AuthRefreshPayload,
   type ClientToServerEvents,
-  type MessageSendPayload,
-  type ReceiptPayload,
-  type RoomSubscribePayload,
   type ServerToClientEvents,
   SOCKET_IO_PATH,
   type SocketErrorCode,
-  type TypingPayload,
 } from '@chat-rsa/contracts/messaging-socket';
 import { Public } from '@nestjs/authentication';
 import {
@@ -71,6 +66,54 @@ const MAX_TOKEN_LENGTH = 4096;
 const REVOKED_SESSION_MEMORY_MS = (TOKEN_LIFETIME_SECONDS + 60) * 1000;
 /** Inbox off: a redelivered `message.new` is harmless, clients dedupe by sender and idempotency key. */
 const MESSAGE_NEW_CONSUMER = 'messaging-gateway.message-new';
+/** A malformed frame costs this many `frame:<userId>` tokens (legacy `BAD_FRAME_COST`, S9 R12). */
+const BAD_FRAME_COST = 10;
+
+type FieldCheck = (value: unknown) => boolean;
+type FrameEvent = keyof ClientToServerEvents;
+type FramePayload<E extends FrameEvent> = Parameters<ClientToServerEvents[E]>[0];
+
+const isString: FieldCheck = (value) => typeof value === 'string';
+const isNumber: FieldCheck = (value) => typeof value === 'number';
+
+/**
+ * The shape of each client event (legacy `FRAME_FIELDS`, plus field types): `required` fields must
+ * be present with that type, `optional` ones may be, any other field makes the frame malformed.
+ * Values (uuids, base64, ranges) are still checked by the service and answer `validation`.
+ * `auth.refresh` keeps its token optional: a missing or unusable one is `auth_failed`.
+ */
+const FRAME_SHAPES: Readonly<
+  Record<
+    FrameEvent,
+    {
+      readonly optional?: Readonly<Record<string, FieldCheck>>;
+      readonly required: Readonly<Record<string, FieldCheck>>;
+    }
+  >
+> = {
+  'auth.refresh': { optional: { token: () => true }, required: {} },
+  'message.send': {
+    required: {
+      authTag: isString,
+      chainIndex: isNumber,
+      ciphertext: isString,
+      idempotencyKey: isString,
+      iv: isString,
+      keyEpoch: isNumber,
+      roomId: isString,
+      signature: isString,
+    },
+  },
+  receipt: {
+    required: {
+      kind: (value) => value === 'delivered' || value === 'read',
+      messageId: isString,
+      roomId: isString,
+    },
+  },
+  'room.subscribe': { required: { roomId: isString } },
+  typing: { required: { active: (value) => typeof value === 'boolean', roomId: isString } },
+};
 
 type SocketSession = {
   expiresAt: number;
@@ -272,9 +315,13 @@ export class MessagingGateway
   @SubscribeMessage('message.send')
   async onMessageSend(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: MessageSendPayload | null | undefined,
+    @MessageBody() payload: unknown,
   ): Promise<void> {
-    const userId = await this.authorizeFrame(client, payload?.idempotencyKey ?? null);
+    if (!isWellFormed('message.send', payload)) {
+      await this.refuseMalformed(client);
+      return;
+    }
+    const userId = await this.authorizeFrame(client, payload.idempotencyKey);
     if (userId === null) {
       return;
     }
@@ -288,7 +335,7 @@ export class MessagingGateway
           message: result.message,
         });
       } catch (error: unknown) {
-        client.emit('error', mapSocketError(error, payload?.idempotencyKey ?? null));
+        client.emit('error', mapSocketError(error, payload.idempotencyKey));
       }
     })();
     this.trackInFlight(work);
@@ -298,10 +345,14 @@ export class MessagingGateway
   @SubscribeMessage('receipt')
   async onReceipt(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: null | ReceiptPayload | undefined,
+    @MessageBody() payload: unknown,
   ): Promise<void> {
-    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
-    if (userId === null || !payload) {
+    if (!isWellFormed('receipt', payload)) {
+      await this.refuseMalformed(client);
+      return;
+    }
+    const userId = await this.authorizeFrame(client, payload.roomId);
+    if (userId === null) {
       return;
     }
     try {
@@ -325,10 +376,14 @@ export class MessagingGateway
   @SubscribeMessage('room.subscribe')
   async onRoomSubscribe(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: null | RoomSubscribePayload | undefined,
+    @MessageBody() payload: unknown,
   ): Promise<void> {
-    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
-    if (userId === null || !payload) {
+    if (!isWellFormed('room.subscribe', payload)) {
+      await this.refuseMalformed(client);
+      return;
+    }
+    const userId = await this.authorizeFrame(client, payload.roomId);
+    if (userId === null) {
       return;
     }
     try {
@@ -370,8 +425,12 @@ export class MessagingGateway
   @SubscribeMessage('auth.refresh')
   async onAuthRefresh(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: AuthRefreshPayload | null | undefined,
+    @MessageBody() payload: unknown,
   ): Promise<void> {
+    if (!isWellFormed('auth.refresh', payload)) {
+      await this.refuseMalformed(client);
+      return;
+    }
     const userId = await this.authorizeFrame(client, null);
     if (userId === null) {
       return;
@@ -427,10 +486,14 @@ export class MessagingGateway
   @SubscribeMessage('typing')
   async onTyping(
     @ConnectedSocket() client: TypedSocket,
-    @MessageBody() payload: null | TypingPayload | undefined,
+    @MessageBody() payload: unknown,
   ): Promise<void> {
-    const userId = await this.authorizeFrame(client, payload?.roomId ?? null);
-    if (userId === null || typeof payload?.active !== 'boolean') {
+    if (!isWellFormed('typing', payload)) {
+      await this.refuseMalformed(client);
+      return;
+    }
+    const userId = await this.authorizeFrame(client, payload.roomId);
+    if (userId === null) {
       return;
     }
     try {
@@ -479,8 +542,31 @@ export class MessagingGateway
     return { user, verified };
   }
 
-  /** The frame's user, or `null` (after telling the client why, when it should know). */
-  private async authorizeFrame(client: TypedSocket, ref: null | string): Promise<null | number> {
+  /**
+   * A frame without its event's shape (S9 R12, legacy `BAD_FRAME_COST`) spends 10 tokens of the
+   * frame bucket and is answered with `bad_frame`; a bucket with fewer refuses it like any frame
+   * past it (R8).
+   */
+  private async refuseMalformed(client: TypedSocket): Promise<void> {
+    const userId = await this.authorizeFrame(client, null, BAD_FRAME_COST);
+    if (userId !== null) {
+      client.emit('error', {
+        code: 'bad_frame',
+        message: 'Expected a JSON object with a known type and fields',
+        ref: null,
+      });
+    }
+  }
+
+  /**
+   * Spends `cost` tokens of the user's frame bucket; the frame's user, or `null` (after telling the
+   * client why, when it should know).
+   */
+  private async authorizeFrame(
+    client: TypedSocket,
+    ref: null | string,
+    cost = 1,
+  ): Promise<null | number> {
     if (this.draining) {
       client.emit('error', { code: 'internal', message: 'Server shutting down', ref });
       return null;
@@ -501,7 +587,7 @@ export class MessagingGateway
     }
     let attempt;
     try {
-      attempt = await this.limiter.take(`frame:${String(session.userId)}`, this.framePolicy);
+      attempt = await this.limiter.take(`frame:${String(session.userId)}`, this.framePolicy, cost);
     } catch {
       client.emit('error', { code: 'internal', message: 'An unexpected error occurred', ref });
       return null;
@@ -797,6 +883,29 @@ function refreshTokenOf(payload: unknown): null | string {
   return typeof token === 'string' && token.length > 0 && token.length <= MAX_TOKEN_LENGTH
     ? token
     : null;
+}
+
+/** Whether `payload` is a plain object with `event`'s fields (`FRAME_SHAPES`) and no other. */
+function isWellFormed<E extends FrameEvent>(
+  event: E,
+  payload: unknown,
+): payload is FramePayload<E> & Record<string, unknown> {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    return false;
+  }
+  const { optional = {}, required } = FRAME_SHAPES[event];
+  const fields: Record<string, unknown> = { ...payload };
+  for (const [field, check] of Object.entries(required)) {
+    if (!Object.hasOwn(fields, field) || !check(fields[field])) {
+      return false;
+    }
+  }
+  return Object.entries(fields).every(([field, value]) => {
+    if (Object.hasOwn(required, field)) {
+      return true;
+    }
+    return Object.hasOwn(optional, field) && optional[field](value);
+  });
 }
 
 /** A `connect_error` for a refused handshake; `data` has the shape of an `error` frame. */
