@@ -677,7 +677,9 @@ function senderKeys(sender: User, recipient: User, roomId: string, keyEpoch: num
 /**
  * Opens a Socket.IO connection to the default namespace with `{ token }` as its auth (S7): waits
  * for the Engine.IO open packet, sends the namespace connect, answers every ping with a pong and
- * resolves once the server accepts the connect; null when it refuses it or the socket fails.
+ * resolves once the server accepts the connect; null when it refuses it or the socket fails. A
+ * refused connect (`44`) leaves the Engine.IO transport open on a real Socket.IO server, so it is
+ * closed here: an open WebSocket would keep the VU's iteration alive.
  */
 async function connect(token: string): Promise<Client | null> {
   return new Promise((resolve) => {
@@ -691,6 +693,10 @@ async function connect(token: string): Promise<Client | null> {
         connected = true;
         resolve(client);
       }
+    };
+    const refuse = (): void => {
+      settle(null);
+      ws.close();
     };
     const client: Client = {
       close: () => {
@@ -744,7 +750,7 @@ async function connect(token: string): Promise<Client | null> {
       } else if (data.startsWith(SIO_CONNECT)) {
         settle(client);
       } else if (data.startsWith(SIO_CONNECT_ERROR)) {
-        settle(null);
+        refuse();
       } else if (data === SIO_DISCONNECT || data === EIO_CLOSE) {
         gone = true;
       }
@@ -754,7 +760,7 @@ async function connect(token: string): Promise<Client | null> {
       settle(null);
     });
     ws.addEventListener('error', () => {
-      settle(null);
+      refuse();
     });
   });
 }
