@@ -62,7 +62,8 @@ describe('BoundedPasswordHasher', () => {
     expect(await hasher.verify('wrong', legacy)).toBe(false);
     expect(await hasher.verify(PASSWORD, tooMuchMemory)).toBe(false);
     expect(await hasher.verify(PASSWORD, legacy.replace('$argon2id$', '$argon2i$'))).toBe(false);
-  });
+    // Two argon2 derivations up to 128 MiB: under a parallel suite they outlast the 5 s default.
+  }, 20_000);
 
   it('answers false for an unknown user', async () => {
     const hasher = new BoundedPasswordHasher(new PasswordDerivationLimiter(), { logN: 10 });

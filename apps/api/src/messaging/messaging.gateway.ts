@@ -14,6 +14,7 @@ import {
   ConflictException,
   ForbiddenException,
   Inject,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -69,9 +70,14 @@ const MESSAGE_NEW_CONSUMER = 'messaging-gateway.message-new';
 /** A malformed frame costs this many `frame:<userId>` tokens (legacy `BAD_FRAME_COST`, S9 R12). */
 const BAD_FRAME_COST = 10;
 
+/** A dependency whose failure refuses a handshake or frame (fail closed) and is logged (S9 R21). */
+type Dependency = 'database' | 'limiter' | 'revocation store';
+
 type FieldCheck = (value: unknown) => boolean;
 type FrameEvent = keyof ClientToServerEvents;
 type FramePayload<E extends FrameEvent> = Parameters<ClientToServerEvents[E]>[0];
+/** The event a refusal is logged under: the handshake, or the client event of the frame. */
+type RefusedEvent = 'connection' | keyof ClientToServerEvents;
 
 const isString: FieldCheck = (value) => typeof value === 'string';
 const isNumber: FieldCheck = (value) => typeof value === 'number';
@@ -125,6 +131,18 @@ type SocketSession = {
 type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
+/** A failure of `dependency`; carries the user it was for when the session is not registered yet. */
+class DependencyFailureError extends Error {
+  constructor(
+    readonly dependency: Dependency,
+    cause: unknown,
+    readonly userId: null | number = null,
+  ) {
+    super(errorMessage(cause), { cause });
+    this.name = 'DependencyFailureError';
+  }
+}
+
 /**
  * Socket.IO `/socket.io` gateway. Limits (B4, legacy parity): every handshake spends the client
  * IP's bucket `ip:<ip>` before anything else, and once authenticated the user's bucket `user:<id>`;
@@ -148,6 +166,7 @@ export class MessagingGateway
   private readonly framePolicy: BucketPolicy;
   private readonly inFlightFrames = new Set<Promise<unknown>>();
   private readonly ipPolicy: BucketPolicy;
+  private readonly logger = new Logger(MessagingGateway.name);
   private readonly maxSocketsPerUser: number;
   /**
    * Signed-out session ids and when they may be forgotten (epoch ms), like the legacy
@@ -231,9 +250,14 @@ export class MessagingGateway
     }
     try {
       await this.welcome(client);
-    } catch {
+    } catch (error: unknown) {
       // A limiter, revocation store or database failure: never leave the socket connected without a
       // session (it could not send, but would stay open and count against nothing).
+      const userId =
+        (error instanceof DependencyFailureError ? error.userId : null) ??
+        this.sessionBySocket.get(client.id)?.userId ??
+        null;
+      this.logRefusal('connection', userId, error);
       this.unregister(client.id);
       if (client.connected) {
         refuse(client, 'internal', 'An unexpected error occurred');
@@ -318,10 +342,10 @@ export class MessagingGateway
     @MessageBody() payload: unknown,
   ): Promise<void> {
     if (!isWellFormed('message.send', payload)) {
-      await this.refuseMalformed(client);
+      await this.refuseMalformed(client, 'message.send');
       return;
     }
-    const userId = await this.authorizeFrame(client, payload.idempotencyKey);
+    const userId = await this.authorizeFrame(client, 'message.send', payload.idempotencyKey);
     if (userId === null) {
       return;
     }
@@ -335,7 +359,7 @@ export class MessagingGateway
           message: result.message,
         });
       } catch (error: unknown) {
-        client.emit('error', mapSocketError(error, payload.idempotencyKey));
+        this.refuseFrame(client, 'message.send', userId, error, payload.idempotencyKey);
       }
     })();
     this.trackInFlight(work);
@@ -348,10 +372,10 @@ export class MessagingGateway
     @MessageBody() payload: unknown,
   ): Promise<void> {
     if (!isWellFormed('receipt', payload)) {
-      await this.refuseMalformed(client);
+      await this.refuseMalformed(client, 'receipt');
       return;
     }
-    const userId = await this.authorizeFrame(client, payload.roomId);
+    const userId = await this.authorizeFrame(client, 'receipt', payload.roomId);
     if (userId === null) {
       return;
     }
@@ -369,7 +393,7 @@ export class MessagingGateway
         userId,
       });
     } catch (error: unknown) {
-      client.emit('error', mapSocketError(error, payload.roomId));
+      this.refuseFrame(client, 'receipt', userId, error, payload.roomId);
     }
   }
 
@@ -379,10 +403,10 @@ export class MessagingGateway
     @MessageBody() payload: unknown,
   ): Promise<void> {
     if (!isWellFormed('room.subscribe', payload)) {
-      await this.refuseMalformed(client);
+      await this.refuseMalformed(client, 'room.subscribe');
       return;
     }
-    const userId = await this.authorizeFrame(client, payload.roomId);
+    const userId = await this.authorizeFrame(client, 'room.subscribe', payload.roomId);
     if (userId === null) {
       return;
     }
@@ -404,7 +428,7 @@ export class MessagingGateway
         roomId: room.id,
       });
     } catch (error: unknown) {
-      client.emit('error', mapSocketError(error, payload.roomId));
+      this.refuseFrame(client, 'room.subscribe', userId, error, payload.roomId);
     }
   }
 
@@ -428,10 +452,10 @@ export class MessagingGateway
     @MessageBody() payload: unknown,
   ): Promise<void> {
     if (!isWellFormed('auth.refresh', payload)) {
-      await this.refuseMalformed(client);
+      await this.refuseMalformed(client, 'auth.refresh');
       return;
     }
-    const userId = await this.authorizeFrame(client, null);
+    const userId = await this.authorizeFrame(client, 'auth.refresh', null);
     if (userId === null) {
       return;
     }
@@ -489,10 +513,10 @@ export class MessagingGateway
     @MessageBody() payload: unknown,
   ): Promise<void> {
     if (!isWellFormed('typing', payload)) {
-      await this.refuseMalformed(client);
+      await this.refuseMalformed(client, 'typing');
       return;
     }
-    const userId = await this.authorizeFrame(client, payload.roomId);
+    const userId = await this.authorizeFrame(client, 'typing', payload.roomId);
     if (userId === null) {
       return;
     }
@@ -504,7 +528,7 @@ export class MessagingGateway
         userId,
       });
     } catch (error: unknown) {
-      client.emit('error', mapSocketError(error, payload.roomId));
+      this.refuseFrame(client, 'typing', userId, error, payload.roomId);
     }
   }
 
@@ -515,7 +539,9 @@ export class MessagingGateway
       socket.handshake.headers['cf-connecting-ip'],
       this.trustedProxies,
     );
-    const attempt = await this.limiter.take(`ip:${ip}`, this.ipPolicy);
+    const attempt = await dependOn('limiter', async () =>
+      this.limiter.take(`ip:${ip}`, this.ipPolicy),
+    );
     return attempt.allowed ? null : handshakeError('rate_limited', 'Too many requests');
   }
 
@@ -524,17 +550,24 @@ export class MessagingGateway
     client: TypedSocket,
   ): Promise<null | { readonly user: UserRow; readonly verified: VerifiedSessionToken }> {
     const authToken = extractHandshakeToken(client);
-    const verified = authToken ? await this.tokens.verifyToken(authToken) : null;
+    const verified = authToken
+      ? await dependOn('revocation store', async () => this.tokens.verifyToken(authToken))
+      : null;
     if (!verified || this.isRevokedLocally(verified.sessionId)) {
       refuse(client, 'auth_failed', 'Unauthorized');
       return null;
     }
-    const attempt = await this.limiter.take(`user:${String(verified.userId)}`, this.userPolicy);
+    const { userId } = verified;
+    const attempt = await dependOn(
+      'limiter',
+      async () => this.limiter.take(`user:${String(userId)}`, this.userPolicy),
+      userId,
+    );
     if (!attempt.allowed) {
       refuse(client, 'rate_limited', 'Too many requests');
       return null;
     }
-    const user = await this.users.findById(verified.userId);
+    const user = await dependOn('database', async () => this.users.findById(userId), userId);
     if (!user) {
       refuse(client, 'auth_failed', 'Unauthorized');
       return null;
@@ -547,8 +580,8 @@ export class MessagingGateway
    * frame bucket and is answered with `bad_frame`; a bucket with fewer refuses it like any frame
    * past it (R8).
    */
-  private async refuseMalformed(client: TypedSocket): Promise<void> {
-    const userId = await this.authorizeFrame(client, null, BAD_FRAME_COST);
+  private async refuseMalformed(client: TypedSocket, event: FrameEvent): Promise<void> {
+    const userId = await this.authorizeFrame(client, event, null, BAD_FRAME_COST);
     if (userId !== null) {
       client.emit('error', {
         code: 'bad_frame',
@@ -564,6 +597,7 @@ export class MessagingGateway
    */
   private async authorizeFrame(
     client: TypedSocket,
+    event: FrameEvent,
     ref: null | string,
     cost = 1,
   ): Promise<null | number> {
@@ -588,7 +622,8 @@ export class MessagingGateway
     let attempt;
     try {
       attempt = await this.limiter.take(`frame:${String(session.userId)}`, this.framePolicy, cost);
-    } catch {
+    } catch (error: unknown) {
+      this.logRefusal(event, session.userId, new DependencyFailureError('limiter', error));
       client.emit('error', { code: 'internal', message: 'An unexpected error occurred', ref });
       return null;
     }
@@ -675,7 +710,10 @@ export class MessagingGateway
    * another through the revocation store) is caught here. `true` while the socket may stay.
    */
   private async confirmNotRevoked(client: TypedSocket, sessionId: string): Promise<boolean> {
-    if (this.isRevokedLocally(sessionId) || (await this.tokens.isRevoked(sessionId))) {
+    if (
+      this.isRevokedLocally(sessionId) ||
+      (await dependOn('revocation store', async () => this.tokens.isRevoked(sessionId)))
+    ) {
       if (this.unregister(client.id)) {
         refuse(client, 'auth_failed', 'Session revoked');
       }
@@ -697,7 +735,7 @@ export class MessagingGateway
     userId: number,
     departed: ReadonlySet<string>,
   ): Promise<null | RoomSummary[]> {
-    const listed = await this.messaging.listRoomsForUser(userId);
+    const listed = await dependOn('database', async () => this.messaging.listRoomsForUser(userId));
     if (!this.sessionBySocket.has(client.id)) {
       return null;
     }
@@ -707,7 +745,7 @@ export class MessagingGateway
         .map(async (room) => client.join(roomChannel(room.id))),
     );
 
-    const rooms = await this.messaging.listRoomsForUser(userId);
+    const rooms = await dependOn('database', async () => this.messaging.listRoomsForUser(userId));
     if (!this.sessionBySocket.has(client.id)) {
       return null;
     }
@@ -732,7 +770,8 @@ export class MessagingGateway
     let refusal: ExtendedError | null;
     try {
       refusal = await this.admitHandshake(socket);
-    } catch {
+    } catch (error: unknown) {
+      this.logRefusal('connection', null, error);
       refusal = handshakeError('internal', 'An unexpected error occurred');
     }
     if (refusal) {
@@ -764,8 +803,39 @@ export class MessagingGateway
     return true;
   }
 
+  /**
+   * Logs a fail-closed refusal (S9 R21): the event, the failing dependency and its error message,
+   * with the numeric user id when known; never tokens, cookies, names or message contents.
+   */
+  private logRefusal(event: RefusedEvent, userId: null | number, error: unknown): void {
+    const user = userId === null ? '' : ` (user ${String(userId)})`;
+    const cause =
+      error instanceof DependencyFailureError
+        ? `${error.dependency} failed: ${error.message}`
+        : `unexpected error: ${errorMessage(error)}`;
+    this.logger.error(`${event} refused${user}: ${cause}`);
+  }
+
   private onlineMembers(memberIds: readonly number[]): number[] {
     return memberIds.filter((id) => (this.socketsByUser.get(id)?.size ?? 0) > 0);
+  }
+
+  /**
+   * Answers a frame the service refused. Policy refusals (`forbidden`, `validation`, ...) are not
+   * logged; `internal` means the database (through the service) failed, and is (S9 R21).
+   */
+  private refuseFrame(
+    client: TypedSocket,
+    event: FrameEvent,
+    userId: number,
+    error: unknown,
+    ref: null | string,
+  ): void {
+    const frame = mapSocketError(error, ref);
+    if (frame.code === 'internal') {
+      this.logRefusal(event, userId, new DependencyFailureError('database', error));
+    }
+    client.emit('error', frame);
   }
 
   private rememberRevoked(sessionId: string): void {
@@ -845,6 +915,23 @@ export class MessagingGateway
     }
     return session;
   }
+}
+
+/** Runs `call`, turning its failure into a `DependencyFailureError` of `dependency`. */
+async function dependOn<T>(
+  dependency: Dependency,
+  call: () => Promise<T>,
+  userId: null | number = null,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error: unknown) {
+    throw new DependencyFailureError(dependency, error, userId);
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function extractHandshakeToken(client: TypedSocket): string | undefined {
