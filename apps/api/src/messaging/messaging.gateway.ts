@@ -67,7 +67,10 @@ const MAX_TOKEN_LENGTH = 4096;
 const REVOKED_SESSION_MEMORY_MS = (TOKEN_LIFETIME_SECONDS + 60) * 1000;
 /** Inbox off: a redelivered `message.new` is harmless, clients dedupe by sender and idempotency key. */
 const MESSAGE_NEW_CONSUMER = 'messaging-gateway.message-new';
-/** A malformed frame costs this many `frame:<userId>` tokens (legacy `BAD_FRAME_COST`, S9 R12). */
+/**
+ * A malformed frame or an unknown event costs this many `frame:<userId>` tokens (legacy
+ * `BAD_FRAME_COST`, S9 R12/R28).
+ */
 const BAD_FRAME_COST = 10;
 
 /** A dependency whose failure refuses a handshake or frame (fail closed) and is logged (S9 R21). */
@@ -76,8 +79,13 @@ type Dependency = 'database' | 'limiter' | 'revocation store';
 type FieldCheck = (value: unknown) => boolean;
 type FrameEvent = keyof ClientToServerEvents;
 type FramePayload<E extends FrameEvent> = Parameters<ClientToServerEvents[E]>[0];
-/** The event a refusal is logged under: the handshake, or the client event of the frame. */
-type RefusedEvent = 'connection' | keyof ClientToServerEvents;
+/**
+ * The frame a refusal is logged under: a client event, or `unknown event` for one the gateway has
+ * no handler for (its client-chosen name is never logged).
+ */
+type FrameLabel = 'unknown event' | FrameEvent;
+/** The event a refusal is logged under: the handshake, or the frame. */
+type RefusedEvent = 'connection' | FrameLabel;
 
 const isString: FieldCheck = (value) => typeof value === 'string';
 const isNumber: FieldCheck = (value) => typeof value === 'number';
@@ -121,6 +129,9 @@ const FRAME_SHAPES: Readonly<
   'room.subscribe': { required: { roomId: isString } },
   typing: { required: { active: (value) => typeof value === 'boolean', roomId: isString } },
 };
+
+/** The client events the gateway handles; any other is refused as an unknown event (S9 R28). */
+const KNOWN_EVENTS: ReadonlySet<string> = new Set(Object.keys(FRAME_SHAPES));
 
 type SocketSession = {
   expiresAt: number;
@@ -249,6 +260,13 @@ export class MessagingGateway
       client.disconnect(true);
       return;
     }
+    // Registered before the handshake awaits anything, so no unknown event slips through; until the
+    // session is registered, `authorizeFrame` ignores it like any other frame.
+    client.onAny((event: unknown) => {
+      if (typeof event !== 'string' || !KNOWN_EVENTS.has(event)) {
+        void this.refuseMalformed(client, 'unknown event');
+      }
+    });
     try {
       await this.welcome(client);
     } catch (error: unknown) {
@@ -590,11 +608,11 @@ export class MessagingGateway
   }
 
   /**
-   * A frame without its event's shape (S9 R12, legacy `BAD_FRAME_COST`) spends 10 tokens of the
-   * frame bucket and is answered with `bad_frame`; a bucket with fewer refuses it like any frame
-   * past it (R8).
+   * A frame without its event's shape (S9 R12, legacy `BAD_FRAME_COST`) or of an event the gateway
+   * has no handler for (R28, legacy unknown `type`) spends 10 tokens of the frame bucket and is
+   * answered with `bad_frame`; a bucket with fewer refuses it like any frame past it (R8).
    */
-  private async refuseMalformed(client: TypedSocket, event: FrameEvent): Promise<void> {
+  private async refuseMalformed(client: TypedSocket, event: FrameLabel): Promise<void> {
     const userId = await this.authorizeFrame(client, event, null, BAD_FRAME_COST);
     if (userId !== null) {
       client.emit('error', {
@@ -611,7 +629,7 @@ export class MessagingGateway
    */
   private async authorizeFrame(
     client: TypedSocket,
-    event: FrameEvent,
+    event: FrameLabel,
     ref: null | string,
     cost = 1,
   ): Promise<null | number> {
