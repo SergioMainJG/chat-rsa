@@ -107,7 +107,17 @@ export class AuthService {
 
     const found = await this.users.findByName(name);
     // Unknown names are checked against a dummy hash, so the timing does not reveal them.
-    const valid = await this.hasher.verify(password, found?.password);
+    let valid: boolean;
+    try {
+      valid = await this.hasher.verify(password, found?.password);
+    } catch (error: unknown) {
+      // Hashing at capacity (429 `Too many requests`): the password was never checked, so the
+      // attempt is given back (R13). Every other outcome keeps it spent.
+      if (error instanceof TooManyRequestsException) {
+        await this.signInThrottle.giveBack(name);
+      }
+      throw error;
+    }
 
     // Same answer for an unknown name and a wrong password, so names cannot be enumerated.
     if (!found || !valid) {
