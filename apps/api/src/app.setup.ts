@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 
 import { ConfigService } from '@nestjs/config';
 
+import { setupPrivateApiDocs } from './common/docs/api-docs.setup.js';
 import { createRequestGuard } from './common/http/request-guard.middleware.js';
 import { requestContextMiddleware } from './common/request-context/request-context.js';
 import { type Env, parseTrustedOrigins } from './config/env.config.js';
@@ -55,6 +56,9 @@ export function configureApp<T extends INestApplication>(app: T): T {
   app.use(createRequestGuard(trustedOrigins));
 
   app.setGlobalPrefix(API_PREFIX, { exclude: UNPREFIXED_PAGE_ROUTES });
+  if (!isProduction) {
+    setupPrivateApiDocs(app);
+  }
   app.enableShutdownHooks();
   return app;
 }
