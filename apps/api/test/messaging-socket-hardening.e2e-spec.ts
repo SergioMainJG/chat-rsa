@@ -83,8 +83,9 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.AUTH_PASSWORD_LOG_N = '10';
-    // A frame bucket of 3 that practically never refills, so only the bucket's key decides (B4).
-    process.env.RATE_LIMIT_FRAME_CAPACITY = '3';
+    // A frame bucket of 10 that practically never refills, so only the bucket's key decides (B4) and a
+    // malformed frame (R12, 10 tokens) empties it exactly.
+    process.env.RATE_LIMIT_FRAME_CAPACITY = '10';
     process.env.RATE_LIMIT_FRAME_REFILL = '0.001';
     const { AppModule } = await import('../src/app.module.js');
 
@@ -177,8 +178,8 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
     const limited = nextError(socket, 'rate_limited');
     const disconnected = nextEvent<string>(socket, 'disconnect');
 
-    // The bucket holds 3; the 4th frame finds it empty.
-    for (let i = 0; i < 4; i += 1) {
+    // The bucket holds 10; the 11th frame finds it empty.
+    for (let i = 0; i < 11; i += 1) {
       socket.emit('typing', { active: true, roomId: room.id });
     }
 
@@ -186,6 +187,117 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
     // would stop for good on `auth_failed`.
     expect(await limited).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: room.id });
     expect(await disconnected).toBe('io server disconnect');
+  });
+
+  it('R12: a well-formed frame costs one token, so ten pass before the bucket is empty', async () => {
+    const { token, user } = await newUser();
+    const peer = await newUser();
+    const room = await messaging.createRoom(user.id, 'single', [user.id, peer.user.id]);
+    const socket = await connectReady(token);
+    const errors = countEvents(socket, 'error');
+    let snapshots = 0;
+    const tenSnapshots = new Promise<void>((resolve) => {
+      socket.on('presence.snapshot', () => {
+        snapshots += 1;
+        if (snapshots === 10) {
+          resolve();
+        }
+      });
+    });
+
+    for (let i = 0; i < 10; i += 1) {
+      socket.emit('room.subscribe', { roomId: room.id });
+    }
+    await tenSnapshots;
+    expect(errors()).toBe(0);
+
+    const limited = nextError(socket, 'rate_limited');
+    socket.emit('room.subscribe', { roomId: room.id });
+    expect(await limited).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: room.id });
+  });
+
+  it('R12: a well-formed frame with an invalid value still answers validation, not bad_frame', async () => {
+    const { token } = await newUser();
+    const socket = await connectReady(token);
+    const invalid = nextError(socket, 'validation');
+    const badFrames = countEvents(socket, 'error');
+
+    socket.emit('room.subscribe', { roomId: 'not-a-uuid' });
+
+    expect(await invalid).toEqual({ code: 'validation', message: 'Invalid roomId', ref: 'not-a-uuid' });
+    await quietFor(100);
+    expect(badFrames()).toBe(1);
+  });
+
+  it.each([
+    ['message.send', 'not an object'],
+    ['message.send', { idempotencyKey: 'k', roomId: 'r' }],
+    ['typing', { active: 'yes', roomId: 'r' }],
+    ['receipt', { kind: 'seen', messageId: 'm', roomId: 'r' }],
+    ['room.subscribe', ['r']],
+    ['room.subscribe', { extra: true, roomId: 'r' }],
+    ['auth.refresh', { token: 't', type: 'auth.refresh' }],
+    ['auth.refresh', null],
+  ] as const)('R12: a malformed %s frame (%j) answers bad_frame and stores nothing', async (event, payload) => {
+    const { token, user } = await newUser();
+    const peer = await newUser();
+    const room = await messaging.createRoom(user.id, 'malformed', [user.id, peer.user.id]);
+    const socket = await connectReady(token);
+    const acks = countEvents(socket, 'message.ack');
+    const refreshed = countEvents(socket, 'auth.refreshed');
+    const bad = nextError(socket, 'bad_frame');
+
+    socket.emit(event, payload);
+
+    expect(await bad).toEqual({
+      code: 'bad_frame',
+      message: 'Expected a JSON object with a known type and fields',
+      ref: null,
+    });
+    await quietFor(100);
+    expect(socket.connected).toBe(true);
+    expect(acks()).toBe(0);
+    expect(refreshed()).toBe(0);
+    expect(messaging.messagesOf(room.id)).toEqual([]);
+  });
+
+  it('R12: a malformed frame costs 10 tokens, so the next well-formed frame is refused like R8', async () => {
+    const { token, user } = await newUser();
+    const peer = await newUser();
+    const room = await messaging.createRoom(user.id, 'costly', [user.id, peer.user.id]);
+    const socket = await connectReady(token);
+    const bad = nextError(socket, 'bad_frame');
+
+    // The bucket holds 10: the malformed frame is answered (it costs no more than 10) ...
+    socket.emit('typing', { active: 'yes', roomId: room.id });
+    expect(await bad).toMatchObject({ code: 'bad_frame' });
+
+    // ... and leaves nothing (it costs no less than 10).
+    const limited = nextError(socket, 'rate_limited');
+    const disconnected = nextEvent<string>(socket, 'disconnect');
+    socket.emit('typing', { active: true, roomId: room.id });
+    expect(await limited).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: room.id });
+    expect(await disconnected).toBe('io server disconnect');
+  });
+
+  it('R12: a malformed frame that finds fewer than 10 tokens is refused like R8', async () => {
+    const { token, user } = await newUser();
+    const peer = await newUser();
+    const room = await messaging.createRoom(user.id, 'short', [user.id, peer.user.id]);
+    const socket = await connectReady(token);
+    const snapshot = nextEvent(socket, 'presence.snapshot');
+    socket.emit('room.subscribe', { roomId: room.id });
+    await snapshot;
+    const badFrames = countEvents(socket, 'error');
+    const limited = nextError(socket, 'rate_limited');
+    const disconnected = nextEvent<string>(socket, 'disconnect');
+
+    // 9 tokens left: too few for a malformed frame.
+    socket.emit('typing', { active: 'yes', roomId: room.id });
+
+    expect(await limited).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: null });
+    expect(await disconnected).toBe('io server disconnect');
+    expect(badFrames()).toBe(1);
   });
 
   it('B4: a frame over 128 KiB closes the connection and stores nothing', async () => {
