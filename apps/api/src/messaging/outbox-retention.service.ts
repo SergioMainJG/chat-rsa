@@ -16,7 +16,9 @@ export const RETENTION_INTERVAL_MS = 3_600_000;
 /**
  * `@nestjs/outbox` keeps dead letters and inbox records until the application deletes them, so
  * their tables would grow without limit. This purges them on a timer (no `@nestjs/schedule`), as
- * the package's README suggests; a failure is logged and retried at the next run.
+ * the package's README suggests; a failure is logged and retried at the next run. The first run
+ * starts at bootstrap without being awaited, so an instance restarted more often than the interval
+ * still purges, and startup never waits for (or fails on) it.
  */
 @Injectable()
 export class OutboxRetention implements OnApplicationBootstrap, OnModuleDestroy {
@@ -29,6 +31,7 @@ export class OutboxRetention implements OnApplicationBootstrap, OnModuleDestroy 
   ) {}
 
   onApplicationBootstrap(): void {
+    void this.prune();
     this.timer = setInterval(() => {
       void this.prune();
     }, RETENTION_INTERVAL_MS);

@@ -34,21 +34,47 @@ describe('OutboxRetention (S9 advisory: dead letters purged)', () => {
     expect(RETENTION_INTERVAL_MS).toBe(3_600_000);
   });
 
-  it('purges once per interval after bootstrap, and stops on shutdown', async () => {
+  it('purges once at bootstrap, then once per interval, and stops on shutdown', async () => {
     const retention = new OutboxRetention(deadLetters, inbox);
+    // Startup does not wait for the first run: nothing has run until the microtasks drain.
     retention.onApplicationBootstrap();
-    expect(purge).not.toHaveBeenCalled();
+    expect(prune).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenLastCalledWith({
+      failedBefore: new Date(Date.parse('2026-12-21T12:00:00Z') - DEAD_LETTER_RETENTION_MS),
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(prune).toHaveBeenLastCalledWith('30d');
 
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS);
-    expect(purge).toHaveBeenCalledTimes(1);
-    expect(purge).toHaveBeenCalledWith({
+    expect(purge).toHaveBeenCalledTimes(2);
+    expect(purge).toHaveBeenLastCalledWith({
       failedBefore: new Date(Date.parse('2026-12-21T13:00:00Z') - DEAD_LETTER_RETENTION_MS),
     });
-    expect(prune).toHaveBeenCalledWith('30d');
+    expect(prune).toHaveBeenCalledTimes(2);
 
     retention.onModuleDestroy();
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS * 3);
-    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not delay startup when the first run fails, and logs it', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(vi.fn());
+    purge.mockRejectedValueOnce(new Error('database unavailable'));
+    const retention = new OutboxRetention(deadLetters, inbox);
+    expect(() => {
+      retention.onApplicationBootstrap();
+    }).not.toThrow();
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warn).toHaveBeenCalledWith('Outbox retention failed: database unavailable');
+    expect(prune).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS);
+    expect(purge).toHaveBeenCalledTimes(2);
+    expect(prune).toHaveBeenCalledTimes(1);
+    retention.onModuleDestroy();
   });
 
   it('logs a failed purge as a warning and keeps the schedule', async () => {
@@ -57,11 +83,12 @@ describe('OutboxRetention (S9 advisory: dead letters purged)', () => {
     const retention = new OutboxRetention(deadLetters, inbox);
     retention.onApplicationBootstrap();
 
-    await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(0);
     expect(warn).toHaveBeenCalledWith('Outbox retention failed: database unavailable');
 
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS);
     expect(purge).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
     retention.onModuleDestroy();
   });
 });

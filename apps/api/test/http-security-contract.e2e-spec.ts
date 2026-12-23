@@ -252,6 +252,112 @@ describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
     });
   });
 
+  describe('B8: an empty application/json body is no body (review R3 on 0fc3a9b)', () => {
+    it('refreshes with Content-Type application/json and Content-Length 0 like the bodiless request', async () => {
+      const first = await newUser();
+      const second = await newUser();
+      const bare = await request(server())
+        .post('/api/auth/refresh')
+        .set('Cookie', `chat_rsa_session=${first.token}`)
+        .set('Origin', ORIGIN);
+      const empty = await request(server())
+        .post('/api/auth/refresh')
+        .set('Cookie', `chat_rsa_session=${second.token}`)
+        .set('Origin', ORIGIN)
+        .set('Content-Type', 'application/json')
+        .set('Content-Length', '0');
+
+      expect(bare.status).toBe(200);
+      expect(empty.status).toBe(bare.status);
+      expect(empty.body).toEqual({ user: expect.any(Object) });
+      expect(setCookies(empty)).toHaveLength(2);
+    });
+
+    it('signs out with Content-Type application/json and Content-Length 0 like the bodiless request', async () => {
+      const first = await newUser();
+      const second = await newUser();
+      const bare = await request(server())
+        .post('/api/auth/sign-out')
+        .set('Cookie', `chat_rsa_session=${first.token}`)
+        .set('Origin', ORIGIN);
+      const empty = await request(server())
+        .post('/api/auth/sign-out')
+        .set('Cookie', `chat_rsa_session=${second.token}`)
+        .set('Origin', ORIGIN)
+        .set('Content-Type', 'application/json')
+        .set('Content-Length', '0');
+
+      expect(bare.status).toBe(204);
+      expect(empty.status).toBe(bare.status);
+      for (const cookie of setCookies(empty)) {
+        expect(cookie).toMatch(/Max-Age=0; SameSite=Strict; Secure$/u);
+      }
+    });
+
+    it('leaves a room (DELETE) with Content-Type application/json and Content-Length 0', async () => {
+      const { token, user } = await newUser();
+      const second = await newUser();
+      const third = await newUser();
+      const room = await messaging.createRoom(user.id, 'empty', [user.id, second.user.id, third.user.id]);
+
+      const left = await request(server())
+        .delete(`/api/rooms/${room.id}/members/me`)
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .set('Content-Type', 'application/json')
+        .set('Content-Length', '0')
+        .expect(200);
+      expect(left.body.memberIds).toEqual([second.user.id, third.user.id]);
+    });
+
+    it('still refuses an empty application/json body on a @Body() route (sign-in) with 400, and sets no cookie', async () => {
+      const res = await request(server())
+        .post('/api/auth/sign-in')
+        .set('Content-Type', 'application/json')
+        .set('Content-Length', '0')
+        .expect(400);
+
+      expect(res.body).toMatchObject({
+        error: 'Bad Request',
+        message: 'Request body must be valid JSON',
+        path: '/api/auth/sign-in',
+        statusCode: 400,
+      });
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('still refuses an empty application/json body on POST /api/rooms with 400, and stores nothing', async () => {
+      const { token, user } = await newUser();
+      const res = await request(server())
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/json')
+        .set('Content-Length', '0')
+        .expect(400);
+
+      expect(res.body).toMatchObject({ message: 'Request body must be valid JSON', statusCode: 400 });
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('still answers 400 to a non-empty invalid JSON body on a bodiless route (refresh), and sets no cookie', async () => {
+      const { token } = await newUser();
+      const res = await request(server())
+        .post('/api/auth/refresh')
+        .set('Cookie', `chat_rsa_session=${token}`)
+        .set('Origin', ORIGIN)
+        .set('Content-Type', 'application/json')
+        .send('{"a":')
+        .expect(400);
+
+      expect(res.body).toMatchObject({
+        error: 'Bad Request',
+        message: 'Request body must be valid JSON',
+        statusCode: 400,
+      });
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+  });
+
   describe('B8: CSRF (legacy http.guard.ts checkOrigin)', () => {
     it('refuses a cookie-authenticated unsafe request without Origin with 403, and stores nothing', async () => {
       const { token, user } = await newUser();
