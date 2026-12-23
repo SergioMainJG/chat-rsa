@@ -5,7 +5,9 @@
 //
 // Mapping (the NestJS gateway's behaviour, messaging.gateway.ts):
 // - `40{"token"}` opens the legacy socket with that token as its bearer; once it opens the client
-//   gets `40{"sid"}`, and a refused upgrade answers `44` (connect_error).
+//   gets `40{"sid"}`, and a refused upgrade answers `44` (connect_error). Like a real Socket.IO
+//   server, a connect_error leaves the Engine.IO transport open (and pinged): the client must close
+//   it, or its k6 iteration never ends.
 // - `42["event", payload]` from the client becomes the legacy frame `{ type: event, ...payload }`,
 //   and each legacy frame becomes `42["type", payload]`.
 // - The legacy close 4001 (session ended) becomes an `error` event of code `auth_failed`, then
@@ -113,7 +115,10 @@ function openBackend(ws: BridgeSocket, legacyWsUrl: string, token: string): void
     if (!opened) {
       const data = { code: 'auth_failed', message: 'Unauthorized', ref: null };
       ws.send(`44${JSON.stringify({ data, message: 'Unauthorized' })}`);
-    } else if (event.code === AUTH_FAILED_CLOSE) {
+      // Only the namespace connect failed: the transport stays open for another `40`.
+      return;
+    }
+    if (event.code === AUTH_FAILED_CLOSE) {
       const reason = event.reason === '' ? 'Session revoked' : event.reason;
       ws.send(
         `42${JSON.stringify(['error', { code: 'auth_failed', message: reason, ref: null }])}`,
