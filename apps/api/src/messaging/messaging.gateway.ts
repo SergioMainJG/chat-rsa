@@ -86,7 +86,8 @@ const isNumber: FieldCheck = (value) => typeof value === 'number';
  * The shape of each client event (legacy `FRAME_FIELDS`, plus field types): `required` fields must
  * be present with that type, `optional` ones may be, any other field makes the frame malformed.
  * Values (uuids, base64, ranges) are still checked by the service and answer `validation`.
- * `auth.refresh` keeps its token optional: a missing or unusable one is `auth_failed`.
+ * `auth.refresh` keeps its token optional: a missing or unusable one is `auth_failed`, and so is an
+ * `auth.refresh` with no payload at all (legacy frame without a token; `onAuthRefresh`).
  */
 const FRAME_SHAPES: Readonly<
   Record<
@@ -443,15 +444,16 @@ export class MessagingGateway
 
   /**
    * A bearer client's own refresh (legacy `auth.refresh` frame): a valid, unrevoked token of this
-   * socket's user and session moves its expiry and is answered with `auth.refreshed`; anything else
-   * ends the socket with `auth_failed`.
+   * socket's user and session moves its expiry and is answered with `auth.refreshed`; anything
+   * else, a missing payload included (legacy), ends the socket with `auth_failed`. A failing token
+   * check (revocation store) is logged and ends it with `internal` (S9 R21).
    */
   @SubscribeMessage('auth.refresh')
   async onAuthRefresh(
     @ConnectedSocket() client: TypedSocket,
     @MessageBody() payload: unknown,
   ): Promise<void> {
-    if (!isWellFormed('auth.refresh', payload)) {
+    if (payload !== undefined && !isWellFormed('auth.refresh', payload)) {
       await this.refuseMalformed(client, 'auth.refresh');
       return;
     }
@@ -460,7 +462,19 @@ export class MessagingGateway
       return;
     }
     const token = refreshTokenOf(payload);
-    const verified = token === null ? null : await this.tokens.verifyToken(token);
+    let verified: null | VerifiedSessionToken;
+    try {
+      verified =
+        token === null
+          ? null
+          : await dependOn('revocation store', async () => this.tokens.verifyToken(token), userId);
+    } catch (error: unknown) {
+      this.logRefusal('auth.refresh', userId, error);
+      if (this.sessionBySocket.has(client.id)) {
+        refuse(client, 'internal', 'An unexpected error occurred');
+      }
+      return;
+    }
     const session = this.sessionBySocket.get(client.id);
     if (!session) {
       // Disconnected or signed out while the token was checked.
