@@ -13,6 +13,11 @@
     <link rel="manifest" href="site.webmanifest" />
   </head>
   <body>
-    <app-root></app-root>
+    <!--
+      Placeholder: the API replaces this value (which the build also copies to every script and
+      stylesheet) with a fresh nonce per response, the one in that response's CSP style-src.
+      Angular and @angular/cdk put it on the <style> elements they inject at runtime.
+    -->
+    <app-root ngCspNonce="__CSP_NONCE__"></app-root>
   </body>
 </html>
