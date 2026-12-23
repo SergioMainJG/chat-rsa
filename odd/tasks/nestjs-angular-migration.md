@@ -97,7 +97,7 @@ Objective: record the architectural and sequencing decisions before starting the
 | T7a | S9 (B1, B2, A2, A3)        | worker | done `fa23a35` (auth hardening: hashing cost + cap, legacy argon2 sign-in, per-account bucket, strength worker)                                                                                    |
 | T7b | S9 (F1, F2)                | worker | done `f007bbc`, `c8e9f43` (E2EE client: plaintext cache binding, roster filtered to members; 6 Vitest cases)                                                                                       |
 | T7c | S9 (A1, B3, B4)            | worker | done `8f445f4` (messaging: transactional outbox, revocation during handshake, socket throttling)                                                                                                   |
-| T7d | S9 (low/info, A4–A6)       | worker | done `0f37adb`, `0fc3a9b`, `69e7e5d` (T7d3), `89bf7d8`, `93f25e0`, `9e96e1a` (T7d4 fixes)                                                                                                          |
+| T7d | S9 (low/info, A4–A6)       | worker | done `0f37adb`, `0fc3a9b`, `69e7e5d` (T7d3), `89bf7d8`, `93f25e0`, `9e96e1a` (T7d4 fixes), `925e934`, `c88b587` (review follow-ups)                                                                |
 | T7e | S9 (R1–R3)                 | inline | done `d515803` (A2 order, A3 defaults, per-run bucket names and IPs in auth-hardening)                                                                                                             |
 | T7f | S9 (R4–R9)                 | inline | done `4fb4fc4` (frame-limit disconnect like legacy 1008; tests for user bucket, cap race, store revocation, untrusted CF-Connecting-IP, handshake failures)                                        |
 | T7g | S9 (R10)                   | inline | done, no change: `89bf7d8` gives every e2e app its own `th:` key prefix (`isolateThrottler`), so reruns never share a throttler key                                                                |
@@ -106,6 +106,8 @@ Objective: record the architectural and sequencing decisions before starting the
 | T7j | S9 (R13–R27)               | inline | done `40d9955` (R13–R16), `9f4c7dc` (R17–R20), `eecb7cc` (R21), `7943144` (R22), `674692f` + `2a76248` (R23–R27)                                                                                   |
 | T7k | S9 (R28, R29)              | inline | pending (unknown socket events answer `bad_frame` at 10 tokens; R12 test targets the real room; after the gateway queue)                                                                           |
 | T8  | S10                        | worker | done `4e8339c` (style parity with Tailwind + daisyUI)                                                                                                                                              |
+| T8b | S10                        | inline | done `7ccd66c` (T8 review follow-up: Manage room popover state reset on room change, auth busy/rejection tests)                                                                                    |
+| T10 | S9 (CSP advisory)          | worker | in progress `ce99ee1` (per-request CSP nonce, no `'unsafe-inline'`; verify found B1: `//index.html`, `/./index.html`, `/%69ndex.html` serve the raw page — fix pending)                            |
 
 ## Log
 
