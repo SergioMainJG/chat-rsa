@@ -6,7 +6,7 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { randomInt, randomUUID } from 'node:crypto';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { SessionTokenService } from '../src/auth/session-token.service.js';
 import { SignInThrottle } from '../src/auth/sign-in-throttle.service.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
@@ -16,6 +16,7 @@ import { MessagingGateway } from '../src/messaging/messaging.gateway.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 /** The default `APP_ORIGINS` for `PORT` 3000 (legacy `http://localhost:<PORT>,http://127.0.0.1:<PORT>`). */
 const ORIGIN = 'http://localhost:3000';
@@ -64,13 +65,13 @@ describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
     process.env.AUTH_PASSWORD_LOG_N = '10';
     process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
     const { AppModule } = await import('../src/app.module.js');
-    moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(MESSAGING_REPOSITORY)
       .useValue(messaging)
       .compile();
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 
@@ -174,6 +175,60 @@ describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
 
       expect(res.body).toMatchObject({ error: 'Bad Request', message, statusCode: 400 });
       expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    // Express routes `/API/...`, `/Api/...` and a trailing slash to the `/api` handlers: they get the
+    // same body rules, so no body reaches a route through a parser other than the guard's.
+    it.each(['/API/auth/sign-in', '/Api/auth/sign-in', '/api/auth/sign-in/', '/API/AUTH/SIGN-IN/'])(
+      'answers 413 to a 70 000-character password sent to %s, and sets no cookie',
+      async (path) => {
+        const body = JSON.stringify({ name: 'alice', password: 'a'.repeat(70_000) });
+        const res = await request(server()).post(path).set('Content-Type', 'application/json').send(body).expect(413);
+
+        expect(res.body).toMatchObject({
+          error: 'Payload Too Large',
+          message: `Request body must be at most ${String(MAX_BODY)} bytes`,
+          statusCode: 413,
+        });
+        expect(res.headers['set-cookie']).toBeUndefined();
+      },
+    );
+
+    it.each(['/API/auth/sign-in', '/Api/auth/sign-in'])('answers 415 to a text/plain body sent to %s', async (path) => {
+      const res = await request(server())
+        .post(path)
+        .set('Content-Type', 'text/plain')
+        .send(JSON.stringify({ name: 'alice', password: STRONG_PASSWORD }))
+        .expect(415);
+
+      expect(res.body).toMatchObject({ message: 'Content-Type must be application/json', statusCode: 415 });
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('answers 413 to an oversized body sent to /API/rooms, and stores nothing', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const body = JSON.stringify({ memberIds: [peer.user.id], name: 'a'.repeat(80_000) });
+
+      await request(server())
+        .post('/API/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Content-Type', 'application/json')
+        .send(body)
+        .expect(413);
+      expect(await messaging.listRoomsForUser(user.id)).toEqual([]);
+    });
+
+    it('reads a JSON body sent to /API/rooms through the guard (same validation as /api)', async () => {
+      const { token, user } = await newUser();
+      const peer = await newUser();
+      const res = await request(server())
+        .post('/API/rooms')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ memberIds: [peer.user.id], name: 'upper' })
+        .expect(201);
+
+      expect(res.body.memberIds).toEqual([user.id, peer.user.id].toSorted((a, b) => a - b));
     });
 
     it('still accepts bodiless unsafe routes: leave a room (DELETE) and sign out', async () => {

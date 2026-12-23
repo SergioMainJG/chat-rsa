@@ -32,13 +32,14 @@ export function mediaTypeOf(contentType: string | undefined): string {
  * - CSRF: an `Origin` outside `trustedOrigins` is a 403 `Origin not allowed`, and so is a
  *   cookie-authenticated request without one (a bearer `Authorization` wins over the cookie, as in
  *   `credentialOf`). A cross-site `Sec-Fetch-Site` without an allowed `Origin` is refused too.
- * - Under `/api`: a body must be `application/json` (415), at most 64 KiB (413) and a JSON object
- *   (400). It is read here, before Nest's body parsers, so no other body type is ever parsed. A
- *   request with neither a body nor a `Content-Type` passes; `JsonBodyInterceptor` refuses it on
- *   routes that read a body.
+ * - Under `/api` (any letter case, as Express routes it): a body must be `application/json` (415), at
+ *   most 64 KiB (413) and a JSON object (400). It is read here, before Nest's body parsers, so no
+ *   other body type is ever parsed. A request with neither a body nor a `Content-Type` passes;
+ *   `JsonBodyInterceptor` refuses it on routes that read a body.
  *
  * Errors go to the exception filter, so they have the API's error shape. Registered by
- * `configureApp` ahead of every route and of Nest's own parsers.
+ * `configureApp` ahead of every route; the app is created without Nest's body parsers
+ * (`APP_OPTIONS`), so this is the only code that reads a body.
  */
 export function createRequestGuard(
   trustedOrigins: readonly string[],
@@ -142,8 +143,13 @@ function hasSessionCookie(cookieHeader: string | undefined): boolean {
   });
 }
 
+/**
+ * True for every path Express routes to the `/api` handlers: it matches case-insensitively and with
+ * or without a trailing slash, so `/API/auth/sign-in` reaches the same route (S9 B8).
+ */
 function isApiPath(path: string): boolean {
-  return path === '/api' || path.startsWith('/api/');
+  const lower = path.toLowerCase();
+  return lower === '/api' || lower.startsWith('/api/');
 }
 
 async function readCappedText(req: Request, max: number): Promise<string> {

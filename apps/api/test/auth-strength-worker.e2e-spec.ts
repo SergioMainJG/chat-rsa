@@ -8,13 +8,16 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { PasswordStrengthService } from '../src/auth/password-strength.service.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 const STRONG_PASSWORD = 'C0rrect-H0rse-Battery-Staple!99';
-const TIMEOUT_MS = 1000;
+// Long enough for a worker thread to start while every e2e file runs at once (a cold start counts
+// against the first check's timeout).
+const TIMEOUT_MS = 3000;
 
 /**
  * A stand-in for the zxcvbn worker: it never answers a password that starts with `hang`, exits on `exit`, throws on
@@ -63,7 +66,7 @@ describe('Password strength worker (e2e)', () => {
     await writeFile(workerFile, FIXTURE_WORKER);
     const { AppModule } = await import('../src/app.module.js');
 
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(PasswordStrengthService)
@@ -73,7 +76,7 @@ describe('Password strength worker (e2e)', () => {
       })
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 

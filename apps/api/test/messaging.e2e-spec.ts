@@ -16,10 +16,11 @@ import request from 'supertest';
 
 import type { UserRow } from '../src/database/schema.js';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { type CreateUserInput, USERS_REPOSITORY, type UsersRepository } from '../src/auth/users.repository.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 class InMemoryUsersRepository implements UsersRepository {
   private nextId = 1;
@@ -96,16 +97,14 @@ describe('Messaging REST + Socket.IO Gateway (e2e)', () => {
     const usersRepo = new InMemoryUsersRepository();
     const messagingRepo = new InMemoryMessagingRepository(usersRepo);
 
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(usersRepo)
       .overrideProvider(MESSAGING_REPOSITORY)
       .useValue(messagingRepo)
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
   });

@@ -2,6 +2,7 @@ import type { RoomSummary } from '@chat-rsa/contracts/messaging';
 import type { ExtendedError, Server, Socket } from 'socket.io';
 
 import {
+  type AuthRefreshPayload,
   type ClientToServerEvents,
   type MessageSendPayload,
   type ReceiptPayload,
@@ -64,6 +65,8 @@ import { MessagingService } from './messaging.service.js';
  */
 export const MAX_FRAME_BYTES = 128 * 1024;
 const MAX_TIMEOUT_MS = 2_147_483_647;
+/** Longest token an `auth.refresh` event may carry; a session JWT is a few hundred characters. */
+const MAX_TOKEN_LENGTH = 4096;
 /** How long a signed-out session id is remembered: one token lifetime (legacy `closedSessions`). */
 const REVOKED_SESSION_MEMORY_MS = (TOKEN_LIFETIME_SECONDS + 60) * 1000;
 /** Inbox off: a redelivered `message.new` is harmless, clients dedupe by sender and idempotency key. */
@@ -111,9 +114,14 @@ export class MessagingGateway
   private readonly sessionBySocket = new Map<string, SocketSession>();
   /** Tracks active socket IDs per user for room presence broadcasts. */
   private readonly socketsByUser = new Map<number, Set<string>>();
+  /**
+   * Sockets still in their handshake's room listing, with the rooms `onMembersChanged` removed them
+   * from meanwhile (S9 B5): a stale listing must not subscribe them again.
+   */
   private readonly trustedOrigins: ReadonlySet<string>;
   private readonly trustedProxies: ReadonlySet<string>;
   private readonly userPolicy: BucketPolicy;
+  private readonly welcoming = new Map<string, Set<string>>();
 
   constructor(
     config: ConfigService<Env, true>,
@@ -215,6 +223,9 @@ export class MessagingGateway
         const sockets = [...socketIds]
           .map((id) => this.server.sockets.sockets.get(id))
           .filter((s): s is TypedSocket => s !== undefined);
+        for (const sock of sockets) {
+          this.welcoming.get(sock.id)?.delete(event.room.id);
+        }
         await Promise.all(sockets.map(async (sock) => sock.join(channel)));
         for (const sock of sockets) {
           sock.emit('presence.snapshot', {
@@ -235,6 +246,9 @@ export class MessagingGateway
         const sockets = [...socketIds]
           .map((id) => this.server.sockets.sockets.get(id))
           .filter((s): s is TypedSocket => s !== undefined);
+        for (const sock of sockets) {
+          this.welcoming.get(sock.id)?.add(event.room.id);
+        }
         await Promise.all(sockets.map(async (sock) => sock.leave(channel)));
       }
     }
@@ -348,15 +362,49 @@ export class MessagingGateway
     });
   }
 
+  /**
+   * A bearer client's own refresh (legacy `auth.refresh` frame): a valid, unrevoked token of this
+   * socket's user and session moves its expiry and is answered with `auth.refreshed`; anything else
+   * ends the socket with `auth_failed`.
+   */
+  @SubscribeMessage('auth.refresh')
+  async onAuthRefresh(
+    @ConnectedSocket() client: TypedSocket,
+    @MessageBody() payload: AuthRefreshPayload | null | undefined,
+  ): Promise<void> {
+    const userId = await this.authorizeFrame(client, null);
+    if (userId === null) {
+      return;
+    }
+    const token = refreshTokenOf(payload);
+    const verified = token === null ? null : await this.tokens.verifyToken(token);
+    const session = this.sessionBySocket.get(client.id);
+    if (!session) {
+      // Disconnected or signed out while the token was checked.
+      return;
+    }
+    if (
+      verified?.userId !== userId ||
+      verified.sessionId !== session.sessionId ||
+      this.isRevokedLocally(verified.sessionId)
+    ) {
+      refuse(client, 'auth_failed', 'Token refresh rejected');
+      return;
+    }
+    this.renewSocket(client, verified.expiresAt);
+  }
+
+  /**
+   * `POST /api/auth/refresh` (legacy `renewSession`): moves the session's sockets' expiry and tells
+   * them.
+   */
   @OnEvent(AUTH_EVENTS.SESSION_RENEWED)
   onSessionRenewed(event: SessionRenewedEvent): void {
     for (const [socketId, session] of this.sessionBySocket.entries()) {
       if (session.sessionId === event.sessionId) {
-        const updated: SocketSession = { ...session, expiresAt: event.expiresAt };
-        this.sessionBySocket.set(socketId, updated);
         const sock = this.server.sockets.sockets.get(socketId);
         if (sock) {
-          this.scheduleExpiry(sock, socketId, updated.expiresAt);
+          this.renewSocket(sock, event.expiresAt);
         }
       }
     }
@@ -471,10 +519,8 @@ export class MessagingGateway
   }
 
   /**
-   * Authenticates and registers the socket, subscribes it to its rooms and sends `ready`. The rooms
-   * are listed again after joining them (S9 B5): a member who left while the first listing was in
-   * flight is unsubscribed, and a leave after the second listing is handled by `onMembersChanged`,
-   * since the socket is registered by then.
+   * Authenticates and registers the socket, subscribes it to its rooms (`subscribeListedRooms`) and
+   * sends `ready`.
    */
   private async welcome(client: TypedSocket): Promise<void> {
     const identity = await this.authenticate(client);
@@ -500,28 +546,21 @@ export class MessagingGateway
     existing.add(client.id);
     this.socketsByUser.set(user.id, existing);
     this.scheduleExpiry(client, client.id, verified.expiresAt);
+    // Registered: from now on a leave reaches this socket through `onMembersChanged` (S9 B5).
+    const departed = new Set<string>();
+    this.welcoming.set(client.id, departed);
 
-    if (!(await this.confirmNotRevoked(client, verified.sessionId))) {
+    let rooms: null | RoomSummary[] = null;
+    try {
+      if (await this.confirmNotRevoked(client, verified.sessionId)) {
+        rooms = await this.subscribeListedRooms(client, user.id, departed);
+      }
+    } finally {
+      this.welcoming.delete(client.id);
+    }
+    if (rooms === null) {
       return;
     }
-
-    const listed = await this.messaging.listRoomsForUser(user.id);
-    if (!this.sessionBySocket.has(client.id)) {
-      return;
-    }
-    await Promise.all(listed.map(async (room) => client.join(roomChannel(room.id))));
-
-    const rooms = await this.messaging.listRoomsForUser(user.id);
-    if (!this.sessionBySocket.has(client.id)) {
-      return;
-    }
-    const current = new Set(rooms.map((room) => room.id));
-    await Promise.all([
-      ...listed
-        .filter((room) => !current.has(room.id))
-        .map(async (room) => client.leave(roomChannel(room.id))),
-      ...rooms.map(async (room) => client.join(roomChannel(room.id))),
-    ]);
 
     for (const room of rooms) {
       if (isFirstSocket) {
@@ -557,6 +596,46 @@ export class MessagingGateway
       return false;
     }
     return this.sessionBySocket.has(client.id);
+  }
+
+  /**
+   * Joins the user's rooms and returns the ones the socket is in (S9 B5), or `null` once it was
+   * unregistered. The rooms are listed twice: a member who left while the first listing was in
+   * flight is unsubscribed by the second one. The socket is registered before the first listing, so
+   * `onMembersChanged` removes it from a room left at any later point and records it in `departed`;
+   * no listing joins a room again that is recorded there or that the socket already left, and only
+   * a room the second listing adds is joined by it.
+   */
+  private async subscribeListedRooms(
+    client: TypedSocket,
+    userId: number,
+    departed: ReadonlySet<string>,
+  ): Promise<null | RoomSummary[]> {
+    const listed = await this.messaging.listRoomsForUser(userId);
+    if (!this.sessionBySocket.has(client.id)) {
+      return null;
+    }
+    await Promise.all(
+      listed
+        .filter((room) => !departed.has(room.id))
+        .map(async (room) => client.join(roomChannel(room.id))),
+    );
+
+    const rooms = await this.messaging.listRoomsForUser(userId);
+    if (!this.sessionBySocket.has(client.id)) {
+      return null;
+    }
+    const before = new Set(listed.map((room) => room.id));
+    const current = new Set(rooms.map((room) => room.id));
+    await Promise.all([
+      ...listed
+        .filter((room) => !current.has(room.id))
+        .map(async (room) => client.leave(roomChannel(room.id))),
+      ...rooms
+        .filter((room) => !before.has(room.id) && !departed.has(room.id))
+        .map(async (room) => client.join(roomChannel(room.id))),
+    ]);
+    return rooms.filter((room) => client.rooms.has(roomChannel(room.id)));
   }
 
   /** Socket.IO middleware: admits the handshake or refuses it with a `connect_error`. */
@@ -613,6 +692,17 @@ export class MessagingGateway
     this.revokedSessions.set(sessionId, now + REVOKED_SESSION_MEMORY_MS);
   }
 
+  /** Moves the socket's expiry to `expiresAt` (epoch seconds) and sends it `auth.refreshed`. */
+  private renewSocket(client: TypedSocket, expiresAt: number): void {
+    const session = this.sessionBySocket.get(client.id);
+    if (!session) {
+      return;
+    }
+    this.sessionBySocket.set(client.id, { ...session, expiresAt });
+    this.scheduleExpiry(client, client.id, expiresAt);
+    client.emit('auth.refreshed', { expiresAt: new Date(expiresAt * 1000).toISOString() });
+  }
+
   private scheduleExpiry(client: TypedSocket, socketId: string, expiresAt: number): void {
     const current = this.sessionBySocket.get(socketId);
     if (!current) {
@@ -658,6 +748,7 @@ export class MessagingGateway
       return null;
     }
     this.sessionBySocket.delete(socketId);
+    this.welcoming.delete(socketId);
     if (session.timer !== null) {
       clearTimeout(session.timer);
     }
@@ -695,6 +786,17 @@ function extractHandshakeToken(client: TypedSocket): string | undefined {
     }
   }
   return undefined;
+}
+
+/** The token of an `auth.refresh` event, or `null` when it carries none a JWT could be. */
+function refreshTokenOf(payload: unknown): null | string {
+  if (typeof payload !== 'object' || payload === null || !('token' in payload)) {
+    return null;
+  }
+  const { token } = payload;
+  return typeof token === 'string' && token.length > 0 && token.length <= MAX_TOKEN_LENGTH
+    ? token
+    : null;
 }
 
 /** A `connect_error` for a refused handshake; `data` has the shape of an `error` frame. */

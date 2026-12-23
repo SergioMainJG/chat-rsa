@@ -8,8 +8,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { applyDatabaseSchema } from '../src/database/apply-schema.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 import { connectSocket, nextError, nextEvent, sendPayload } from './support/socket-client.js';
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://chat:chat@localhost:5433/chat';
@@ -116,6 +117,7 @@ describe.skipIf(!reachable)('Message insert conflicts (e2e, PostgreSQL, S9 B7)',
     };
   }
 
+  // PostgreSQL setup (schema, app, sign-ups) runs alongside every other e2e file: up to 60 s.
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.AUTH_PASSWORD_LOG_N = '10';
@@ -123,8 +125,8 @@ describe.skipIf(!reachable)('Message insert conflicts (e2e, PostgreSQL, S9 B7)',
     await applyDatabaseSchema(DATABASE_URL);
     db = new Pool({ connectionString: DATABASE_URL, max: 3 });
     const { AppModule } = await import('../src/app.module.js');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] })).compile();
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
 
@@ -139,7 +141,7 @@ describe.skipIf(!reachable)('Message insert conflicts (e2e, PostgreSQL, S9 B7)',
       .send({ memberIds: [bob.id], name: 'conflicts' })
       .expect(201);
     roomId = String(room.body.id);
-  });
+  }, 60_000);
 
   afterAll(async () => {
     for (const socket of sockets) {

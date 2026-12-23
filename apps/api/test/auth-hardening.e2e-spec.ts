@@ -5,10 +5,11 @@ import { Test } from '@nestjs/testing';
 import { randomInt, randomUUID } from 'node:crypto';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { createGate } from './support/gate.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 const STRONG_PASSWORD = 'C0rrect-H0rse-Battery-Staple!99';
 
@@ -30,6 +31,14 @@ const CURRENT_SCHEME = /^\$scrypt\$ln=16,r=8,p=1\$/u;
  */
 const RUN = randomUUID().replaceAll('-', '').slice(0, 8);
 const IP_PREFIX = `198.51.${String(randomInt(0, 256))}`;
+
+/**
+ * The smallest `Retry-After` a bucket emptied by attempts that started at `started` may announce: one token takes 30 s,
+ * less the whole seconds that went by since the first attempt (minus one more for rounding).
+ */
+function earliestRetryAfter(started: number): number {
+  return 30 - Math.ceil((Date.now() - started) / 1000) - 1;
+}
 
 describe('Auth hardening (e2e)', () => {
   let app: INestApplication<App>;
@@ -56,12 +65,12 @@ describe('Auth hardening (e2e)', () => {
     process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
     const { AppModule } = await import('../src/app.module.js');
 
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 
@@ -189,6 +198,7 @@ describe('Auth hardening (e2e)', () => {
       }).expect(201);
       const before = await storedHash(`throttled${RUN}`);
 
+      const started = Date.now();
       for (let attempt = 0; attempt < 3; attempt += 1) {
         // Sequential on purpose: each attempt spends one token.
         // eslint-disable-next-line no-await-in-loop
@@ -200,8 +210,9 @@ describe('Auth hardening (e2e)', () => {
 
       const retryAfter = Number(res.headers['retry-after']);
       expect(Number.isInteger(retryAfter)).toBe(true);
-      // One token refills in 30 s (RATE_LIMIT_SIGNIN_REFILL default 1/30).
-      expect(retryAfter).toBeGreaterThanOrEqual(28);
+      // One token refills in 30 s (RATE_LIMIT_SIGNIN_REFILL default 1/30), less what refilled while
+      // the attempts ran (each checks a hash, slow when every e2e file runs at once).
+      expect(retryAfter).toBeGreaterThanOrEqual(earliestRetryAfter(started));
       expect(retryAfter).toBeLessThanOrEqual(30);
       expect(res.body).toMatchObject({
         error: 'Too Many Requests',
@@ -211,21 +222,22 @@ describe('Auth hardening (e2e)', () => {
       });
       expect(res.headers['set-cookie']).toBeUndefined();
       expect(await storedHash(`throttled${RUN}`)).toBe(before);
-    });
+    }, 30_000);
 
     it('throttles an unknown name the same way, and keeps other names apart', async () => {
+      const started = Date.now();
       for (let attempt = 0; attempt < 3; attempt += 1) {
         // eslint-disable-next-line no-await-in-loop
         await post('/api/auth/sign-in', { name: `ghost${RUN}`, password: STRONG_PASSWORD }).expect(401);
       }
 
       const res = await post('/api/auth/sign-in', { name: `ghost${RUN}`, password: STRONG_PASSWORD }).expect(429);
-      expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(28);
+      expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(earliestRetryAfter(started));
       expect(res.body).toMatchObject({ message: 'Too many sign-in attempts', statusCode: 429 });
 
       await post('/api/auth/sign-in', { name: `anotherghost${RUN}`, password: STRONG_PASSWORD }).expect(401);
       expect(await users.findByName(`ghost${RUN}`)).toBeNull();
-    });
+    }, 30_000);
   });
 
   describe('existing behaviour', () => {

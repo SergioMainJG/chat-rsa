@@ -7,11 +7,22 @@ import type { EncryptedPayloadWire, MessageView } from './messaging.contract.ts'
  * from an allowed origin. Programmatic clients (tests, k6) may pass `{ auth: { token: jwt } }` or
  * an `Authorization: Bearer <jwt>` handshake header.
  *
+ * Session refresh (legacy parity): a successful `POST /api/auth/refresh` pushes `auth.refreshed` to
+ * the session's sockets and moves their expiry. A bearer client may instead emit `auth.refresh {
+ * token }` with a fresh token of the same session; it is answered with `auth.refreshed`, or with an
+ * `error` of code `auth_failed` and a disconnect.
+ *
  * Legacy raw `/ws` frame types (`SOCKET_PROTOCOL`, `ClientFrame`, `ServerFrame`, `CloseCode`)
  * remain exported until `src/` is retired at the end of Slice 3.
  */
 export const SOCKET_IO_PATH = '/socket.io';
 
+/** `auth.refresh`: a bearer client hands over a fresh token of the same session. */
+export type AuthRefreshPayload = {
+  readonly token: string;
+};
+
+/** `auth.refreshed`: the socket's session now expires at `expiresAt` (ISO 8601). */
 export type AuthRefreshedPayload = {
   readonly expiresAt: string;
 };
@@ -100,6 +111,7 @@ export type TypingPayload = {
 
 /** Socket.IO events emitted by clients to the NestJS gateway. */
 export type ClientToServerEvents = {
+  'auth.refresh': (payload: AuthRefreshPayload) => void;
   'message.send': (payload: MessageSendPayload) => void;
   receipt: (payload: ReceiptPayload) => void;
   'room.subscribe': (payload: RoomSubscribePayload) => void;

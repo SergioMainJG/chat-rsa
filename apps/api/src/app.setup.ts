@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common';
+import type { INestApplication, NestApplicationOptions } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 
 import { ConfigService } from '@nestjs/config';
@@ -7,6 +7,12 @@ import { createRequestGuard } from './common/http/request-guard.middleware.js';
 import { requestContextMiddleware } from './common/request-context/request-context.js';
 import { type Env, parseTrustedOrigins } from './config/env.config.js';
 import { UNPREFIXED_PAGE_ROUTES } from './i18n/locale-redirect.controller.js';
+
+/**
+ * Options every app is created with (`main.ts` and the e2e tests): no Nest body parsers, so no
+ * request body reaches a parser other than `createRequestGuard`'s capped JSON reader (S9 B8).
+ */
+export const APP_OPTIONS = { bodyParser: false } as const satisfies NestApplicationOptions;
 
 /** Every API route lives under this prefix; the static frontend never answers it. */
 export const API_PREFIX = 'api';
@@ -58,8 +64,9 @@ export function configureApp<T extends INestApplication>(app: T): T {
 
   app.use(permissionsPolicyMiddleware);
   app.use(requestContextMiddleware);
-  // CSRF (legacy origin check) and JSON-only bodies, ahead of the routes and of Nest's parsers. It
-  // replaces `enableCsrfProtection()`, which also admitted an Origin equal to the Host header.
+  // CSRF (legacy origin check) and JSON-only bodies, ahead of the routes; the only body reader, since
+  // the app is created with `APP_OPTIONS` (no Nest parsers). It replaces `enableCsrfProtection()`,
+  // which also admitted an Origin equal to the Host header.
   app.use(createRequestGuard(trustedOrigins));
 
   app.setGlobalPrefix(API_PREFIX, { exclude: UNPREFIXED_PAGE_ROUTES });

@@ -11,13 +11,14 @@ import request from 'supertest';
 
 import type { UserRow } from '../src/database/schema.js';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { SessionTokenService } from '../src/auth/session-token.service.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { createGate, type Gate } from './support/gate.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 import { connectSocket, countEvents, nextError, nextEvent, quietFor, sendPayload } from './support/socket-client.js';
 
 /** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
@@ -87,14 +88,14 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
     process.env.RATE_LIMIT_FRAME_REFILL = '0.001';
     const { AppModule } = await import('../src/app.module.js');
 
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(MESSAGING_REPOSITORY)
       .useValue(messaging)
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
   });

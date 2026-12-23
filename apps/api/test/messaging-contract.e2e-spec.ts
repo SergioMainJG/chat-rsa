@@ -11,24 +11,34 @@ import request from 'supertest';
 
 import type { UserRow } from '../src/database/schema.js';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { SessionTokenService } from '../src/auth/session-token.service.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { InMemoryRateLimiter, RATE_LIMITER } from '../src/common/rate-limit/rate-limiter.js';
+import { MessagingGateway } from '../src/messaging/messaging.gateway.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { createGate, type Gate } from './support/gate.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 import { connectSocket, countEvents, nextError, nextEvent, quietFor, sendPayload } from './support/socket-client.js';
 
 const ALLOWED_ORIGIN = 'http://allowed.example';
+
+type HeldLookup = {
+  entered: Gate;
+  gate: Gate;
+  method: 'getRoomForMember' | 'listRoomsForUser';
+  /** Matching lookups still to let through before the held one. */
+  skip: number;
+  userId: number;
+};
 
 type Hold = { readonly entered: Promise<void>; readonly release: () => void };
 
 /** Holds one lookup of `userId`, after it read the repository, so its result is stale when it resumes. */
 class GatedMessagingRepository extends InMemoryMessagingRepository {
-  private held: null | { entered: Gate; gate: Gate; method: 'getRoomForMember' | 'listRoomsForUser'; userId: number } =
-    null;
+  private held: HeldLookup | null = null;
 
   override async getRoomForMember(actorId: number, roomId: string): Promise<RoomSummary> {
     const room = await super.getRoomForMember(actorId, roomId);
@@ -36,8 +46,9 @@ class GatedMessagingRepository extends InMemoryMessagingRepository {
     return room;
   }
 
-  hold(method: 'getRoomForMember' | 'listRoomsForUser', userId: number): Hold {
-    const held = { entered: createGate(), gate: createGate(), method, userId };
+  /** Holds the `nth` (1-based) matching lookup of `userId`. */
+  hold(method: 'getRoomForMember' | 'listRoomsForUser', userId: number, nth = 1): Hold {
+    const held = { entered: createGate(), gate: createGate(), method, skip: nth - 1, userId };
     this.held = held;
     return { entered: held.entered.promise, release: () => held.gate.release() };
   }
@@ -51,6 +62,10 @@ class GatedMessagingRepository extends InMemoryMessagingRepository {
   private async pause(method: string, userId: number): Promise<void> {
     const { held } = this;
     if (held?.method === method && held.userId === userId) {
+      if (held.skip > 0) {
+        held.skip -= 1;
+        return;
+      }
       this.held = null;
       held.entered.release();
       await held.gate.promise;
@@ -148,7 +163,7 @@ describe('Messaging contract (e2e, S9 B5/B6 and socket advisories)', () => {
     process.env.AUTH_PASSWORD_LOG_N = '10';
     process.env.APP_ORIGINS = ALLOWED_ORIGIN;
     const { AppModule } = await import('../src/app.module.js');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(MESSAGING_REPOSITORY)
@@ -156,7 +171,7 @@ describe('Messaging contract (e2e, S9 B5/B6 and socket advisories)', () => {
       .overrideProvider(RATE_LIMITER)
       .useValue(limiter)
       .compile();
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
   });
@@ -191,6 +206,49 @@ describe('Messaging contract (e2e, S9 B5/B6 and socket advisories)', () => {
       expect(welcomed.roomIds).toEqual([]);
       const bobSocket = await connectReady(bob.token);
       await expectOnlyMembersReceive(alice.token, after, bobSocket, carolSocket);
+    });
+
+    it('connect: a member who left while the second room listing was in flight is not subscribed again', async () => {
+      const alice = await newUser();
+      const bob = await newUser();
+      const carol = await newUser();
+      const room = await messaging.createRoom(alice.user.id, 'trio', [alice.user.id, bob.user.id, carol.user.id]);
+
+      // The second listing reads the room, then waits: the leave commits and `onMembersChanged` removes
+      // the (already registered) socket from the room before that stale listing returns.
+      const hold = messaging.hold('listRoomsForUser', carol.user.id, 2);
+      const carolSocket = connect(carol.token);
+      const ready = nextEvent<ReadyPayload>(carolSocket, 'ready');
+      await hold.entered;
+      const after = await leave(carol.token, room.id);
+      hold.release();
+
+      const welcomed = await ready;
+      expect(welcomed.roomIds).toEqual([]);
+      const serverSocket = app.get(MessagingGateway).server.sockets.sockets.get(carolSocket.id ?? '');
+      expect(serverSocket?.rooms.has(`room:${room.id}`)).toBe(false);
+      const bobSocket = await connectReady(bob.token);
+      await expectOnlyMembersReceive(alice.token, after, bobSocket, carolSocket);
+    });
+
+    it('connect: a room both listings return stays subscribed and is reported', async () => {
+      const alice = await newUser();
+      const carol = await newUser();
+      const first = await messaging.createRoom(alice.user.id, 'one', [alice.user.id, carol.user.id]);
+
+      const hold = messaging.hold('listRoomsForUser', carol.user.id, 2);
+      const carolSocket = connect(carol.token);
+      const ready = nextEvent<ReadyPayload>(carolSocket, 'ready');
+      await hold.entered;
+      const second = await messaging.createRoom(alice.user.id, 'two', [alice.user.id, carol.user.id]);
+      hold.release();
+
+      const welcomed = await ready;
+      expect(welcomed.roomIds).toEqual([first.id]);
+      const serverSocket = app.get(MessagingGateway).server.sockets.sockets.get(carolSocket.id ?? '');
+      expect(serverSocket?.rooms.has(`room:${first.id}`)).toBe(true);
+      // Created straight in the repository (no members-changed event): not subscribed until listed.
+      expect(serverSocket?.rooms.has(`room:${second.id}`)).toBe(false);
     });
 
     it('room.subscribe: a member who left during the room lookup is not subscribed again', async () => {

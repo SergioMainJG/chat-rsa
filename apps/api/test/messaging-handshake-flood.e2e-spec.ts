@@ -5,11 +5,12 @@ import type { App } from 'supertest/types.js';
 import { Test } from '@nestjs/testing';
 import { randomInt } from 'node:crypto';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 import { connectSocket, nextError, nextEvent } from './support/socket-client.js';
 
 type ConnectError = Error & { data?: unknown };
@@ -40,14 +41,14 @@ describe('Socket.IO handshake IP bucket (e2e, S9 B4)', () => {
     const { AppModule } = await import('../src/app.module.js');
 
     const users = new InMemoryUsersRepository();
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(MESSAGING_REPOSITORY)
       .useValue(new InMemoryMessagingRepository(users))
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
   });
