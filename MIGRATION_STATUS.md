@@ -37,31 +37,31 @@
 
 Statuses and commits as the feature document's Tasks table states them. Notes in _italics_ mark where git history adds to or disagrees with the table.
 
-| ID  | Specs              | Status  | Commit(s)                                                                                                                     |
-| --- | ------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| T1  | S1–S4              | done    | — _(decision docs: `92cab89`)_                                                                                                |
-| T2a | S3, S8             | done    | — _(git: `0e665ed`)_                                                                                                          |
-| T2b | S5, S6             | done    | — _(git: `94a74a7`)_                                                                                                          |
-| T2c | S5, S6             | done    | — _(git: `dbd5a7b`, cache untracked in `ea3e261`)_                                                                            |
-| T2d | S5                 | done    | —                                                                                                                             |
-| T3  | S2, S3, S5, S6, S8 | done    | `f7a6fd1`, `73f23f2`, `a0c1d02`, `cc48630`                                                                                    |
-| T4  | S2, S3, S5, S6, S8 | done    | `50cd604`, `e39213c`, `f308d50`                                                                                               |
-| T5  | S2–S8              | done    | `85a89f7`, `351951a`, `cf71c18`, `490a677`                                                                                    |
-| T6  | S5, S6, S8         | done    | "see `git log`" _(git: `e40ec4b`, `92fc669`; later pod/UI parity work up to `a5daa07`, `ff1e474`, `939cb7e` has no task row)_ |
-| T7a | S9 B1, B2, A2, A3  | done    | `fa23a35`                                                                                                                     |
-| T7b | S9 F1, F2          | done    | `f007bbc`, `c8e9f43`                                                                                                          |
-| T7c | S9 A1, B3, B4      | done    | `8f445f4`                                                                                                                     |
-| T7d | S9 low/info, A4–A6 | done    | `0f37adb`, `0fc3a9b`, `69e7e5d`, `89bf7d8`, `93f25e0`, `9e96e1a` _(L23 follow-ups `925e934`, `c88b587` not in the row)_       |
-| T7e | S9 R1–R3           | done    | `d515803`                                                                                                                     |
-| T7f | S9 R4–R9           | done    | `4fb4fc4`                                                                                                                     |
-| T7g | S9 R10             | done    | no change; covered by `89bf7d8` (`isolateThrottler`)                                                                          |
-| T7h | S9 R11             | done    | `2fd2c61`                                                                                                                     |
-| T7i | S9 R12             | done    | `3e7f360` (uses `take(key, policy, cost)` from `40d9955`)                                                                     |
-| T7j | S9 R13–R27         | done    | `40d9955`, `9f4c7dc`, `eecb7cc`, `7943144`, `674692f`, `2a76248`                                                              |
-| T7k | S9 R28, R29        | pending | — (plan only: `52c49d5`)                                                                                                      |
-| T8  | S10                | done    | `4e8339c`                                                                                                                     |
-
-Commits with no task row: `7ccd66c` (Manage room popover reset), `ce99ee1` (per-request CSP nonce, L23 decision).
+| ID  | Specs              | Status      | Commit(s)                                                                                                                     |
+| --- | ------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| T1  | S1–S4              | done        | — _(decision docs: `92cab89`)_                                                                                                |
+| T2a | S3, S8             | done        | — _(git: `0e665ed`)_                                                                                                          |
+| T2b | S5, S6             | done        | — _(git: `94a74a7`)_                                                                                                          |
+| T2c | S5, S6             | done        | — _(git: `dbd5a7b`, cache untracked in `ea3e261`)_                                                                            |
+| T2d | S5                 | done        | —                                                                                                                             |
+| T3  | S2, S3, S5, S6, S8 | done        | `f7a6fd1`, `73f23f2`, `a0c1d02`, `cc48630`                                                                                    |
+| T4  | S2, S3, S5, S6, S8 | done        | `50cd604`, `e39213c`, `f308d50`                                                                                               |
+| T5  | S2–S8              | done        | `85a89f7`, `351951a`, `cf71c18`, `490a677`                                                                                    |
+| T6  | S5, S6, S8         | done        | "see `git log`" _(git: `e40ec4b`, `92fc669`; later pod/UI parity work up to `a5daa07`, `ff1e474`, `939cb7e` has no task row)_ |
+| T7a | S9 B1, B2, A2, A3  | done        | `fa23a35`                                                                                                                     |
+| T7b | S9 F1, F2          | done        | `f007bbc`, `c8e9f43`                                                                                                          |
+| T7c | S9 A1, B3, B4      | done        | `8f445f4`                                                                                                                     |
+| T7d | S9 low/info, A4–A6 | done        | `0f37adb`, `0fc3a9b`, `69e7e5d`, `89bf7d8`, `93f25e0`, `9e96e1a`, `925e934`, `c88b587`                                        |
+| T7e | S9 R1–R3           | done        | `d515803`                                                                                                                     |
+| T7f | S9 R4–R9           | done        | `4fb4fc4`                                                                                                                     |
+| T7g | S9 R10             | done        | no change; covered by `89bf7d8` (`isolateThrottler`)                                                                          |
+| T7h | S9 R11             | done        | `2fd2c61`                                                                                                                     |
+| T7i | S9 R12             | done        | `3e7f360` (uses `take(key, policy, cost)` from `40d9955`)                                                                     |
+| T7j | S9 R13–R27         | done        | `40d9955`, `9f4c7dc`, `eecb7cc`, `7943144`, `674692f`, `2a76248`                                                              |
+| T7k | S9 R28, R29        | pending     | — (plan only: `52c49d5`)                                                                                                      |
+| T8  | S10                | done        | `4e8339c`                                                                                                                     |
+| T8b | S10                | done        | `7ccd66c` (Manage room popover state reset when the open room changes)                                                        |
+| T10 | L23 (CSP nonce)    | in progress | `ce99ee1`; verify found raw `index.html` via `//index.html`, `/./index.html`, `/%69ndex.html` (fix running)                   |
 
 ### T7j: resilience follow-ups (S9 R13–R27, L21–L22, L26), done
 
