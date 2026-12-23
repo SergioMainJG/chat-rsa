@@ -12,6 +12,7 @@ import {
   type OnDestroy,
   type OnInit,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { form, FormField, maxLength, required, submit } from '@angular/forms/signals';
@@ -296,6 +297,7 @@ const READ_VISIBILITY_THRESHOLD = 0.6;
                 <span i18n="@@chat.manageRoom">Administrar sala</span>
               </button>
               <div
+                #roomActionsPanel
                 class="room-actions-panel"
                 id="room-actions-panel"
                 popover="auto"
@@ -766,6 +768,10 @@ export class ChatPage implements OnDestroy, OnInit {
 
   protected readonly otherLocaleLabel = computed(() => (this.isSpanish() ? 'English' : 'Español'));
 
+  /**
+   * Mirrors the Manage room popover; reset whenever the open room changes or its popover host goes
+   * away.
+   */
   protected readonly roomActionsOpen = signal(false);
   protected readonly roomNameHeading = viewChild<ElementRef<HTMLHeadingElement>>('roomNameHeading');
 
@@ -835,6 +841,8 @@ export class ChatPage implements OnDestroy, OnInit {
     overscan: 8,
     scrollElement: this.scrollContainer(),
   }));
+  /** The open room's id only, so a rooms refetch of the same room does not count as a room change. */
+  private readonly activeRoomId = computed(() => this.activeRoom()?.id ?? null);
   private readonly api = inject(MessagingApiService);
   private readonly decryptRetryTick = signal(0);
   private hashRestored = false;
@@ -844,6 +852,7 @@ export class ChatPage implements OnDestroy, OnInit {
   private readonly observedRows = new Set<Element>();
   private readonly queryClient = inject(QueryClient);
   private readObserver: IntersectionObserver | null = null;
+  private readonly roomActionsPanel = viewChild<ElementRef<HTMLElement>>('roomActionsPanel');
 
   private readonly router = inject(Router);
   private readonly searchDebouncer = injectDebouncer(
@@ -919,6 +928,15 @@ export class ChatPage implements OnDestroy, OnInit {
       void this.decryptVisible(list, user.id);
       this.emitDeliveredIfNeeded(list, user.id);
       this.scrollToBottomIfNear();
+    });
+
+    effect(() => {
+      // Switching or leaving the room (which destroys the popover without a reliable toggle event)
+      // closes the Manage room popover, so its trigger never reports a panel that is not open.
+      this.activeRoomId();
+      untracked(() => {
+        this.closeRoomActions();
+      });
     });
 
     effect(() => {
@@ -1148,9 +1166,12 @@ export class ChatPage implements OnDestroy, OnInit {
     await this.flushAllPendingOutbox();
   }
 
-  /** Tracks the native popover so the trigger reports `aria-expanded` and the chevron turns. */
-  protected onRoomActionsToggle(event: Event): void {
-    this.roomActionsOpen.set('newState' in event && event.newState === 'open');
+  /**
+   * Mirrors the native popover's state into `roomActionsOpen`, which the trigger exposes as
+   * `aria-expanded`; styles.css turns the chevron from that attribute.
+   */
+  protected onRoomActionsToggle(event: ToggleEvent): void {
+    this.roomActionsOpen.set(event.newState === 'open');
   }
 
   /** The status text; CSS draws the matching tick from the bubble's `data-status`. */
@@ -1382,6 +1403,16 @@ export class ChatPage implements OnDestroy, OnInit {
     }
     this.lastReadByRoom.set(roomId, newest);
     this.socket.emitReceipt({ kind: 'read', messageId: newest, roomId });
+  }
+
+  /** Hides the Manage room popover if it is still shown and reports it closed. */
+  private closeRoomActions(): void {
+    const panel = this.roomActionsPanel()?.nativeElement;
+    // hidePopover() is a no-op on a hidden popover; jsdom has no popover API at all.
+    if (panel?.isConnected && 'hidePopover' in panel) {
+      panel.hidePopover();
+    }
+    this.roomActionsOpen.set(false);
   }
 
   /** Drops what the page keeps for a room it left: live frames, displayed text, receipts sent. */

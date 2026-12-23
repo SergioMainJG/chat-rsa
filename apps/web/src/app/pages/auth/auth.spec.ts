@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { hasLiveSessionHint } from '../../auth/auth-session';
-import { AuthService } from '../../auth/auth.service';
+import { AuthFailureError, AuthService } from '../../auth/auth.service';
 import { SignInPage } from './sign-in.page';
 import { SignUpPage } from './sign-up.page';
 
@@ -80,6 +80,64 @@ describe('Auth pages & session hint', () => {
     await tick();
     fixture.detectChanges();
     expect(form.getAttribute('aria-busy')).toBeNull();
+    expect(el.querySelector('fieldset')?.disabled).toBe(false);
+  });
+
+  it('clears aria-busy and re-enables the sign-in form after a rejected request', async () => {
+    const pending = Promise.withResolvers<{ id: number; name: string }>();
+    const signIn = vi.fn<() => Promise<{ id: number; name: string }>>(async () => pending.promise);
+    TestBed.overrideProvider(AuthService, { useValue: { signIn } });
+    const fixture = TestBed.createComponent(SignInPage);
+    fixture.detectChanges();
+    const el = asHtmlElement(fixture.nativeElement);
+    const form = submitForm(el, {
+      '#sign-in-name': 'zen',
+      '#sign-in-password': 'correct horse battery staple',
+    });
+    await tick();
+    fixture.detectChanges();
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(el.querySelector('fieldset')?.disabled).toBe(true);
+
+    pending.reject(new AuthFailureError('Invalid credentials', 401, {}));
+    await tick();
+    fixture.detectChanges();
+    expect(form.getAttribute('aria-busy')).toBeNull();
+    expect(el.querySelector('fieldset')?.disabled).toBe(false);
+    expect(el.querySelector('.form-message')?.textContent).toContain('Credenciales inválidas.');
+  });
+
+  it('marks the sign-up form aria-busy while the request is in flight, and re-enables it after a rejection', async () => {
+    const pending = Promise.withResolvers<{ id: number; name: string }>();
+    const signUp = vi.fn<() => Promise<{ id: number; name: string }>>(async () => pending.promise);
+    TestBed.overrideProvider(AuthService, { useValue: { signUp } });
+    const fixture = TestBed.createComponent(SignUpPage);
+    fixture.detectChanges();
+    const el = asHtmlElement(fixture.nativeElement);
+    const terms = el.querySelector<HTMLInputElement>('#sign-up-terms');
+    if (!terms) {
+      throw new Error('sign-up terms checkbox not rendered');
+    }
+    expect(el.querySelector('form')?.getAttribute('aria-busy')).toBeNull();
+    terms.click();
+    const form = submitForm(el, {
+      '#sign-up-name': 'zen',
+      '#sign-up-password': 'correct horse battery staple',
+    });
+    await tick();
+    fixture.detectChanges();
+
+    expect(signUp).toHaveBeenCalledTimes(1);
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(el.querySelector('fieldset')?.disabled).toBe(true);
+
+    pending.reject(new AuthFailureError('Username is already taken', 409, { name: 'Username is already taken' }));
+    await tick();
+    fixture.detectChanges();
+    expect(form.getAttribute('aria-busy')).toBeNull();
+    expect(el.querySelector('fieldset')?.disabled).toBe(false);
+    expect(el.querySelector('#sign-up-name-error')).not.toBeNull();
   });
 
   it('evaluates session hint expiry accurately', () => {
@@ -93,6 +151,24 @@ describe('Auth pages & session hint', () => {
     expect(hasLiveSessionHint('', now)).toBe(false);
   });
 });
+
+/** Types each value into the input its selector names, submits the page's form and returns it. */
+function submitForm(el: HTMLElement, values: Readonly<Record<string, string>>): HTMLFormElement {
+  const form = el.querySelector('form');
+  if (!form) {
+    throw new Error('form not rendered');
+  }
+  for (const [selector, value] of Object.entries(values)) {
+    const input = el.querySelector<HTMLInputElement>(selector);
+    if (!input) {
+      throw new Error(`${selector} not rendered`);
+    }
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  return form;
+}
 
 async function tick(): Promise<void> {
   await new Promise((resolve) => {

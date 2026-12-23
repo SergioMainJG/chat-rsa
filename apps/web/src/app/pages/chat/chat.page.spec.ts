@@ -113,6 +113,7 @@ async function createHarness(
     typingByRoom: signal({}),
   };
   const api: Partial<MessagingApiService> = {
+    leaveRoom: async (roomId: string) => (roomId === roomA.id ? roomA : roomB),
     listMembers: async () => [],
     listMessages: async (roomId: string) => ({ messages: history.get(roomId) ?? [], nextBefore: null }),
     listReceipts: async () => options.receipts ?? [],
@@ -125,6 +126,7 @@ async function createHarness(
   const outbox: Partial<ChatOutboxService> = {
     entries: signal([]),
     init: resolvedVoid,
+    removeForRoom: resolvedVoid,
   };
 
   TestBed.resetTestingModule();
@@ -214,6 +216,7 @@ function stubCrypto(): Record<string, unknown> {
       }
       return null;
     },
+    deleteRoomKeys: resolvedVoid,
     ensureSession: resolvedVoid,
     getCachedPlaintext: (message: MessageView) => {
       if (decrypted && sameMessage(message, legit)) {
@@ -338,7 +341,58 @@ describe('ChatPage message states and room actions (S10)', () => {
     fixture.detectChanges();
     expect(trigger?.getAttribute('aria-expanded')).toBe('false');
   });
+
+  it('reports the Manage room popover closed after leaving the room from it and opening another room', async () => {
+    const { fixture } = await createHarness({ [roomA.id]: [legit] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    openRoomActions(fixture);
+
+    const host: HTMLElement = fixture.nativeElement;
+    const leave = host.querySelector<HTMLButtonElement>('#room-actions-panel button.danger');
+    if (!leave) {
+      throw new Error('Leave room button not rendered');
+    }
+    // The popover host is destroyed with the room; no toggle event reaches the page.
+    leave.click();
+    await settle(fixture);
+    expect(host.querySelector('#room-actions-panel')).toBeNull();
+
+    select(fixture, 'Room B');
+    await settle(fixture);
+    expect(roomActionsTrigger(fixture).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('reports the Manage room popover closed after switching to another room', async () => {
+    const { fixture } = await createHarness({ [roomA.id]: [legit] });
+    select(fixture, 'Room A');
+    await settle(fixture);
+    openRoomActions(fixture);
+
+    select(fixture, 'Room B');
+    await settle(fixture);
+    expect(roomActionsTrigger(fixture).getAttribute('aria-expanded')).toBe('false');
+  });
 });
+
+/** Opens the Manage room popover the way the browser reports it (jsdom has no popover API). */
+function openRoomActions(fixture: ComponentFixture<ChatPage>): void {
+  const host: HTMLElement = fixture.nativeElement;
+  host
+    .querySelector('#room-actions-panel')
+    ?.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open', oldState: 'closed' }));
+  fixture.detectChanges();
+  expect(roomActionsTrigger(fixture).getAttribute('aria-expanded')).toBe('true');
+}
+
+function roomActionsTrigger(fixture: ComponentFixture<ChatPage>): HTMLButtonElement {
+  const host: HTMLElement = fixture.nativeElement;
+  const trigger = host.querySelector<HTMLButtonElement>('button[popovertarget="room-actions-panel"]');
+  if (!trigger) {
+    throw new Error('Manage room trigger not rendered');
+  }
+  return trigger;
+}
 
 /** IntersectionObserver double: jsdom has no layout, so the test says which rows are on screen. */
 class FakeIntersectionObserver {
