@@ -16,5 +16,5 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true
   },
-  "include": ["test", "scripts", "lib", "neon.ts", "packages/contracts/src"]
+  "include": ["test", "scripts", "packages/contracts/src"]
 }
