@@ -1,22 +1,26 @@
 import type { PublicUser } from '@chat-rsa/contracts/auth';
 import type {
+  AddMemberRequest,
+  CreateRoomRequest,
   HistoryPage,
   IdentityKeyView,
-  MessageView,
   PublishIdentityRequest,
+  RoomReceiptView,
   RoomSummary,
+  SenderKeyEnvelopeInput,
   SenderKeyEnvelopeView,
+  SendMessageRequest,
+  SendMessageResponse,
+  UploadSenderKeysRequest,
+  UploadSenderKeysResponse,
 } from '@chat-rsa/contracts/messaging';
 
 import { HttpClient } from '@angular/common/http';
 import { inject, Service } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-export type RoomReceiptView = {
-  readonly delivered: null | string;
-  readonly read: null | string;
-  readonly userId: number;
-};
+/** Re-exported for the chat page and its tests; the type lives in the wire contract (S3). */
+export type { RoomReceiptView } from '@chat-rsa/contracts/messaging';
 
 @Service()
 export class MessagingApiService {
@@ -26,7 +30,7 @@ export class MessagingApiService {
     return firstValueFrom(
       this.http.post<RoomSummary>(
         `/api/rooms/${roomId}/members`,
-        { userId },
+        { userId } satisfies AddMemberRequest,
         { withCredentials: true },
       ),
     );
@@ -34,7 +38,9 @@ export class MessagingApiService {
 
   async createRoom(name: string, memberIds: readonly number[]): Promise<RoomSummary> {
     return firstValueFrom(
-      this.http.post<RoomSummary>('/api/rooms', { memberIds, name }, { withCredentials: true }),
+      this.http.post<RoomSummary>('/api/rooms', { memberIds, name } satisfies CreateRoomRequest, {
+        withCredentials: true,
+      }),
     );
   }
 
@@ -100,30 +106,23 @@ export class MessagingApiService {
     );
   }
 
-  async sendMessageRest(
-    roomId: string,
-    payload: Omit<MessageView, 'createdAt' | 'id' | 'roomId' | 'senderId'>,
-  ): Promise<{ readonly duplicate: boolean; readonly message: MessageView }> {
+  async sendMessageRest(roomId: string, payload: SendMessageRequest): Promise<SendMessageResponse> {
     return firstValueFrom(
-      this.http.post<{ readonly duplicate: boolean; readonly message: MessageView }>(
-        `/api/rooms/${roomId}/messages`,
-        payload,
-        {
-          headers: { 'Idempotency-Key': payload.idempotencyKey },
-          withCredentials: true,
-        },
-      ),
+      this.http.post<SendMessageResponse>(`/api/rooms/${roomId}/messages`, payload, {
+        headers: { 'Idempotency-Key': payload.idempotencyKey },
+        withCredentials: true,
+      }),
     );
   }
 
   async uploadSenderKeys(
     roomId: string,
     keyEpoch: number,
-    envelopes: ReadonlyArray<Omit<SenderKeyEnvelopeView, 'keyEpoch' | 'roomId' | 'senderId'>>,
-  ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+    envelopes: readonly SenderKeyEnvelopeInput[],
+  ): Promise<UploadSenderKeysResponse> {
     // Strip extra fields (such as roomId/keyEpoch from SenderKeyEnvelopeUpload) so strict
     // backend validation (`onUndeclaredKey('reject')`) accepts the payload.
-    const wireEnvelopes = envelopes.map((env) => ({
+    const wireEnvelopes = envelopes.map((env): SenderKeyEnvelopeInput => ({
       authTag: env.authTag,
       ciphertext: env.ciphertext,
       ephemeralPublicKey: env.ephemeralPublicKey,
@@ -132,9 +131,9 @@ export class MessagingApiService {
       signature: env.signature,
     }));
     return firstValueFrom(
-      this.http.post<{ readonly keyEpoch: number; readonly stored: number }>(
+      this.http.post<UploadSenderKeysResponse>(
         `/api/rooms/${roomId}/sender-keys`,
-        { envelopes: wireEnvelopes, keyEpoch },
+        { envelopes: wireEnvelopes, keyEpoch } satisfies UploadSenderKeysRequest,
         { withCredentials: true },
       ),
     );

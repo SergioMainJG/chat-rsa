@@ -7,7 +7,8 @@
   "author": "",
   "type": "module",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && ark emit --tsconfig tsconfig.build.json",
+    "check:aot": "ark check \"src/**/*.ts\" --fail-under 100",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
@@ -54,6 +55,7 @@
     "socket.io": "4.8.4"
   },
   "devDependencies": {
+    "@ark/aot": "3.0.11",
     "@nestjs/cli": "^12.0.0",
     "@nestjs/mau": "^0.2.6",
     "@nestjs/schematics": "^12.0.0",

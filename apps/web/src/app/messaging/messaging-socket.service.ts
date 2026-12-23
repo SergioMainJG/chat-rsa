@@ -1,13 +1,16 @@
-import type { MessageView } from '@chat-rsa/contracts/messaging';
+import type { MessageView, RoomReceiptView } from '@chat-rsa/contracts/messaging';
 
 import { inject, InjectionToken, Service, signal } from '@angular/core';
 import {
   type ClientToServerEvents,
+  type MessageAckPayload,
   type MessageSendPayload,
   type ReceiptPayload,
+  type RoomRotatedPayload,
+  type SenderKeysAvailablePayload,
   type ServerToClientEvents,
   SOCKET_IO_PATH,
-  type SocketErrorCode,
+  type SocketErrorPayload,
   type TypingPayload,
 } from '@chat-rsa/contracts/messaging-socket';
 import { type } from 'arktype';
@@ -19,36 +22,17 @@ export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 export type ConnectionState = 'connected' | 'connecting' | 'disconnected' | 'unauthorized';
 
-export type MessageAckSignal = {
-  readonly duplicate: boolean;
-  readonly idempotencyKey: string;
-  readonly message: MessageView;
-  readonly seq: number;
-};
+/** Socket payloads (`@chat-rsa/contracts/messaging-socket`) tagged with a local arrival counter. */
+export type MessageAckSignal = MessageAckPayload & { readonly seq: number };
 
-export type RoomReceiptMap = Readonly<
-  Record<number, { readonly delivered: null | string; readonly read: null | string }>
->;
+/** Receipt watermarks per member id (`RoomReceiptView` without the id). */
+export type RoomReceiptMap = Readonly<Record<number, Omit<RoomReceiptView, 'userId'>>>;
 
-export type RoomRotatedSignal = {
-  readonly keyEpoch: number;
-  readonly roomId: string;
-  readonly seq: number;
-};
+export type RoomRotatedSignal = RoomRotatedPayload & { readonly seq: number };
 
-export type SenderKeysAvailableSignal = {
-  readonly keyEpoch: number;
-  readonly roomId: string;
-  readonly senderId: number;
-  readonly seq: number;
-};
+export type SenderKeysAvailableSignal = SenderKeysAvailablePayload & { readonly seq: number };
 
-export type SocketErrorSignal = {
-  readonly code: SocketErrorCode;
-  readonly message: string;
-  readonly ref: null | string;
-  readonly seq: number;
-};
+export type SocketErrorSignal = SocketErrorPayload & { readonly seq: number };
 
 /** Opens the Socket.IO client; tests replace it with a fake socket. */
 export const SOCKET_IO_CONNECT = new InjectionToken<

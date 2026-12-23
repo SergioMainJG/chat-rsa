@@ -2,8 +2,9 @@
 # everything else (secrets, build outputs, caches, legacy src/, tests) stays out.
 .git/
 .github/
-.env
-.env.*
+# Any env file at any depth (S9 B12); only the committed, secret-free example may enter.
+**/.env*
+!.env.example
 node_modules/
 **/node_modules/
 dist/

@@ -1,5 +1,6 @@
-// k6 load test for the messaging feature: REST rooms, keys, history and receipts, plus live `/ws`
-// sessions. Run it through `bun run test:load [smoke|load|stress]`, which starts the pinned
+// k6 load test for the messaging feature: REST rooms, keys, history and receipts, plus live
+// Socket.IO sessions (k6 has no Socket.IO client: `connect` speaks Engine.IO v4 / Socket.IO v5
+// framing over a plain WebSocket). Run it through `bun run test:load [smoke|load|stress]`, which starts the pinned
 // grafana/k6 image and deletes every user this run created.
 // test/load/messages.load.checks.sabotage.test.ts proves that each check below catches a real defect.
 import type { Options, Scenario } from 'k6/options';
@@ -24,10 +25,10 @@ import { WebSocket } from 'k6/websockets';
 declare const __ENV: Readonly<Record<string, string | undefined>>;
 
 const BASE_URL = __ENV.BASE_URL ?? 'http://localhost:3000';
-const WS_URL = `${BASE_URL.replace(/^http/u, 'ws')}/ws`;
+/** Engine.IO v4 straight over WebSocket, as `@nestjs/platform-socket.io` serves it. */
+const SOCKET_IO_URL = `${BASE_URL.replace(/^http/u, 'ws')}/socket.io/?EIO=4&transport=websocket`;
 const PROFILE = __ENV.PROFILE ?? 'smoke';
 const PASSWORD = 'correct-Horse-battery-st4ple';
-const SOCKET_PROTOCOL = 'chat-rsa.v1';
 /** Same rule as runUserPattern in k6-runner.ts: no default, so two runs never share names. */
 const RUN_ID = __ENV.RUN_ID ?? '';
 if (!/^[0-9a-z]{8,}$/u.test(RUN_ID)) {
@@ -55,8 +56,20 @@ const SESSION_COOKIE = 'chat_rsa_session';
 const SESSION_HINT_COOKIE = 'chat_rsa_session_hint';
 /** The session cookies' `Max-Age`: one token lifetime (TOKEN_LIFETIME_SECONDS). */
 const TOKEN_LIFETIME_SECONDS = 3600;
-/** Close code of a socket whose session ended (CloseCode.AuthFailed). */
-const AUTH_FAILED = 4001;
+/** `error` event code of a socket whose session ended; the server then disconnects it. */
+const AUTH_FAILED = 'auth_failed';
+/**
+ * Engine.IO v4 packet types (first character) and the Socket.IO v5 packet types that follow a `4`
+ * (message) packet: `40` connect, `41` disconnect, `42` event, `44` connect_error.
+ */
+const EIO_OPEN = '0';
+const EIO_CLOSE = '1';
+const EIO_PING = '2';
+const EIO_PONG = '3';
+const SIO_CONNECT = '40';
+const SIO_DISCONNECT = '41';
+const SIO_EVENT = '42';
+const SIO_CONNECT_ERROR = '44';
 const JWT_SEGMENT = /^[\w-]+$/u;
 
 type Claims = Readonly<Record<string, unknown>>;
@@ -407,8 +420,8 @@ function sortedIds(list: readonly number[]): string {
 /** REST surface: rooms, lookup, keys, membership rotation, sender keys, receipts and refresh. */
 type Client = {
   readonly close: () => void;
-  /** Resolves with the close code once the server closed the socket, or null after the timeout. */
-  readonly closed: () => Promise<null | number>;
+  /** Resolves true once the server disconnected the socket (`41` or a closed transport), else false. */
+  readonly disconnected: () => Promise<boolean>;
   /** Every frame received matching `match`, consumed or not. */
   readonly count: (match: (frame: Frame) => boolean) => number;
   /** Resolves with (and consumes) the first matching frame, or null after the timeout. */
@@ -547,17 +560,21 @@ async function delay(ms: number): Promise<void> {
   });
 }
 
-function frameOf(data: unknown): Frame | null {
+/**
+ * The frame of a Socket.IO event packet body (`[name, payload]`, after `42` and an optional ack
+ * id), as `{ type: name, ...payload }`; null when it is not one.
+ */
+function eventOf(body: string): Frame | null {
   try {
-    const parsed: unknown = typeof data === 'string' ? JSON.parse(data) : null;
-    return isFrame(parsed) ? parsed : null;
+    const parsed: unknown = JSON.parse(body.replace(/^\d+/u, ''));
+    if (!Array.isArray(parsed) || typeof parsed[0] !== 'string') {
+      return null;
+    }
+    const payload: unknown = parsed[1];
+    return { ...(isRecord(payload) ? payload : {}), type: parsed[0] };
   } catch {
     return null;
   }
-}
-
-function isFrame(value: unknown): value is Frame {
-  return isRecord(value) && typeof value.type === 'string';
 }
 
 function refresh(owner: User): void {
@@ -657,31 +674,42 @@ function senderKeys(sender: User, recipient: User, roomId: string, keyEpoch: num
   });
 }
 
-/** Opens `/ws` with the JWT as a bearer subprotocol; null when it fails to open. */
+/**
+ * Opens a Socket.IO connection to the default namespace with `{ token }` as its auth (S7): waits
+ * for the Engine.IO open packet, sends the namespace connect, answers every ping with a pong and
+ * resolves once the server accepts the connect; null when it refuses it or the socket fails.
+ */
 async function connect(token: string): Promise<Client | null> {
   return new Promise((resolve) => {
-    const ws = new WebSocket(WS_URL, null, {
-      headers: { 'Sec-WebSocket-Protocol': `${SOCKET_PROTOCOL}, bearer.${token}` },
-      tags: { name: '/ws' },
-    });
+    const ws = new WebSocket(SOCKET_IO_URL, null, { tags: { name: '/socket.io/' } });
     const seen: Frame[] = [];
     const pending: Frame[] = [];
-    let closeCode: null | number = null;
+    let connected = false;
+    let gone = false;
+    const settle = (client: Client | null): void => {
+      if (!connected) {
+        connected = true;
+        resolve(client);
+      }
+    };
     const client: Client = {
       close: () => {
+        if (!gone) {
+          ws.send(SIO_DISCONNECT);
+        }
         ws.close();
       },
-      closed: async () => {
+      count: (match) => seen.filter((frame) => match(frame)).length,
+      disconnected: async () => {
         const deadline = Date.now() + FRAME_TIMEOUT_MS;
         for (;;) {
-          if (closeCode !== null || Date.now() >= deadline) {
-            return closeCode;
+          if (gone || Date.now() >= deadline) {
+            return gone;
           }
-          // eslint-disable-next-line no-await-in-loop -- waits for the close event
+          // eslint-disable-next-line no-await-in-loop -- waits for the disconnect
           await delay(20);
         }
       },
-      count: (match) => seen.filter((frame) => match(frame)).length,
       next: async (match) => {
         const deadline = Date.now() + FRAME_TIMEOUT_MS;
         for (;;) {
@@ -697,27 +725,36 @@ async function connect(token: string): Promise<Client | null> {
         }
       },
       send: (frame) => {
-        ws.send(JSON.stringify(frame));
+        const { type, ...payload } = frame;
+        ws.send(`${SIO_EVENT}${JSON.stringify([type, payload])}`);
       },
     };
     ws.addEventListener('message', (event) => {
-      const frame = 'data' in event ? frameOf(event.data) : null;
-      if (frame) {
-        seen.push(frame);
-        pending.push(frame);
+      const data = 'data' in event && typeof event.data === 'string' ? event.data : '';
+      if (data === EIO_PING) {
+        ws.send(EIO_PONG);
+      } else if (data.startsWith(EIO_OPEN)) {
+        ws.send(`${SIO_CONNECT}${JSON.stringify({ token })}`);
+      } else if (data.startsWith(SIO_EVENT)) {
+        const frame = eventOf(data.slice(SIO_EVENT.length));
+        if (frame) {
+          seen.push(frame);
+          pending.push(frame);
+        }
+      } else if (data.startsWith(SIO_CONNECT)) {
+        settle(client);
+      } else if (data.startsWith(SIO_CONNECT_ERROR)) {
+        settle(null);
+      } else if (data === SIO_DISCONNECT || data === EIO_CLOSE) {
+        gone = true;
       }
     });
-    ws.addEventListener('close', (event) => {
-      // k6 passes the close frame's code, which @types/k6 does not declare.
-      const fields: Readonly<Record<string, unknown>> = { ...event };
-      const { code } = fields;
-      closeCode = typeof code === 'number' ? code : 0;
-    });
-    ws.addEventListener('open', () => {
-      resolve(client);
+    ws.addEventListener('close', () => {
+      gone = true;
+      settle(null);
     });
     ws.addEventListener('error', () => {
-      resolve(null);
+      settle(null);
     });
   });
 }
@@ -873,6 +910,10 @@ function isAuthRefreshed(frame: Frame): boolean {
   return frame.type === 'auth.refreshed';
 }
 
+function isSessionEnded(frame: Frame): boolean {
+  return frame.type === 'error' && frame.code === AUTH_FAILED;
+}
+
 /** `auth.refreshed` announces exactly the `exp` of `token`. */
 function announces(frame: Frame | null, token: null | string): boolean {
   const exp = token === null ? undefined : claimsOf(token)?.exp;
@@ -885,8 +926,9 @@ function announces(frame: Frame | null, token: null | string): boolean {
 
 /**
  * A fresh session of `user` with one open socket: an HTTP refresh pushes `auth.refreshed` to it, an
- * `auth.refresh` frame with the new token is accepted, and signing out closes it with 4001. Users
- * take turns, so no name spends more than a few tokens of its sign-in bucket.
+ * `auth.refresh` event with the new token is accepted, and signing out ends it with an `error`
+ * event of code `auth_failed` and a disconnect. Users take turns, so no name spends more than a few
+ * tokens of its sign-in bucket.
  */
 function isReady(frame: Frame): boolean {
   return frame.type === 'ready';
@@ -995,18 +1037,21 @@ async function sessionSockets(user: undefined | User): Promise<void> {
     check(accepted, {
       'an auth.refresh frame with a fresh token is accepted': (frame) => announces(frame, renewed),
     });
-    const signedOut = api('POST', '/api/auth/sign-out', {
-      expected: [204],
-      token: renewed ?? token,
-    });
-    const code = (await socket?.closed()) ?? null;
-    check(code, {
-      'sign-out closes the session socket with 4001': (closed) =>
-        signedOut.status === 204 && closed === AUTH_FAILED,
-    });
+    await signOutEnds(socket, renewed ?? token);
   } finally {
     socket?.close();
   }
+}
+
+/** Signing out ends the session socket: an `error` event of code `auth_failed`, then a disconnect. */
+async function signOutEnds(socket: Client | null, token: string): Promise<void> {
+  const signedOut = api('POST', '/api/auth/sign-out', { expected: [204], token });
+  const refusal = socket === null ? null : await socket.next(isSessionEnded);
+  const gone = socket === null ? false : await socket.disconnected();
+  check(refusal, {
+    'sign-out disconnects the session socket with auth_failed': (frame) =>
+      signedOut.status === 204 && frame !== null && gone,
+  });
 }
 
 /** Stress only: one user fires BURST requests at once and must be answered with 429s. */
