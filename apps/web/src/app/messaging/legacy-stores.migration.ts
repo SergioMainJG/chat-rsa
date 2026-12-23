@@ -1,16 +1,22 @@
+import type { MessagingLogger } from './messaging-logger';
+
 import { requestResult, transactionDone } from './indexed-db';
 
 /**
  * One-time move of the Bun app's per-user stores into the Angular ones (S9 F5):
  * `chat-rsa.messages.<userId>` (decrypted plaintext) and `chat-rsa.outbox.<userId>` (queued
  * messages). Records are copied into the target database, then the legacy database is deleted, so
- * plaintext never stays twice on the device. A record already in the target is kept as it is. A
- * failure before the copy commits leaves the legacy database for the next start; a second run finds
- * nothing left and does nothing. A deletion another tab blocks (the Bun app still open) is not
- * waited for: the copies are in place, the browser finishes the deletion once that tab closes, and
- * a later start that still finds the database copies (keeping what is stored) and deletes it again.
- * The key database `chat-rsa.keys.<userId>` (v4) is shared with the Angular app and is never
- * touched here.
+ * plaintext never stays twice on the device. A record already in the target is kept as it is.
+ * `createdAt` is stored as the API sends it (`Date#toISOString()`), so a migrated message matches
+ * the F-22 binding of the message the API delivers (S9 R18). When any row cannot be migrated (part
+ * of its binding or its queue time is missing or unreadable), the rows that can are copied, the
+ * legacy database is kept and a warning without content is logged (S9 R19); the next start copies
+ * again and keeps what is stored. A failure before the copy commits leaves the legacy database for
+ * the next start; a second run after a deletion finds nothing left and does nothing. A deletion
+ * another tab blocks (the Bun app still open) is not waited for: the copies are in place, the
+ * browser finishes the deletion once that tab closes, and a later start that still finds the
+ * database copies (keeping what is stored) and deletes it again. The key database
+ * `chat-rsa.keys.<userId>` (v4) is shared with the Angular app and is never touched here.
  */
 
 export const LEGACY_MESSAGE_DATABASE = 'chat-rsa.messages';
@@ -44,9 +50,11 @@ export async function migrateLegacyMessages(
   userId: number,
   target: IDBDatabase,
   storeName: string,
+  logger: MessagingLogger,
 ): Promise<void> {
   await migrate(factory, `${LEGACY_MESSAGE_DATABASE}.${userId}`, LEGACY_MESSAGE_STORE, {
     keyOf: (record: MigratedPlaintext) => record.id,
+    logger,
     parse: toMigratedPlaintext,
     storeName,
     target,
@@ -62,9 +70,11 @@ export async function migrateLegacyOutbox(
   userId: number,
   target: IDBDatabase,
   storeName: string,
+  logger: MessagingLogger,
 ): Promise<void> {
   await migrate(factory, `${LEGACY_OUTBOX_DATABASE}.${userId}`, LEGACY_OUTBOX_STORE, {
     keyOf: (entry: MigratedOutboxEntry) => entry.idempotencyKey,
+    logger,
     parse: toMigratedOutboxEntry,
     storeName,
     target,
@@ -90,6 +100,7 @@ async function migrate<T>(
   legacyStore: string,
   into: {
     readonly keyOf: (record: T) => string;
+    readonly logger: MessagingLogger;
     readonly parse: (value: unknown) => null | T;
     readonly storeName: string;
     readonly target: IDBDatabase;
@@ -124,6 +135,14 @@ async function migrate<T>(
     }
     await done;
   }
+  const unmigrated = rows.length - records.length;
+  if (unmigrated > 0) {
+    // Deleting now would lose those rows for good: keep the database for a later fix (S9 R19).
+    into.logger.warn(
+      `Kept legacy IndexedDB database ${legacyName}: ${unmigrated} of ${rows.length} rows could not be migrated`,
+    );
+    return;
+  }
   await deleteUnlessBlocked(factory, legacyName);
 }
 
@@ -153,15 +172,16 @@ function toMigratedOutboxEntry(value: unknown): MigratedOutboxEntry | null {
   }
   const row: Readonly<Record<string, unknown>> = { ...value };
   const { idempotencyKey, queuedAt, roomId, text } = row;
+  const createdAt = toIsoTime(queuedAt);
   if (
     !isNonEmptyString(idempotencyKey) ||
-    !isNonEmptyString(queuedAt) ||
+    createdAt === null ||
     !isNonEmptyString(roomId) ||
     typeof text !== 'string'
   ) {
     return null;
   }
-  return { createdAt: queuedAt, idempotencyKey, roomId, status: 'pending', text };
+  return { createdAt, idempotencyKey, roomId, status: 'pending', text };
 }
 
 function toMigratedPlaintext(value: unknown): MigratedPlaintext | null {
@@ -169,17 +189,33 @@ function toMigratedPlaintext(value: unknown): MigratedPlaintext | null {
     return null;
   }
   const row: Readonly<Record<string, unknown>> = { ...value };
-  const { createdAt, id, idempotencyKey, roomId, senderId, text } = row;
+  const { id, idempotencyKey, roomId, senderId, text } = row;
+  const createdAt = toIsoTime(row['createdAt']);
   if (
     !isNonEmptyString(id) ||
     typeof senderId !== 'number' ||
     !Number.isInteger(senderId) ||
     !isNonEmptyString(roomId) ||
-    !isNonEmptyString(createdAt) ||
+    createdAt === null ||
     !isNonEmptyString(idempotencyKey) ||
     typeof text !== 'string'
   ) {
     return null;
   }
   return { createdAt, id, idempotencyKey, roomId, senderId, text };
+}
+
+/**
+ * A legacy time (an ISO 8601 string in any offset, a `Date` or epoch milliseconds) in the API's
+ * `Date#toISOString()` form, or null when it does not name a valid instant.
+ */
+function toIsoTime(value: unknown): null | string {
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? null : time.toISOString();
 }
