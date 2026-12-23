@@ -1,4 +1,0 @@
-User-agent: *
-Disallow: /chat
-Disallow: /api/
-Disallow: /ws
