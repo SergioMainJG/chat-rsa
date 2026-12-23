@@ -34,7 +34,7 @@ const LIVE: readonly Case[] = [
     ['message.new reaches the other member', 'retry is not fanned out again'],
     false,
   ],
-  ['no-upgrade', 'every /ws upgrade is refused', ['ws upgrade opens both sockets'], false],
+  ['no-upgrade', 'every socket connect is refused', ['ws upgrade opens both sockets'], false],
   ['ready-without-rooms', 'ready lists no rooms', ['ready lists the room'], false],
   ['no-receipt-push', 'receipt frames are never pushed', ['read receipt reaches the sender'], false],
   ['no-rotation-push', 'room.rotated is never pushed', ['a join rotates the epoch for live sockets'], false],
@@ -59,7 +59,7 @@ const LIVE: readonly Case[] = [
   [
     'sign-out-keeps-sockets',
     'sign-out leaves the session sockets open',
-    ['sign-out closes the session socket with 4001'],
+    ['sign-out disconnects the session socket with auth_failed'],
     false,
   ],
 ];

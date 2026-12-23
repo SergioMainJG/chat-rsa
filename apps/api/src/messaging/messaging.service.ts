@@ -2,8 +2,10 @@ import type { PublicUser } from '@chat-rsa/contracts/auth';
 import type {
   HistoryPage,
   IdentityKeyView,
+  RoomReceiptView,
   RoomSummary,
   SenderKeyEnvelopeView,
+  UploadSenderKeysResponse,
 } from '@chat-rsa/contracts/messaging';
 
 import { Inject, Injectable } from '@nestjs/common';
@@ -21,7 +23,6 @@ import {
   MESSAGING_REPOSITORY,
   type MessagingRepository,
   type PersistMessageResult,
-  type ReceiptView,
 } from './messaging.repository.js';
 import {
   assertUuid,
@@ -99,7 +100,7 @@ export class MessagingService {
     return serializeHistoryPage(page);
   }
 
-  async listReceipts(actorId: number, roomId: string): Promise<ReceiptView[]> {
+  async listReceipts(actorId: number, roomId: string): Promise<RoomReceiptView[]> {
     const validRoomId = assertUuid(roomId);
     return this.executeDb(async () => this.repo.listReceipts(actorId, validRoomId));
   }
@@ -132,7 +133,7 @@ export class MessagingService {
     roomId: string,
     kind: 'delivered' | 'read',
     messageId: string,
-  ): Promise<ReceiptView> {
+  ): Promise<RoomReceiptView> {
     const validRoomId = assertUuid(roomId);
     const validMsgId = assertUuid(messageId, 'messageId');
     return this.executeDb(async () =>
@@ -189,7 +190,7 @@ export class MessagingService {
     actorId: number,
     roomId: string,
     rawBody: unknown,
-  ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+  ): Promise<UploadSenderKeysResponse> {
     const validRoomId = assertUuid(roomId);
     const { envelopes, keyEpoch } = validateUploadSenderKeysBody(rawBody);
     const result = await this.executeDb(async () =>

@@ -5,15 +5,19 @@
 # Follows https://docs.nestjs.com/deployment: multi-stage build (Bun installs workspaces, Node 26
 # compiles Angular into apps/api/public and NestJS into apps/api/dist), slim Node 26 runtime
 # running as unprivileged user `node` (UID 1000). Postgres and Valkey are external services.
-
-ARG NODE_VERSION=26
-ARG BUN_VERSION=1.4.4
+#
+# Base images are pinned by digest (S9 B12): the multi-arch index digest of each tag, so a tag
+# that moves upstream cannot change the build. To update, resolve the tag's current index digest
+# (`podman manifest inspect` or the registry API `Docker-Content-Digest`) and bump tag and digest
+# together; the tag stays in the reference for readability and is ignored when a digest is set.
 
 # --- Bun binary stage --------------------------------------------------------------------------
-FROM docker.io/oven/bun:${BUN_VERSION}-alpine AS bun
+# oven/bun:1.4.4-alpine
+FROM docker.io/oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS bun
 
 # --- Builder: install all workspace deps and build Angular + NestJS ----------------------------
-FROM docker.io/library/node:${NODE_VERSION}-alpine AS build
+# node:26-alpine
+FROM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 
@@ -30,7 +34,8 @@ COPY apps/web ./apps/web
 RUN bun run --cwd apps/web build && bun run --cwd apps/api build
 
 # --- Production dependencies only --------------------------------------------------------------
-FROM docker.io/oven/bun:${BUN_VERSION}-alpine AS prod-deps
+# oven/bun:1.4.4-alpine
+FROM docker.io/oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS prod-deps
 WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
@@ -40,7 +45,8 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN bun install --frozen-lockfile --production --ignore-scripts
 
 # --- Runtime: slim Node 26 image, non-root `node` user (UID 1000) ------------------------------
-FROM docker.io/library/node:${NODE_VERSION}-alpine
+# node:26-alpine
+FROM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 WORKDIR /app
 
 ENV NODE_ENV=production \

@@ -1,7 +1,9 @@
 // The real HTTP server and WebSocket gateway, wired to the in-memory adapters as app.composition.ts
 // wires the real ones, with one switchable defect per sabotage. The `honest` mode IS the real
 // contract (same controllers, use cases, guards, gateway and default rate-limit policies as
-// main.ts), so a probe that fails against a sabotage proves k6 caught that defect.
+// main.ts), so a probe that fails against a sabotage proves k6 caught that defect. The k6 script
+// speaks Socket.IO (S7), so socket-io-bridge.ts serves `/socket.io/` in front of the gateway's `/ws`
+// and forwards every other request to the server unchanged.
 import type { SocketConnection } from '../../../src/backend/messaging/presentation/messaging.socket.connection.ts';
 import type { UserId } from '../../../src/backend/user/domain/user.value-objects.ts';
 import type { Profile } from '../k6-runner.ts';
@@ -69,6 +71,7 @@ import {
   createUserController,
 } from '../../../src/backend/user/presentation/user.controller.ts';
 import { type ProbeRun, runK6Against } from './k6-probe.test-support.ts';
+import { startSocketIoBridge } from './socket-io-bridge.ts';
 
 export const MESSAGES_SABOTAGES = [
   'honest',
@@ -548,10 +551,12 @@ export function startFakeMessagesServer(sabotage: MessagesSabotage): FakeMessage
   });
 
   rewriteOutgoingFrames(server, FRAME_REWRITES[sabotage]);
+  const bridge = startSocketIoBridge(`http://localhost:${server.port}`);
 
   return {
-    baseUrl: `http://localhost:${server.port}`,
+    baseUrl: bridge.baseUrl,
     stop: async () => {
+      await bridge.stop();
       await gateway.drain();
       await server.stop(true);
     },

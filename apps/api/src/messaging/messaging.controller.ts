@@ -2,9 +2,11 @@ import type { PublicUser } from '@chat-rsa/contracts/auth';
 import type {
   HistoryPage,
   IdentityKeyView,
-  MessageView,
+  RoomReceiptView,
   RoomSummary,
   SenderKeyEnvelopeView,
+  SendMessageResponse,
+  UploadSenderKeysResponse,
 } from '@chat-rsa/contracts/messaging';
 import type { Request } from 'express';
 
@@ -25,8 +27,6 @@ import {
   Req,
 } from '@nestjs/common';
 import { Idempotent } from '@nestjs/idempotency';
-
-import type { ReceiptView } from './messaging.repository.js';
 
 import { MessagingService } from './messaging.service.js';
 
@@ -90,7 +90,7 @@ export class MessagingController {
     @CurrentUser() user: PublicUser,
     @Param('roomId') roomId: string,
     @Req() req: Request,
-  ): Promise<ReceiptView[]> {
+  ): Promise<RoomReceiptView[]> {
     assertNoQueryParams(req);
     return this.messaging.listReceipts(user.id, roomId);
   }
@@ -156,7 +156,7 @@ export class MessagingController {
     @CurrentUser() user: PublicUser,
     @Param('roomId') roomId: string,
     @Body() body: Record<string, unknown>,
-  ): Promise<{ readonly duplicate: boolean; readonly message: MessageView }> {
+  ): Promise<SendMessageResponse> {
     return this.messaging.sendMessage(user.id, { ...body, roomId });
   }
 
@@ -167,7 +167,7 @@ export class MessagingController {
     @CurrentUser() user: PublicUser,
     @Param('roomId') roomId: string,
     @Body() body: unknown,
-  ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+  ): Promise<UploadSenderKeysResponse> {
     return this.messaging.uploadSenderKeyEnvelopes(user.id, roomId, body);
   }
 }

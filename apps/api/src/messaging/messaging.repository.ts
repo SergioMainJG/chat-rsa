@@ -3,8 +3,11 @@ import type {
   HistoryPage,
   IdentityKeyView,
   MessageView,
+  RoomReceiptView,
   RoomSummary,
   SenderKeyEnvelopeView,
+  SendMessageResponse,
+  UploadSenderKeysResponse,
 } from '@chat-rsa/contracts/messaging';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
@@ -57,7 +60,7 @@ export type MessagingRepository = {
     roomId: string,
     query: ValidatedHistoryQuery,
   ) => Promise<HistoryPage>;
-  listReceipts: (actorId: number, roomId: string) => Promise<ReceiptView[]>;
+  listReceipts: (actorId: number, roomId: string) => Promise<RoomReceiptView[]>;
   listRoomsForUser: (userId: number) => Promise<RoomSummary[]>;
   listSenderKeyEnvelopes: (
     actorId: number,
@@ -79,7 +82,7 @@ export type MessagingRepository = {
     roomId: string,
     kind: 'delivered' | 'read',
     messageId: string,
-  ) => Promise<ReceiptView>;
+  ) => Promise<RoomReceiptView>;
   removeSelf: (actorId: number, roomId: string) => Promise<RoomSummary>;
   upsertIdentityKey: (userId: number, input: ValidatedPublishIdentity) => Promise<IdentityKeyView>;
   upsertSenderKeyEnvelopes: (
@@ -87,22 +90,17 @@ export type MessagingRepository = {
     roomId: string,
     keyEpoch: number,
     envelopes: readonly ValidatedEnvelopeInput[],
-  ) => Promise<{ readonly keyEpoch: number; readonly stored: number }>;
+  ) => Promise<UploadSenderKeysResponse>;
 };
 
 /** Writes the outbox entry of a new message through `tx`, the transaction that inserts it. */
 export type EnqueueMessageCreated = (tx: unknown, message: MessageView) => Promise<void>;
 
-export type PersistMessageResult = {
-  readonly duplicate: boolean;
-  readonly message: MessageView;
-};
+/** The wire answer of a send (`@chat-rsa/contracts/messaging`). */
+export type PersistMessageResult = SendMessageResponse;
 
-export type ReceiptView = {
-  readonly delivered: null | string;
-  readonly read: null | string;
-  readonly userId: number;
-};
+/** The wire receipt type (`@chat-rsa/contracts/messaging`), under the name test doubles import. */
+export type ReceiptView = RoomReceiptView;
 
 @Injectable()
 export class DrizzleMessagingRepository implements MessagingRepository {
@@ -273,7 +271,7 @@ export class DrizzleMessagingRepository implements MessagingRepository {
     return { messages: mapped, nextBefore };
   }
 
-  async listReceipts(actorId: number, roomId: string): Promise<ReceiptView[]> {
+  async listReceipts(actorId: number, roomId: string): Promise<RoomReceiptView[]> {
     await this.getRoomForMember(actorId, roomId);
     const rows = await this.db
       .select({
@@ -425,7 +423,7 @@ export class DrizzleMessagingRepository implements MessagingRepository {
     roomId: string,
     kind: 'delivered' | 'read',
     messageId: string,
-  ): Promise<ReceiptView> {
+  ): Promise<RoomReceiptView> {
     await this.getRoomForMember(actorId, roomId);
     const target = await this.db
       .select({ id: messages.id })
@@ -514,7 +512,7 @@ export class DrizzleMessagingRepository implements MessagingRepository {
     roomId: string,
     keyEpoch: number,
     envelopes: readonly ValidatedEnvelopeInput[],
-  ): Promise<{ readonly keyEpoch: number; readonly stored: number }> {
+  ): Promise<UploadSenderKeysResponse> {
     const room = await this.getRoomForMember(actorId, roomId);
     if (keyEpoch !== room.keyEpoch) {
       throw new ConflictException('Room key epoch is stale');
