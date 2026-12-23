@@ -4,7 +4,8 @@
  * auto-incremented), and `get`, `getAll`, `getAllKeys`, `put`, `add` and `delete` in transactions
  * that complete once their requests succeeded. Requests answer asynchronously, like a browser. A
  * blocked `deleteDatabase` stays pending, and an `open` of that name waits behind it (as in a
- * browser) until `unblockDeletes` or `failBlockedDeletes` settles it.
+ * browser) until `unblockDeletes` or `failBlockedDeletes` settles it. Writes to a database named in
+ * `failedWrites` fail, and so does their transaction.
  */
 
 export type FakeDatabaseSeed = {
@@ -26,6 +27,11 @@ export type FakeIndexedDb = {
    * `blockedDeletes`; opens waiting behind them then run.
    */
   readonly failBlockedDeletes: () => void;
+  /**
+   * Names of databases whose writes fail: every `put`, `add` and `delete` request fires `error`
+   * without changing a row, and its transaction fires `error` instead of `complete`.
+   */
+  readonly failedWrites: Set<string>;
   /** Names of the databases that exist now. */
   readonly names: () => readonly string[];
   /** Records of one object store, or undefined when the database or store does not exist. */
@@ -78,6 +84,7 @@ export function createFakeIndexedDb(
   }
   const deleted: string[] = [];
   const blockedDeletes = new Set<string>();
+  const failedWrites = new Set<string>();
   /** Blocked deletions still pending, by database name. */
   const pendingDeletes = new Map<string, FakeRequest[]>();
   /** Opens waiting behind a pending deletion of their database, by name. */
@@ -142,7 +149,7 @@ export function createFakeIndexedDb(
           state = { stores: new Map(), version: 0 };
           databases.set(name, state);
         }
-        const connection = fakeConnection(name, state);
+        const connection = fakeConnection(name, state, failedWrites);
         request.result = connection;
         if (wanted > oldVersion) {
           state.version = wanted;
@@ -171,6 +178,7 @@ export function createFakeIndexedDb(
     failBlockedDeletes: () => {
       settlePendingDeletes('error');
     },
+    failedWrites,
     names: () => [...databases.keys()],
     records: (database, store) => {
       const rows = databases.get(database)?.stores.get(store)?.rows;
@@ -187,7 +195,11 @@ function asOpenRequest(request: FakeRequest): IDBOpenDBRequest {
   return request as unknown as IDBOpenDBRequest;
 }
 
-function fakeConnection(name: string, state: DatabaseState): IDBDatabase {
+function fakeConnection(
+  name: string,
+  state: DatabaseState,
+  failedWrites: ReadonlySet<string>,
+): IDBDatabase {
   const connection = {
     close(): void {
       // Nothing to release.
@@ -203,7 +215,7 @@ function fakeConnection(name: string, state: DatabaseState): IDBDatabase {
     },
     transaction(storeNames: readonly string[] | string) {
       const names = typeof storeNames === 'string' ? [storeNames] : [...storeNames];
-      return fakeTransaction(state, names);
+      return fakeTransaction(state, names, () => failedWrites.has(name));
     },
     get version() {
       return state.version;
@@ -230,7 +242,11 @@ function fakeRequest(): FakeRequest {
   return request;
 }
 
-function fakeTransaction(state: DatabaseState, names: readonly string[]): IDBTransaction {
+function fakeTransaction(
+  state: DatabaseState,
+  names: readonly string[],
+  writesFail: () => boolean,
+): IDBTransaction {
   const target = new EventTarget();
   let pending = 0;
   let finished = false;
@@ -260,6 +276,13 @@ function fakeTransaction(state: DatabaseState, names: readonly string[]): IDBTra
     });
     return request;
   };
+  const write = (work: () => unknown): FakeRequest =>
+    run(() => {
+      if (writesFail()) {
+        throw new DOMException('Write failed', 'UnknownError');
+      }
+      return work();
+    });
   finishSoon();
 
   const transaction = Object.assign(target, {
@@ -271,14 +294,14 @@ function fakeTransaction(state: DatabaseState, names: readonly string[]): IDBTra
       }
       return {
         add: (value: unknown) =>
-          run(() => {
+          write(() => {
             if (store.rows.has(keyOf(store, value))) {
               throw new DOMException('Key already exists', 'ConstraintError');
             }
             return putRow(store, value);
           }),
         delete: (key: IDBValidKey) =>
-          run(() => {
+          write(() => {
             store.rows.delete(keyText(key));
             return null;
           }),
@@ -286,7 +309,7 @@ function fakeTransaction(state: DatabaseState, names: readonly string[]): IDBTra
         getAll: () => run(() => [...store.rows.values()].map((row) => structuredClone(row))),
         getAllKeys: () =>
           run(() => [...store.rows.values()].map((row) => fieldOf(row, store.keyPath))),
-        put: (value: unknown) => run(() => putRow(store, value)),
+        put: (value: unknown) => write(() => putRow(store, value)),
       };
     },
   });
