@@ -204,6 +204,9 @@ describe('Messaging contract (e2e, S9 B5/B6 and socket advisories)', () => {
 
       const welcomed = await ready;
       expect(welcomed.roomIds).toEqual([]);
+      const serverSocket = app.get(MessagingGateway).server.sockets.sockets.get(carolSocket.id ?? '');
+      expect(serverSocket).toBeDefined();
+      expect(serverSocket?.rooms.has(`room:${room.id}`)).toBe(false);
       const bobSocket = await connectReady(bob.token);
       await expectOnlyMembersReceive(alice.token, after, bobSocket, carolSocket);
     });

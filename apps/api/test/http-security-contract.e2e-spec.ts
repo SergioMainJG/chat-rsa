@@ -4,6 +4,7 @@ import type { App } from 'supertest/types.js';
 
 import { Test, type TestingModule } from '@nestjs/testing';
 import { randomInt, randomUUID } from 'node:crypto';
+import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import request from 'supertest';
 
 import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
@@ -35,6 +36,49 @@ const LEGACY_CSP = [
   "style-src 'self'",
 ].join(';');
 
+type RawResponse = { readonly body: string; readonly headers: IncomingHttpHeaders; readonly status: number };
+
+/** Body parsers Express or Nest would install; the app must run none of them (`APP_OPTIONS`). */
+const BODY_PARSER_LAYERS = new Set(['jsonParser', 'rawParser', 'textParser', 'urlencodedParser']);
+
+/** The names of the layers of an Express 5 app's router (`app.router.stack`), or `null` when it has none. */
+function routerLayerNames(express: unknown): null | string[] {
+  const router: unknown = typeof express === 'function' ? Reflect.get(express, 'router') : undefined;
+  const stack: unknown = typeof router === 'function' ? Reflect.get(router, 'stack') : undefined;
+  if (!Array.isArray(stack)) {
+    return null;
+  }
+  return stack.map((layer: unknown) =>
+    typeof layer === 'object' && layer !== null ? String(Reflect.get(layer, 'name')) : '',
+  );
+}
+
+/** A POST sent with `node:http`, so `path` reaches the server byte for byte (no client normalisation). */
+async function rawPost(port: number, path: string, contentType: string, body: string): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        headers: { 'content-length': String(Buffer.byteLength(body)), 'content-type': contentType },
+        host: '127.0.0.1',
+        method: 'POST',
+        path,
+        port,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({ body: Buffer.concat(chunks).toString('utf8'), headers: res.headers, status: res.statusCode ?? 0 });
+        });
+        res.on('error', reject);
+      },
+    );
+    // The server may answer (413) before it read the whole body and close the socket.
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 function setCookies(res: request.Response): string[] {
   const raw: unknown = res.headers['set-cookie'];
   return Array.isArray(raw) ? raw.map(String) : [];
@@ -43,6 +87,7 @@ function setCookies(res: request.Response): string[] {
 describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
   let app: INestApplication<App>;
   let moduleRef: TestingModule;
+  let port: number;
   const users = new InMemoryUsersRepository(randomInt(1_000_000, 1_000_000_000));
   const messaging = new InMemoryMessagingRepository(users);
 
@@ -72,7 +117,8 @@ describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
       .useValue(messaging)
       .compile();
     app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
-    await app.init();
+    await app.listen(0, '127.0.0.1');
+    port = Number(new URL(await app.getUrl()).port);
   });
 
   afterAll(async () => {
@@ -203,6 +249,70 @@ describe('HTTP security contract (e2e, S9 B8/B11 and advisories)', () => {
 
       expect(res.body).toMatchObject({ message: 'Content-Type must be application/json', statusCode: 415 });
       expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    // Raw paths Express still routes to sign-in (letter case, `;` suffix, `//`, `/./`): the guard reads them as `/api`.
+    describe.each(['/aPi/AuTh/sign-in', '/api/auth/sign-in;x', '/api//auth/sign-in', '/api/./auth/sign-in'])(
+      'raw path %s',
+      (path) => {
+        it('answers 415 to a text/plain body and sets no cookie', async () => {
+          const res = await rawPost(
+            port,
+            path,
+            'text/plain',
+            JSON.stringify({ name: 'alice', password: STRONG_PASSWORD }),
+          );
+
+          expect(res.status).toBe(415);
+          expect(JSON.parse(res.body)).toMatchObject({
+            message: 'Content-Type must be application/json',
+            statusCode: 415,
+          });
+          expect(res.headers['set-cookie']).toBeUndefined();
+        });
+
+        it('answers 413 to a 70 000-character JSON body and sets no cookie', async () => {
+          const body = JSON.stringify({ name: 'alice', password: 'a'.repeat(70_000) });
+          const res = await rawPost(port, path, 'application/json', body);
+
+          expect(res.status).toBe(413);
+          expect(JSON.parse(res.body)).toMatchObject({
+            message: `Request body must be at most ${String(MAX_BODY)} bytes`,
+            statusCode: 413,
+          });
+          expect(res.headers['set-cookie']).toBeUndefined();
+        });
+      },
+    );
+
+    // Raw paths that reach no route: no handler ever reads their body.
+    it.each(['//api/auth/sign-in', '/%61pi/auth/sign-in', '/api;x/auth/sign-in'])(
+      'answers 404 to raw path %s (text/plain or oversized JSON), and sets no cookie',
+      async (path) => {
+        const plain = await rawPost(
+          port,
+          path,
+          'text/plain',
+          JSON.stringify({ name: 'alice', password: STRONG_PASSWORD }),
+        );
+        const big = await rawPost(
+          port,
+          path,
+          'application/json',
+          JSON.stringify({ name: 'alice', password: 'a'.repeat(70_000) }),
+        );
+
+        expect([plain.status, big.status]).toEqual([404, 404]);
+        expect(plain.headers['set-cookie']).toBeUndefined();
+        expect(big.headers['set-cookie']).toBeUndefined();
+      },
+    );
+
+    it('runs no Express or Nest body parser: the router stack has no parser layer', () => {
+      const names = routerLayerNames(app.getHttpAdapter().getInstance());
+
+      expect(names?.length).toBeGreaterThan(0);
+      expect(names?.filter((name) => BODY_PARSER_LAYERS.has(name))).toEqual([]);
     });
 
     it('answers 413 to an oversized body sent to /API/rooms, and stores nothing', async () => {

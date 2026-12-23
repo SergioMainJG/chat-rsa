@@ -1,8 +1,8 @@
 import type { PublicUser } from '@chat-rsa/contracts/auth';
-import type { INestApplication } from '@nestjs/common';
 import type { Socket } from 'socket.io-client';
 import type { App } from 'supertest/types.js';
 
+import { type INestApplication, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { decodeJwt, SignJWT } from 'jose';
@@ -22,6 +22,22 @@ import { isolateThrottler } from './support/isolated-throttler.js';
 import { connectSocket, countEvents, nextError, nextEvent, quietFor } from './support/socket-client.js';
 
 type Outcome = 'none' | 'ready' | `connect_error:${string}` | `error:${string}:${string}`;
+
+/** Lifetime of a short session's first token; the clock is frozen while it is used (`shortSession`). */
+const SHORT_SESSION_SECONDS = 2;
+/** `MAX_TOKEN_LENGTH` of the gateway: the longest token an `auth.refresh` event may carry. */
+const MAX_TOKEN_LENGTH = 4096;
+
+/** Collects the gateway's `Logger.error` lines (other contexts are ignored). */
+function captureGatewayErrors(): () => string[] {
+  const lines: string[] = [];
+  vi.spyOn(Logger.prototype, 'error').mockImplementation(function (this: Logger, ...args: unknown[]) {
+    if (Reflect.get(this, 'context') === 'MessagingGateway') {
+      lines.push(args.map(String).join(' '));
+    }
+  });
+  return () => [...lines];
+}
 
 /** Records every bucket key taken; answers an empty bucket for `denied` keys and throws while `failIp` is on. */
 class ScriptedRateLimiter extends InMemoryRateLimiter {
@@ -91,6 +107,15 @@ function expiryOf(token: string): string {
   return new Date((exp ?? 0) * 1000).toISOString();
 }
 
+/**
+ * Moves the frozen clock (`shortSession`) past `token`'s expiry, then waits (real time) until the expiry timer
+ * scheduled for it has fired: without a renewal it would find the session expired and end the socket.
+ */
+async function outliveFirstToken(token: string): Promise<void> {
+  vi.setSystemTime(Date.parse(expiryOf(token)) + 500);
+  await quietFor(SHORT_SESSION_SECONDS * 1000 + 500);
+}
+
 describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
   let app: INestApplication<App>;
   let baseUrl: string;
@@ -121,11 +146,17 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
       .sign(secret);
   }
 
-  /** A socket of a session that expires in 4 s, ready. */
+  /**
+   * A ready socket of a session whose token expires `SHORT_SESSION_SECONDS` after issue. The clock (`Date` only, timers
+   * stay real, shared with the in-process server) is frozen from the issue on, so however long the handshake and the
+   * refresh take under load the token is still valid and the expiry timer is due exactly `SHORT_SESSION_SECONDS` after
+   * it was scheduled; `outliveFirstToken` then moves the clock past that expiry.
+   */
   async function shortSession(): Promise<{ sessionId: string; socket: Socket; token: string; user: PublicUser }> {
     const { user } = await newUser();
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
     const sessionId = randomUUID();
-    const token = await shortToken(user, sessionId, 4);
+    const token = await shortToken(user, sessionId, SHORT_SESSION_SECONDS);
     const socket = connect(token);
     await nextEvent(socket, 'ready');
     return { sessionId, socket, token, user };
@@ -158,6 +189,7 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     limiter.denied.clear();
     limiter.failIp = false;
@@ -247,9 +279,27 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
       expect(await pushed).toEqual({ expiresAt: expiryOf(renewed) });
       const errors = countEvents(socket, 'error');
       // Past the first token's expiry: the old timer would have ended the socket by now.
-      await quietFor(Date.parse(expiryOf(token)) - Date.now() + 500);
+      await outliveFirstToken(token);
       expect(errors()).toBe(0);
       expect(socket.connected).toBe(true);
+    });
+
+    it("an HTTP refresh of one session pushes nothing to the same user's socket on another session", async () => {
+      const { token, user } = await newUser();
+      const other = await app.get(SessionTokenService).issueToken(user);
+      expect(decodeJwt(other.token)['sid']).not.toBe(decodeJwt(token)['sid']);
+      const socketA = connect(token);
+      const socketB = connect(other.token);
+      await Promise.all([nextEvent(socketA, 'ready'), nextEvent(socketB, 'ready')]);
+      const pushedA = nextEvent(socketA, 'auth.refreshed');
+      const pushedB = countEvents(socketB, 'auth.refreshed');
+
+      await request(app.getHttpServer()).post('/api/auth/refresh').set('Authorization', `Bearer ${token}`).expect(200);
+
+      await pushedA;
+      await quietFor(300);
+      expect(pushedB()).toBe(0);
+      expect(socketB.connected).toBe(true);
     });
 
     it('an auth.refresh event with a fresh token of the session answers auth.refreshed and moves the expiry', async () => {
@@ -265,7 +315,7 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
       expect(await answered).toEqual({ expiresAt: expiryOf(fresh.token) });
       const errors = countEvents(socket, 'error');
       // Past the first token's expiry: the old timer would have ended the socket by now.
-      await quietFor(Date.parse(expiryOf(token)) - Date.now() + 500);
+      await outliveFirstToken(token);
       expect(errors()).toBe(0);
       expect(socket.connected).toBe(true);
     });
@@ -273,32 +323,104 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
     it.each([
       ['a token of another session', 'other'],
       ['a revoked token of the session', 'revoked'],
+      ['a valid token of another user with the same session id', 'foreign-user'],
       ['no token', 'missing'],
+      ['an empty token', 'empty'],
+      ['a non-string token', 'number'],
+      [`a token longer than ${String(MAX_TOKEN_LENGTH)} characters`, 'too-long'],
+      ['no payload at all (legacy frame without a token)', 'no-payload'],
     ] as const)('an auth.refresh event with %s gets auth_failed and a disconnect', async (_label, kind) => {
       const { token, user } = await newUser();
       const sessionId = String(decodeJwt(token)['sid']);
       const socket = connect(token);
       await nextEvent(socket, 'ready');
       const tokens = app.get(SessionTokenService);
-      let payload: Record<string, unknown> = {};
-      if (kind === 'other') {
-        const other = await tokens.issueToken(user);
-        payload = { token: other.token };
-      } else if (kind === 'revoked') {
-        const fresh = await tokens.issueToken(user, { sessionId, sessionStartedAt: Math.floor(Date.now() / 1000) });
-        // Revoked in the store only (another instance signed it out): this socket was not told.
-        await tokens.revoke(sessionId);
-        payload = { token: fresh.token };
-      }
+      const sameSession = { sessionId, sessionStartedAt: Math.floor(Date.now() / 1000) };
+      // The event's payload for each case; 'no-payload' emits the event with no argument at all.
+      const payloads: Record<typeof kind, () => Promise<Record<string, unknown>>> = {
+        empty: async () => ({ token: '' }),
+        'foreign-user': async () => {
+          const stranger = await newUser();
+          const foreign = await tokens.issueToken(stranger.user, sameSession);
+          expect(await tokens.verifyToken(foreign.token)).toMatchObject({ sessionId, userId: stranger.user.id });
+          return { token: foreign.token };
+        },
+        missing: async () => ({}),
+        'no-payload': async () => ({}),
+        number: async () => ({ token: 12_345 }),
+        other: async () => {
+          const other = await tokens.issueToken(user);
+          return { token: other.token };
+        },
+        revoked: async () => {
+          const fresh = await tokens.issueToken(user, sameSession);
+          // Revoked in the store only (another instance signed it out): this socket was not told.
+          await tokens.revoke(sessionId);
+          return { token: fresh.token };
+        },
+        'too-long': async () => ({ token: 'a'.repeat(MAX_TOKEN_LENGTH + 1) }),
+      };
+      const payload = await payloads[kind]();
       const refreshed = countEvents(socket, 'auth.refreshed');
       const refused = nextError(socket, 'auth_failed');
       const disconnected = nextEvent<string>(socket, 'disconnect');
 
-      socket.emit('auth.refresh', payload);
+      if (kind === 'no-payload') {
+        socket.emit('auth.refresh');
+      } else {
+        socket.emit('auth.refresh', payload);
+      }
 
       expect(await refused).toEqual({ code: 'auth_failed', message: 'Token refresh rejected', ref: null });
       expect(await disconnected).toBe('io server disconnect');
       expect(refreshed()).toBe(0);
+    });
+
+    it('an auth.refresh event spends the frame bucket: with frame:<userId> empty it is rate_limited and disconnected', async () => {
+      const { token, user } = await newUser();
+      const sessionId = String(decodeJwt(token)['sid']);
+      const socket = connect(token);
+      await nextEvent(socket, 'ready');
+      const fresh = await app
+        .get(SessionTokenService)
+        .issueToken(user, { sessionId, sessionStartedAt: Math.floor(Date.now() / 1000) });
+      const frameKey = `frame:${String(user.id)}`;
+      limiter.denied.add(frameKey);
+      const before = limiter.taken.length;
+      const refreshed = countEvents(socket, 'auth.refreshed');
+      const refused = nextError(socket, 'rate_limited');
+      const disconnected = nextEvent<string>(socket, 'disconnect');
+
+      socket.emit('auth.refresh', { token: fresh.token });
+
+      expect(await refused).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: null });
+      expect(await disconnected).toBe('io server disconnect');
+      expect(limiter.taken.slice(before)).toEqual([frameKey]);
+      expect(refreshed()).toBe(0);
+    });
+
+    it('an auth.refresh whose token check fails (revocation store down) gets internal, is logged and disconnected', async () => {
+      const { token, user } = await newUser();
+      const sessionId = String(decodeJwt(token)['sid']);
+      const socket = connect(token);
+      await nextEvent(socket, 'ready');
+      const tokens = app.get(SessionTokenService);
+      const fresh = await tokens.issueToken(user, { sessionId, sessionStartedAt: Math.floor(Date.now() / 1000) });
+      vi.spyOn(tokens, 'verifyToken').mockRejectedValue(new Error('store unreachable'));
+      const errors = captureGatewayErrors();
+      const refreshed = countEvents(socket, 'auth.refreshed');
+      const refused = nextError(socket, 'internal');
+      const disconnected = nextEvent<string>(socket, 'disconnect');
+
+      socket.emit('auth.refresh', { token: fresh.token });
+
+      expect(await refused).toEqual({ code: 'internal', message: 'An unexpected error occurred', ref: null });
+      expect(await disconnected).toBe('io server disconnect');
+      expect(refreshed()).toBe(0);
+      expect(errors()).toEqual([
+        `auth.refresh refused (user ${String(user.id)}): revocation store failed: store unreachable`,
+      ]);
+      expect(errors().some((line) => line.includes(fresh.token) || line.includes(user.name))).toBe(false);
     });
   });
 
