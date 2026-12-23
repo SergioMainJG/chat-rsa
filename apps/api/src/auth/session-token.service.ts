@@ -2,7 +2,7 @@ import type { Response } from 'express';
 
 import { type PublicUser, SESSION_COOKIE, SESSION_HINT_COOKIE } from '@chat-rsa/contracts/auth';
 import { type Cache, CACHE_MANAGER } from '@nestjs/cache-manager';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { jwtVerify, SignJWT } from 'jose';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +28,7 @@ export type VerifiedSessionToken = {
 
 @Injectable()
 export class SessionTokenService {
+  private readonly logger = new Logger(SessionTokenService.name);
   private readonly secretKey: Uint8Array;
 
   constructor(
@@ -57,12 +58,17 @@ export class SessionTokenService {
     return readCookie(cookieHeader, SESSION_COOKIE);
   }
 
-  /** Fails closed if cache/Valkey is unreachable. */
+  /**
+   * Fails closed if cache/Valkey is unreachable, and logs the failure without the session id (S9
+   * R21).
+   */
   async isRevoked(sessionId: string): Promise<boolean> {
     try {
       const value = await this.cache.get<string>(`${REVOCATION_PREFIX}${sessionId}`);
       return value === '1';
-    } catch {
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Session treated as revoked: revocation store failed: ${message}`);
       return true;
     }
   }
