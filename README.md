@@ -172,7 +172,7 @@ It runs `node apps/api/dist/main.js` as the unprivileged `node` user on `node:26
 
 `.github/workflows/ci.yml` runs on pushes to `main`, on `v*` tags, and on pull requests:
 
-1. `quality`: formatting check (`bun fmt --check`), linting (`bun lint --max-warnings 0`), type checking (`bun run typecheck`), then `verify:api`, `verify:web`, the builds and Playwright.
-2. `integration`: runs after `quality` passes, executing the `apps/api` e2e suite and `test:integration` against PostgreSQL and Valkey service containers.
+1. `quality`: formatting check (`bun fmt --check`), linting (`bun lint --max-warnings 0`), type checking (`bun run typecheck`), then `verify:api` and `verify:web`.
+2. `integration`: runs after `quality` passes, executing the `apps/api` e2e suite, `test:integration`, the builds and Playwright against PostgreSQL and Valkey service containers.
 3. `image` (pull requests only): builds the `Containerfile` and smoke-tests it with `.github/scripts/image-smoke.sh`.
 4. `publish` (pushes only, after `integration`): builds the image, pushes it to `ghcr.io/<owner>/<repo>` by digest, smoke-tests that digest, and only then tags it (`main`, `latest`, and `sha-<short>` from `main`; `1.2.3`, `1.2`, and `sha-<short>` from a `v1.2.3` tag).
