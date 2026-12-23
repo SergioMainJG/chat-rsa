@@ -7,6 +7,7 @@ import { createRequestGuard } from './common/http/request-guard.middleware.js';
 import { requestContextMiddleware } from './common/request-context/request-context.js';
 import { type Env, parseTrustedOrigins } from './config/env.config.js';
 import { UNPREFIXED_PAGE_ROUTES } from './i18n/locale-redirect.controller.js';
+import { contentSecurityPolicyDirectives } from './static/content-security-policy.js';
 
 /**
  * Options every app is created with (`main.ts` and the e2e tests): no Nest body parsers, so no
@@ -31,26 +32,10 @@ export function configureApp<T extends INestApplication>(app: T): T {
   const trustedOrigins = parseTrustedOrigins(config.get('APP_ORIGINS', { infer: true }));
 
   app.useSecurityHeaders({
+    // Without a nonce here: only HTML pages need one, and StaticPagesModule replaces this header on
+    // each page with the same directives plus that page's style nonce. No 'unsafe-inline'.
     contentSecurityPolicy: {
-      directives: {
-        // Legacy was 'none'. The Angular build has `<base href="/es/">` (or `/en/`), and a base
-        // element is only honoured when base-uri allows its URL: under 'none' every page logs a CSP
-        // violation and relative URLs resolve against the page path instead. 'self' still refuses a
-        // foreign base.
-        'base-uri': ["'self'"],
-        'connect-src': ["'self'"],
-        'default-src': ["'self'"],
-        // No font-src: the build has no @font-face, so default-src 'self' applies (legacy).
-        'form-action': ["'self'"],
-        'frame-ancestors': ["'none'"],
-        'img-src': ["'self'", 'data:'],
-        'object-src': ["'none'"],
-        'script-src': ["'self'"],
-        'script-src-attr': ["'none'"],
-        // 'unsafe-inline' stays until the owner decides (T8: @angular/cdk drag-drop injects a <style>).
-        'style-src': ["'self'", "'unsafe-inline'"],
-        ...(isProduction ? { 'upgrade-insecure-requests': true } : {}),
-      },
+      directives: contentSecurityPolicyDirectives({ isProduction }),
       useDefaults: false,
     },
     crossOriginOpenerPolicy: { policy: 'same-origin' },

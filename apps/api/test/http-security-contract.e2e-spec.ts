@@ -32,7 +32,7 @@ const LEGACY_CSP = [
   "object-src 'none'",
   "script-src 'self'",
   "script-src-attr 'none'",
-  "style-src 'self' 'unsafe-inline'",
+  "style-src 'self'",
 ].join(';');
 
 function setCookies(res: request.Response): string[] {

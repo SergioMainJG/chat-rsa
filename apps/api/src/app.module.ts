@@ -38,11 +38,10 @@ import { schema } from './database/schema.js';
 import { HealthModule } from './health/health.module.js';
 import { LocaleRedirectModule } from './i18n/locale-redirect.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
+import { StaticPagesModule, staticRoot } from './static/static-pages.module.js';
 
 export const { ObserveInstrument, ObserveModule } = createObserveModule();
 
-/** `apps/api/public`, from both `src/` (tests) and `dist/` (build). */
-const DEFAULT_STATIC_ROOT = fileURLToPath(new URL('../public', import.meta.url));
 const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
 
 @Module({
@@ -119,21 +118,26 @@ const I18N_DIR = fileURLToPath(new URL('./i18n', import.meta.url));
           }),
         ]
       : []),
+    // Before ServeStaticModule: its page handler must run first (see StaticPagesModule).
+    StaticPagesModule,
+    // Files of the build only: StaticPagesModule serves every page (index.html with a CSP nonce).
     ServeStaticModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => {
-        const staticRoot = config.get('STATIC_ROOT', { infer: true }) ?? DEFAULT_STATIC_ROOT;
+        const root = staticRoot(config);
         const apiExclude = [`/${API_PREFIX}/{*path}`];
         return [
           ...LOCALES.map((locale) => ({
             exclude: apiExclude,
-            rootPath: join(staticRoot, locale),
+            renderPath: '/_static_assets_only_',
+            rootPath: join(root, locale),
             serveRoot: `/${locale}`,
+            serveStaticOptions: { index: false },
           })),
           {
             exclude: apiExclude,
             renderPath: '/_static_assets_only_',
-            rootPath: join(staticRoot, DEFAULT_LOCALE),
+            rootPath: join(root, DEFAULT_LOCALE),
             serveStaticOptions: { index: false, maxAge: '1d' },
           },
         ];
