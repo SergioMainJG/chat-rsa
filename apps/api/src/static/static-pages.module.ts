@@ -53,6 +53,13 @@ export class StaticPagesModule implements OnModuleInit {
             `${locale}/index.html has no ngCspNonce placeholder: styles injected at runtime will be refused by the CSP`,
           );
         },
+        onUnreadableDirectory: (directory, error) => {
+          const code =
+            error instanceof Error && 'code' in error ? String(error.code) : 'unknown error';
+          this.logger.warn(
+            `Cannot list ${directory} (${code}): its files are answered with the page`,
+          );
+        },
         staticRoot: staticRoot(this.config),
       }),
     );
