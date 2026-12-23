@@ -102,10 +102,30 @@ The parity audit above overstated the result. An independent audit (L10–L12 an
 - **Low/Info, T7d:** B5–B12, F3–F6, A4–A6 and the advisories (S9).
 - **Style, T8:** the colour tokens match. Layout, type scale, breakpoints (1024 instead of 900), focus ring (1.26:1 contrast), invalid states, motion and the home/legal/chat components drifted. The owner chose to restore the original and keep the new FAQ.
 
+## T7j: resilience follow-ups (S9 R13–R27, L21–L22) — paused
+
+Native `review-resilience` of T7a–T7c approved every commit with non-blocking advisories (`review-433e7779b3630582` `fa23a35`, `review-d5e04d5b47aa834f` `f007bbc`, `review-b2f5b243fd39b2c1` `c8e9f43`, `review-fbd29b9668780315` `8f445f4`). The owner's decisions on them became S9 R13–R27 (feature doc, L21–L22).
+
+| Part    | What                                                                                                                                                                                                                                                                                                                | Commit    | Review                                                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| R13–R16 | Sign-in gives its `signin:<name>` token back on the hashing 429; every Valkey command (rate limiter and HTTP throttler storage) gives up after 1 s and fails closed with 503; refused hashes and strength-worker errors are logged; in-memory limiter capped at 10,000 buckets (LRU); `take(key, policy, cost = 1)` | `40d9955` | `review-1eb93c4aa7f97975` approved                                                                                               |
+| R17–R20 | Verified decrypts replace mismatching plaintext records; legacy migration stores ISO `createdAt` and keeps unmigratable legacy DBs; one members refetch per room epoch (F2 kept)                                                                                                                                    | `9f4c7dc` | `review-9dcd087d729c94d8` approved                                                                                               |
+| R21     | Gateway logs refusals caused by a failing limiter, revocation store or database (policy refusals are not logged); `isRevoked` logs store failures                                                                                                                                                                   | `eecb7cc` | not due (verify:api green with and without Valkey)                                                                               |
+| R22     | CLAUDE.md: give-back, fail-closed 503, bounded limiter, single API instance until a shared Socket.IO adapter exists                                                                                                                                                                                                 | `7943144` | docs                                                                                                                             |
+| R23–R27 | Migrated rows pruned from kept legacy DBs; opens skip pending deletes; members refetch with 3 s timeout and 30 s backoff; own-key mismatch detected on decrypt; TOFU merge tested; verifier probes P1–P4                                                                                                            | `674692f` | reviewers approved (`review-aa58f46cb7514d07`) but not acknowledged: another session committed on top before the acknowledgement |
+
+Paused here, unfinished:
+
+- **Uncommitted, incomplete (rate-limited worker):** `apps/web/src/app/messaging/{chat-crypto.service.ts,chat-crypto.spec.ts,legacy-stores.migration.ts,legacy-stores.migration.spec.ts}` and `apps/web/src/app/testing/fake-indexed-db.ts` hold a partial fix for two findings of `review-aa58f46cb7514d07`: R26 clears the own-key notice without having verified the own key (own message, or roster without the own entry; R3-001/R4-001), and a failing delete of migrated legacy rows aborts session setup without the kept-database warning (R3-002). Not verified: read the diff, finish test-first, run `verify:web`, commit.
+- **Open advisories:** `chat-outbox.service.ts:95` swallows a failed legacy-row delete without a log; R14 e2e budgets depend on wall-clock time (`auth-resilience.e2e-spec.ts:146`); no test for a failing sign-in give-back (`sign-in-throttle.service.ts:39-47`); the in-memory LRU lets a 10k-key flood refill a victim's `signin:` bucket (no-Valkey deployments only).
+- **Close T7j:** mark the T7j row done in the feature doc with these commits, append the Log entry (next free id), and update the Engram topic `odd/nestjs-angular-migration/t7g-resilience`.
+- `apps/api/test/messaging-socket-reliability.e2e-spec.ts` is modified by the T7d session (auth.refresh fixes), not by T7j. Gateway order: T7d auth.refresh, then T7k (S9 R28–R29).
+
 ## Next
 
-1. **T7a–T7d, then T8** (see the feature doc). Legacy `src/` stays as the reference until they land.
-2. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
+1. **Finish T7j** (above), then T7k and the T7d auth.refresh fixes (other sessions). Legacy `src/` stays as the reference until they land.
+2. **Publishing:** the branch holds about 29,900 authored lines in 73 commits since `origin/main`; split it into chained PRs when publishing (owner's call).
+3. **Retire legacy `src/`** (destructive deletion, awaiting owner confirmation): remove `src/`, `test/e2e`, `test/integration`, and update `test/load/messages.load.ts` for Socket.IO + `tsconfig.json` / `package.json` legacy scripts.
 
 ## Notes for whoever resumes
 
