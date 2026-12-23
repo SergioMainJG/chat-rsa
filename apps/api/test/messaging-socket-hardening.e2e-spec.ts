@@ -168,6 +168,25 @@ describe('Socket.IO hardening (e2e, S9 A1/B3/B4)', () => {
     expect(await stillLimited).toMatchObject({ code: 'rate_limited', ref: room.id });
   });
 
+  it('R8: a socket past its frame bucket gets rate_limited and is disconnected by the server (legacy 1008)', async () => {
+    const { token, user } = await newUser();
+    const peer = await newUser();
+    const room = await messaging.createRoom(user.id, 'flood', [user.id, peer.user.id]);
+    const socket = await connectReady(token);
+    const limited = nextError(socket, 'rate_limited');
+    const disconnected = nextEvent<string>(socket, 'disconnect');
+
+    // The bucket holds 3; the 4th frame finds it empty.
+    for (let i = 0; i < 4; i += 1) {
+      socket.emit('typing', { active: true, roomId: room.id });
+    }
+
+    // Same code and message as before: the web client reconnects after `io server disconnect`, but
+    // would stop for good on `auth_failed`.
+    expect(await limited).toEqual({ code: 'rate_limited', message: 'Too many requests', ref: room.id });
+    expect(await disconnected).toBe('io server disconnect');
+  });
+
   it('B4: a frame over 128 KiB closes the connection and stores nothing', async () => {
     const { token, user } = await newUser();
     const peer = await newUser();
