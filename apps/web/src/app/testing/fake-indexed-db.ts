@@ -11,6 +11,11 @@ export type FakeDatabaseSeed = {
 };
 
 export type FakeIndexedDb = {
+  /**
+   * Names whose `deleteDatabase` is blocked (another tab keeps the database open): the request
+   * fires `blocked` and never succeeds while the name is listed.
+   */
+  readonly blockedDeletes: Set<string>;
   /** Every `deleteDatabase` call, in order. */
   readonly deleted: readonly string[];
   readonly factory: IDBFactory;
@@ -60,6 +65,7 @@ export function createFakeIndexedDb(
     databases.set(name, { stores, version: database.version });
   }
   const deleted: string[] = [];
+  const blockedDeletes = new Set<string>();
 
   const factory = {
     cmp(): number {
@@ -73,6 +79,10 @@ export function createFakeIndexedDb(
       deleted.push(name);
       const request = fakeRequest();
       later(() => {
+        if (blockedDeletes.has(name)) {
+          request.dispatchEvent(new Event('blocked'));
+          return;
+        }
         databases.delete(name);
         request.succeed(null);
       });
@@ -107,6 +117,7 @@ export function createFakeIndexedDb(
   };
 
   return {
+    blockedDeletes,
     deleted,
     factory,
     names: () => [...databases.keys()],

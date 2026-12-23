@@ -6,8 +6,11 @@ import { requestResult, transactionDone } from './indexed-db';
  * messages). Records are copied into the target database, then the legacy database is deleted, so
  * plaintext never stays twice on the device. A record already in the target is kept as it is. A
  * failure before the copy commits leaves the legacy database for the next start; a second run finds
- * nothing left and does nothing. The key database `chat-rsa.keys.<userId>` (v4) is shared with the
- * Angular app and is never touched here.
+ * nothing left and does nothing. A deletion another tab blocks (the Bun app still open) is not
+ * waited for: the copies are in place, the browser finishes the deletion once that tab closes, and
+ * a later start that still finds the database copies (keeping what is stored) and deletes it again.
+ * The key database `chat-rsa.keys.<userId>` (v4) is shared with the Angular app and is never
+ * touched here.
  */
 
 export const LEGACY_MESSAGE_DATABASE = 'chat-rsa.messages';
@@ -121,7 +124,27 @@ async function migrate<T>(
     }
     await done;
   }
-  await requestResult(factory.deleteDatabase(legacyName));
+  await deleteUnlessBlocked(factory, legacyName);
+}
+
+/**
+ * Deletes `name`, settling at `blocked` too: an open connection in another tab must not stall the
+ * chat's session setup. The browser keeps the request queued and deletes the database once that tab
+ * closes it.
+ */
+async function deleteUnlessBlocked(factory: IDBFactory, name: string): Promise<void> {
+  const request = factory.deleteDatabase(name);
+  await new Promise<void>((resolve, reject) => {
+    request.addEventListener('success', () => {
+      resolve();
+    });
+    request.addEventListener('blocked', () => {
+      resolve();
+    });
+    request.addEventListener('error', () => {
+      reject(request.error ?? new Error('IndexedDB deletion failed'));
+    });
+  });
 }
 
 function toMigratedOutboxEntry(value: unknown): MigratedOutboxEntry | null {

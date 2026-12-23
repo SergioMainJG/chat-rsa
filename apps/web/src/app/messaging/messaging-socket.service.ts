@@ -60,6 +60,11 @@ export class MessagingSocketService {
   readonly receiptsByRoom = signal<Readonly<Record<string, RoomReceiptMap | undefined>>>({});
   readonly roomRotated = signal<null | RoomRotatedSignal>(null);
   readonly senderKeysAvailable = signal<null | SenderKeysAvailableSignal>(null);
+  /**
+   * When the socket's session expires (ISO 8601), from `ready` and moved by `auth.refreshed`, which
+   * the server pushes after a `POST /api/auth/refresh` of this session.
+   */
+  readonly sessionExpiresAt = signal<null | string>(null);
   readonly typingByRoom = signal<Readonly<Record<string, readonly number[]>>>({});
 
   /** Reconnection attempts since the last `ready`; it picks the backoff delay. */
@@ -105,11 +110,21 @@ export class MessagingSocketService {
     });
 
     socket.on('ready', (raw: unknown) => {
-      if (SocketFrameSchemas.ready(raw) instanceof type.errors) {
+      const frame = SocketFrameSchemas.ready(raw);
+      if (frame instanceof type.errors) {
         return;
       }
       this.attempt = 0;
+      this.sessionExpiresAt.set(frame.expiresAt);
       this.connectionState.set('connected');
+    });
+
+    socket.on('auth.refreshed', (raw: unknown) => {
+      const frame = SocketFrameSchemas['auth.refreshed'](raw);
+      if (frame instanceof type.errors) {
+        return;
+      }
+      this.sessionExpiresAt.set(frame.expiresAt);
     });
 
     socket.on('error', (raw: unknown) => {
