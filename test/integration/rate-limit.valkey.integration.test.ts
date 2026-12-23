@@ -1,9 +1,12 @@
 import { RedisClient } from 'bun';
 import { afterAll, describe, expect, test } from 'bun:test';
 
-import { loadConfig } from '../../src/backend/shared/config/env.config.ts';
-import { CLOCK_SKEW_TOLERANCE_MS, type TakeOutcome } from '../../src/backend/shared/domain/token-bucket.ts';
-import { ValkeyRateLimiter } from '../../src/backend/shared/rate-limit/rate-limit.valkey.ts';
+import { loadConfig } from '../load/support/legacy/backend/shared/config/env.config.ts';
+import {
+  CLOCK_SKEW_TOLERANCE_MS,
+  type TakeOutcome,
+} from '../load/support/legacy/backend/shared/domain/token-bucket.ts';
+import { ValkeyRateLimiter } from '../load/support/legacy/backend/shared/rate-limit/rate-limit.valkey.ts';
 
 const client = new RedisClient(loadConfig().cacheUrl);
 const limiter = new ValkeyRateLimiter(client);

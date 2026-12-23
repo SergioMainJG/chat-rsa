@@ -4,73 +4,73 @@
 // main.ts), so a probe that fails against a sabotage proves k6 caught that defect. The k6 script
 // speaks Socket.IO (S7), so socket-io-bridge.ts serves `/socket.io/` in front of the gateway's `/ws`
 // and forwards every other request to the server unchanged.
-import type { SocketConnection } from '../../../src/backend/messaging/presentation/messaging.socket.connection.ts';
-import type { UserId } from '../../../src/backend/user/domain/user.value-objects.ts';
 import type { Profile } from '../k6-runner.ts';
+import type { SocketConnection } from './legacy/backend/messaging/presentation/messaging.socket.connection.ts';
+import type { UserId } from './legacy/backend/user/domain/user.value-objects.ts';
 
+import { type ProbeRun, runK6Against } from './k6-probe.test-support.ts';
 import {
   InMemoryKeyDirectory,
   InMemoryMessageRepository,
   InMemoryReceiptRepository,
   InMemoryRoomRepository,
   InMemorySenderKeyRepository,
-} from '../../../src/backend/messaging/application/messaging.fakes.test-support.ts';
-import { HistoryUseCase } from '../../../src/backend/messaging/application/messaging.history.use-case.ts';
+} from './legacy/backend/messaging/application/messaging.fakes.test-support.ts';
+import { HistoryUseCase } from './legacy/backend/messaging/application/messaging.history.use-case.ts';
 import {
   FetchSenderKeysUseCase,
   ListRoomKeysUseCase,
   PublishIdentityKeyUseCase,
   StoreSenderKeysUseCase,
-} from '../../../src/backend/messaging/application/messaging.keys.use-case.ts';
-import { ReceiptUseCase } from '../../../src/backend/messaging/application/messaging.receipt.use-case.ts';
-import { ListReceiptsUseCase } from '../../../src/backend/messaging/application/messaging.receipts-list.use-case.ts';
+} from './legacy/backend/messaging/application/messaging.keys.use-case.ts';
+import { ReceiptUseCase } from './legacy/backend/messaging/application/messaging.receipt.use-case.ts';
+import { ListReceiptsUseCase } from './legacy/backend/messaging/application/messaging.receipts-list.use-case.ts';
 import {
   AddMemberUseCase,
   CreateRoomUseCase,
   LeaveRoomUseCase,
   ListRoomMembersUseCase,
   ListRoomsUseCase,
-} from '../../../src/backend/messaging/application/messaging.rooms.use-case.ts';
-import { SendMessageUseCase } from '../../../src/backend/messaging/application/messaging.send-message.use-case.ts';
-import { MemberDirectory } from '../../../src/backend/messaging/domain/messaging.repository.ts';
-import { RoomId } from '../../../src/backend/messaging/domain/messaging.value-objects.ts';
-import { createMessagingController } from '../../../src/backend/messaging/presentation/messaging.controller.ts';
+} from './legacy/backend/messaging/application/messaging.rooms.use-case.ts';
+import { SendMessageUseCase } from './legacy/backend/messaging/application/messaging.send-message.use-case.ts';
+import { MemberDirectory } from './legacy/backend/messaging/domain/messaging.repository.ts';
+import { RoomId } from './legacy/backend/messaging/domain/messaging.value-objects.ts';
+import { createMessagingController } from './legacy/backend/messaging/presentation/messaging.controller.ts';
 import {
   createSocketGateway,
   type SocketGateway,
-} from '../../../src/backend/messaging/presentation/messaging.socket.gateway.ts';
-import { loadConfig } from '../../../src/backend/shared/config/env.config.ts';
-import { createServer } from '../../../src/backend/shared/http/app.server.ts';
-import { createGuards, type Guards } from '../../../src/backend/shared/http/http.guard.ts';
-import { InMemoryRateLimiter } from '../../../src/backend/shared/rate-limit/rate-limit.in-memory.ts';
-import { RateLimiter } from '../../../src/backend/shared/rate-limit/rate-limit.port.ts';
+} from './legacy/backend/messaging/presentation/messaging.socket.gateway.ts';
+import { loadConfig } from './legacy/backend/shared/config/env.config.ts';
+import { createServer } from './legacy/backend/shared/http/app.server.ts';
+import { createGuards, type Guards } from './legacy/backend/shared/http/http.guard.ts';
+import { InMemoryRateLimiter } from './legacy/backend/shared/rate-limit/rate-limit.in-memory.ts';
+import { RateLimiter } from './legacy/backend/shared/rate-limit/rate-limit.port.ts';
 import {
   FakePasswordHasher,
   InMemorySessionRevocations,
   InMemoryUserDatasource,
-} from '../../../src/backend/user/application/user.fakes.test-support.ts';
-import { LookupUserUseCase } from '../../../src/backend/user/application/user.lookup.use-case.ts';
-import { RefreshUseCase } from '../../../src/backend/user/application/user.refresh.use-case.ts';
-import { SignInUseCase } from '../../../src/backend/user/application/user.sign-in.use-case.ts';
+} from './legacy/backend/user/application/user.fakes.test-support.ts';
+import { LookupUserUseCase } from './legacy/backend/user/application/user.lookup.use-case.ts';
+import { RefreshUseCase } from './legacy/backend/user/application/user.refresh.use-case.ts';
+import { SignInUseCase } from './legacy/backend/user/application/user.sign-in.use-case.ts';
 import {
   RevocationAwareTokenVerifier,
   SignOutUseCase,
-} from '../../../src/backend/user/application/user.sign-out.use-case.ts';
-import { SignUpUseCase } from '../../../src/backend/user/application/user.sign-up.use-case.ts';
-import { InProcessPasswordStrengthMeter } from '../../../src/backend/user/infrastructure/user.password-strength.ts';
-import { UserRepositoryImpl } from '../../../src/backend/user/infrastructure/user.repository.impl.ts';
+} from './legacy/backend/user/application/user.sign-out.use-case.ts';
+import { SignUpUseCase } from './legacy/backend/user/application/user.sign-up.use-case.ts';
+import { InProcessPasswordStrengthMeter } from './legacy/backend/user/infrastructure/user.password-strength.ts';
+import { UserRepositoryImpl } from './legacy/backend/user/infrastructure/user.repository.impl.ts';
 import {
   JoseTokenIssuer,
   JoseTokenVerifier,
   TOKEN_LIFETIME_SECONDS,
-} from '../../../src/backend/user/infrastructure/user.security.jose.ts';
+} from './legacy/backend/user/infrastructure/user.security.jose.ts';
 import {
   createAuthController,
   createRefreshController,
   createSignOutController,
   createUserController,
-} from '../../../src/backend/user/presentation/user.controller.ts';
-import { type ProbeRun, runK6Against } from './k6-probe.test-support.ts';
+} from './legacy/backend/user/presentation/user.controller.ts';
 import { startSocketIoBridge } from './socket-io-bridge.ts';
 
 export const MESSAGES_SABOTAGES = [

@@ -1,8 +1,8 @@
 // Deletes what one load run created, in one transaction so a failure changes nothing.
 import type { RedisClient, SQL } from 'bun';
 
-import { RATE_LIMIT_KEY_PREFIX } from '../../src/backend/shared/rate-limit/rate-limit.valkey.ts';
 import { runUserPattern } from './k6-runner.ts';
+import { RATE_LIMIT_KEY_PREFIX } from './support/legacy/backend/shared/rate-limit/rate-limit.valkey.ts';
 
 export type RemovedRunData = {
   readonly rooms: number;

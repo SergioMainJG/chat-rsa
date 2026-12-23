@@ -42,7 +42,6 @@ jobs:
       - run: bun fmt --check
       - run: bun lint --max-warnings 0
       - run: bun run typecheck
-      - run: bun run test:unit
       - run: bun run verify:api
       - run: bun run verify:web
       - run: bun run build:api && bun run build:web
@@ -85,7 +84,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --cwd apps/api test:e2e
       - run: bun run test:integration
-      - run: bun run test:e2e
 
   # Pull requests: builds the Containerfile and boots the image against real Postgres and Valkey, so
   # a broken image fails the pull request instead of the deploy. Pushes run the same check in

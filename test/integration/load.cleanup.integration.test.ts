@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
-import { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
+import { newRunId } from '../load/k6-runner.ts';
+import { deleteRunData, runUserIds } from '../load/load.cleanup.ts';
+import { Room } from '../load/support/legacy/backend/messaging/domain/messaging.room.entity.ts';
 import {
   ChainIndex,
   Ed25519PublicKey,
@@ -9,16 +11,14 @@ import {
   IdempotencyKey,
   RoomName,
   X25519PublicKey,
-} from '../../src/backend/messaging/domain/messaging.value-objects.ts';
+} from '../load/support/legacy/backend/messaging/domain/messaging.value-objects.ts';
 import {
   PostgresKeyDirectory,
   PostgresSenderKeyRepository,
-} from '../../src/backend/messaging/infrastructure/messaging.keys.postgresql.ts';
-import { PostgresMessageRepository } from '../../src/backend/messaging/infrastructure/messaging.messages.postgresql.ts';
-import { PostgresRoomRepository } from '../../src/backend/messaging/infrastructure/messaging.rooms.postgresql.ts';
-import { UserId } from '../../src/backend/user/domain/user.value-objects.ts';
-import { newRunId } from '../load/k6-runner.ts';
-import { deleteRunData, runUserIds } from '../load/load.cleanup.ts';
+} from '../load/support/legacy/backend/messaging/infrastructure/messaging.keys.postgresql.ts';
+import { PostgresMessageRepository } from '../load/support/legacy/backend/messaging/infrastructure/messaging.messages.postgresql.ts';
+import { PostgresRoomRepository } from '../load/support/legacy/backend/messaging/infrastructure/messaging.rooms.postgresql.ts';
+import { UserId } from '../load/support/legacy/backend/user/domain/user.value-objects.ts';
 import { type IsolatedDatabase, isolatedDatabase } from '../support/messaging.database.test-support.ts';
 
 // BUG-CRITICAL-02 (load run 2): once load users touched messaging, `DELETE FROM users` failed on

@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 
-import { AppError } from '../../src/backend/shared/domain/app.error.ts';
-import { errorResponse } from '../../src/backend/shared/http/http.error-response.ts';
 import { STATUS_TEXT } from './support/error-format.ts';
 import { type Sabotage, startFakeAuthServer } from './support/fake-auth-server.ts';
 import {
@@ -11,6 +9,8 @@ import {
   runK6Against,
   THRESHOLD_FAILED,
 } from './support/k6-probe.test-support.ts';
+import { AppError } from './support/legacy/backend/shared/domain/app.error.ts';
+import { errorResponse } from './support/legacy/backend/shared/http/http.error-response.ts';
 
 // BUG-HIGH-07 (load run 2): `hasErrorShape` must check every field of the shared error format on
 // its own (exact status title, message, path, timestamp, and the field errors of a 400), so a

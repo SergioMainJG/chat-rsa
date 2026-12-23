@@ -8,7 +8,7 @@
 | Guide (binding)  | [`migration_specification.md`](migration_specification.md) (S5)                                                    |
 | Current behavior | [`CLAUDE.md`](CLAUDE.md), migration paragraphs (`apps/api` auth, HTTP, messaging)                                  |
 
-**At a glance:** slices 1–3 and the deployment cutover are done (T1–T6). The security restoration (T7a–T7i) and style parity (T8) are done. T7j (resilience) is done. T7k has not started and waits for the gateway queue. Retiring legacy `src/` needs owner confirmation.
+**At a glance:** slices 1–3 and the deployment cutover are done (T1–T6). The security restoration (T7a–T7i) and style parity (T8) are done. T7j (resilience) is done. T7k has not started. Legacy `src/` is retired (T11, L27); the load harness keeps the pieces it needs under `test/load/support/legacy/`. The branch is published as one PR (L27).
 
 ## Decisions (owner)
 
@@ -32,6 +32,7 @@
 | L23 | Review T8 as smaller replayed commits: "Partirlo en un worktree temporal" (real branch untouched)                                                                |
 | L23 | Chat CSP: "Nonce por request (CSP_NONCE)" (landed in `ce99ee1`)                                                                                                  |
 | L25 | Unknown socket events: "Sí, como el legacy" → R28; of the T7i follow-ups only "Arreglar R3-003" → R29                                                            |
+| L27 | "remove the old src and publish de branch as pr"; harness "Port the needed pieces into test/load/support"; "One PR for the whole branch"                         |
 
 ## Task status
 
@@ -61,7 +62,8 @@ Statuses and commits as the feature document's Tasks table states them. Notes in
 | T7k | S9 R28, R29        | pending     | — (plan only: `52c49d5`)                                                                                                      |
 | T8  | S10                | done        | `4e8339c`                                                                                                                     |
 | T8b | S10                | done        | `7ccd66c` (Manage room popover state reset when the open room changes)                                                        |
-| T10 | L23 (CSP nonce)    | in progress | `ce99ee1`; verify found raw `index.html` via `//index.html`, `/./index.html`, `/%69ndex.html` (fix running)                   |
+| T10 | L23 (CSP nonce)    | in progress | `ce99ee1`; raw `index.html` via `//index.html`, `/./index.html`, `/%69ndex.html` fixed in `4c71bb1` (re-verify pending)       |
+| T11 | S8, S11            | done        | retire `src/` (this commit)                                                                                                   |
 
 ### T7j: resilience follow-ups (S9 R13–R27, L21–L22, L26), done
 
@@ -108,7 +110,6 @@ Source: the feature document's L26 (`8264a7a`).
 | Flaky under load: one `password-hasher.spec` unit timeout at load 13 (passes alone)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | L24                             |
 | F5: a second load behind a queued legacy delete is unverified without a browser                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | L23                             |
 | Relay error logs cannot be rate-limited (`@nestjs/outbox` has no option); `@nestjs/idempotency` 1.0.0 is in-memory only                                                                                                                                                                                                                                                                                                                                                                                                                                                    | CLAUDE.md                       |
-| **Retire legacy `src/`** (destructive, awaiting owner confirmation), only after T7k and the `auth.refresh` fixes land; until then `src/` stays the reference. Remove `src/`, `test/e2e` and `test/integration`, update `test/load/messages.load.ts` for Socket.IO (L20: already moved in `69e7e5d`, check what remains) and the legacy `tsconfig.json`/`package.json` scripts                                                                                                                                                                                              | S8, L9, `eba869a`               |
 | Publishing: the branch held about 29,900 authored lines in 73 commits since `origin/main` at `eba869a` (75 commits now). Split it into chained PRs, each small enough for native review (owner's call)                                                                                                                                                                                                                                                                                                                                                                     | L5, L23, `eba869a`              |
 | `podman build` from `docker.io` is unverified locally (401)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | L9                              |
 

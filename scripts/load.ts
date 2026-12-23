@@ -3,8 +3,6 @@
 // Usage: bun run test:load [smoke|load|stress] [auth|messages|all]   (the server must be running)
 import { RedisClient } from 'bun';
 
-import { loadConnectionConfig } from '../src/backend/shared/config/env.config.ts';
-import { createPostgresClient } from '../src/backend/shared/database/postgres.config.ts';
 import { newRunId, runK6 } from '../test/load/k6-runner.ts';
 import { deleteRunData, resetRateLimits, runUserIds } from '../test/load/load.cleanup.ts';
 import {
@@ -16,6 +14,8 @@ import {
   usage,
   withTimeout,
 } from '../test/load/load.orchestrator.ts';
+import { loadConnectionConfig } from '../test/load/support/legacy/backend/shared/config/env.config.ts';
+import { createPostgresClient } from '../test/load/support/legacy/backend/shared/database/postgres.config.ts';
 
 async function main(): Promise<number> {
   const args = parseLoadArgs(Bun.argv.slice(2));
