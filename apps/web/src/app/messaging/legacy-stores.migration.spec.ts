@@ -155,6 +155,40 @@ describe('legacy IndexedDB stores (S9 F5)', () => {
     expect(second.outbox.entries()).toHaveLength(1);
   });
 
+  it('does not wait on a deletion another tab blocks, and deletes the legacy databases on a later load', async () => {
+    const idb = createFakeIndexedDb(legacySeed());
+    // A tab of the Bun app still has both legacy databases open.
+    idb.blockedDeletes.add('chat-rsa.messages.2');
+    idb.blockedDeletes.add('chat-rsa.outbox.2');
+    const first = services(idb.factory);
+
+    const deadline = new Promise<'stalled'>((resolve) => {
+      setTimeout(() => {
+        resolve('stalled');
+      }, 1000);
+    });
+    const setup = Promise.all([first.crypto.ensureSession(2), first.outbox.init(2)]).then(() => 'ready' as const);
+    expect(await Promise.race([setup, deadline])).toBe('ready');
+
+    // The copies are in place, so the chat works while the legacy databases wait for their deletion.
+    expect(first.crypto.searchLocalPlaintexts('hola')).toEqual([complete]);
+    expect(first.outbox.entries()).toHaveLength(1);
+    expect(idb.deleted).toEqual(['chat-rsa.messages.2', 'chat-rsa.outbox.2']);
+    expect(idb.names()).toContain('chat-rsa.messages.2');
+
+    // The other tab closed: the next load deletes them, and never the key database.
+    idb.blockedDeletes.clear();
+    const second = services(idb.factory);
+    await second.crypto.ensureSession(2);
+    await second.outbox.init(2);
+    expect(idb.names()).not.toContain('chat-rsa.messages.2');
+    expect(idb.names()).not.toContain('chat-rsa.outbox.2');
+    expect(idb.deleted.filter((name) => name.startsWith('chat-rsa.keys'))).toEqual([]);
+    expect(idb.records('chat-rsa.keys.2', 'pinnedKeys')).toEqual([{ pin: 'pinned', userId: 1 }]);
+    expect(second.crypto.searchLocalPlaintexts('hola')).toEqual([complete]);
+    expect(second.outbox.entries()).toHaveLength(1);
+  });
+
   it('keeps a record already in the new store instead of the legacy copy with the same id', async () => {
     const idb = createFakeIndexedDb({
       ...legacySeed(),

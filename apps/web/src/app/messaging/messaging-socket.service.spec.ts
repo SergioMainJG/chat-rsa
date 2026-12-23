@@ -107,6 +107,21 @@ describe('MessagingSocketService frame validation (S9 F6)', () => {
     expect(service.roomRotated()).toEqual({ keyEpoch: 2, roomId: ROOM, seq: 1 });
   });
 
+  it('tracks the session expiry from ready and auth.refreshed, dropping a malformed auth.refreshed', () => {
+    const { service, socket } = connectedService();
+    expect(service.sessionExpiresAt()).toBeNull();
+
+    socket.receive('ready', { expiresAt: '2026-01-01T00:00:00.000Z', roomIds: [], userId: 2 });
+    expect(service.sessionExpiresAt()).toBe('2026-01-01T00:00:00.000Z');
+
+    socket.receive('auth.refreshed', { expiresAt: '2026-01-01T01:00:00.000Z' });
+    expect(service.sessionExpiresAt()).toBe('2026-01-01T01:00:00.000Z');
+
+    socket.receive('auth.refreshed', { expiresAt: 7 });
+    socket.receive('auth.refreshed', null);
+    expect(service.sessionExpiresAt()).toBe('2026-01-01T01:00:00.000Z');
+  });
+
   it('drops malformed frames without throwing or touching state', () => {
     const { service, socket } = connectedService();
     const frames: ReadonlyArray<readonly [string, unknown]> = [
