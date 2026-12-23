@@ -459,7 +459,11 @@ export class MessagingGateway
       return null;
     }
     if (!attempt.allowed) {
+      // Like the legacy gateway's violation() (1008 `Frame limit exceeded`): a client past its frame
+      // bucket is dropped. `rate_limited`, never `auth_failed`, so the web client reconnects with
+      // backoff; its bucket stays spent, since it is keyed by user.
       client.emit('error', { code: 'rate_limited', message: 'Too many requests', ref });
+      client.disconnect(true);
       return null;
     }
     // Signed out or disconnected while the bucket answered.
