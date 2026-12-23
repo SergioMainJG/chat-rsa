@@ -11,6 +11,7 @@ import {
 /** Largest JSON body the API reads (legacy `MAX_JSON_BODY_BYTES`). */
 export const MAX_JSON_BODY_BYTES = 64 * 1024;
 export const JSON_CONTENT_TYPE_REQUIRED = 'Content-Type must be application/json';
+export const JSON_BODY_INVALID = 'Request body must be valid JSON';
 
 const UNSAFE_METHODS = new Set(['DELETE', 'PATCH', 'POST', 'PUT']);
 /** `Sec-Fetch-Site` values a browser sends for requests that did not come from another site. */
@@ -34,8 +35,10 @@ export function mediaTypeOf(contentType: string | undefined): string {
  *   `credentialOf`). A cross-site `Sec-Fetch-Site` without an allowed `Origin` is refused too.
  * - Under `/api` (any letter case, as Express routes it): a body must be `application/json` (415), at
  *   most 64 KiB (413) and a JSON object (400). It is read here, before Nest's body parsers, so no
- *   other body type is ever parsed. A request with neither a body nor a `Content-Type` passes;
- *   `JsonBodyInterceptor` refuses it on routes that read a body.
+ *   other body type is ever parsed. A request with neither a body nor a `Content-Type` passes, and
+ *   so does an `application/json` one whose body is empty (0 bytes, as Nest's JSON parser allowed),
+ *   so bodiless routes (refresh, sign-out, leaving a room) accept it; `JsonBodyInterceptor` refuses
+ *   both on routes that read a body.
  *
  * Errors go to the exception filter, so they have the API's error shape. Registered by
  * `configureApp` ahead of every route; the app is created without Nest's body parsers
@@ -90,7 +93,10 @@ function originAllowed(req: Request, allowed: ReadonlySet<string>): boolean {
   return !(hasSessionCookie(req.headers.cookie) && !hasBearer(req.headers.authorization));
 }
 
-/** The parsed JSON object, or `undefined` for a request with no body and no `Content-Type`. */
+/**
+ * The parsed JSON object, or `undefined` for a request with no body and no `Content-Type`, or an
+ * `application/json` one with an empty body.
+ */
 async function readJsonBody(req: Request): Promise<object | undefined> {
   const mediaType = mediaTypeOf(req.headers['content-type']);
   if (mediaType === '' && !hasBody(req)) {
@@ -100,11 +106,14 @@ async function readJsonBody(req: Request): Promise<object | undefined> {
     throw new UnsupportedMediaTypeException(JSON_CONTENT_TYPE_REQUIRED);
   }
   const text = await readCappedText(req, MAX_JSON_BODY_BYTES);
+  if (text.length === 0) {
+    return undefined;
+  }
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    throw new BadRequestException('Request body must be valid JSON');
+    throw new BadRequestException(JSON_BODY_INVALID);
   }
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw new BadRequestException('Request body must be a JSON object');
