@@ -3,9 +3,16 @@ import type { IdentityKeyView, MessageView, RoomSummary, SenderKeyEnvelopeView }
 import { Injector, runInInjectionContext } from '@angular/core';
 
 import { createFakeIndexedDb } from '../testing/fake-indexed-db';
-import { ChatCryptoService, IdentityKeyChangedError, RoomKeysNotReadyError } from './chat-crypto.service';
+import {
+  ChatCryptoService,
+  IdentityKeyChangedError,
+  MEMBER_REFETCH_RETRY_MS,
+  MEMBER_REFETCH_TIMEOUT_MS,
+  RoomKeysNotReadyError,
+} from './chat-crypto.service';
 import { INDEXED_DB } from './indexed-db';
 import { MessagingApiService } from './messaging-api.service';
+import { MESSAGING_LOGGER } from './messaging-logger';
 
 type FakeMessagingApi = Pick<
   MessagingApiService,
@@ -623,6 +630,382 @@ describe('ChatCryptoService repairs a stored plaintext that fails the F1 binding
     expect(envelopeFetches).toBe(1);
     await vi.waitFor(() => {
       expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([repaired]);
+    });
+  });
+});
+
+describe('T7j resilience regressions (R17, R20, F1, F2)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+  const withThree: RoomSummary = { ...room, keyEpoch: 2, memberIds: [1, 2, 3] };
+
+  it('P1 (R20, F2): a failed member refetch decrypts nothing, logs no plaintext, and the next message refetches', async () => {
+    const server = createFakeServer();
+    const zenApi = server.apiFor(2);
+    let fetches = 0;
+    let fail = true;
+    const warnings: string[] = [];
+    const injector = Injector.create({
+      providers: [
+        {
+          provide: MessagingApiService,
+          useValue: {
+            ...zenApi,
+            listMembers: async (roomId: string) => {
+              fetches += 1;
+              if (fail) {
+                throw new Error('members unavailable');
+              }
+              return zenApi.listMembers(roomId);
+            },
+          },
+        },
+        { provide: INDEXED_DB, useValue: null },
+        { provide: MESSAGING_LOGGER, useValue: { warn: (message: string) => warnings.push(message) } },
+      ],
+    });
+    const zenClient = runInInjectionContext(injector, () => new ChatCryptoService());
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const newcomer = createCryptoService(server.apiFor(3));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    await newcomer.ensureSession(3);
+    server.members.push(3);
+    const first = await sent(newcomer, 3, withThree, 'secreto uno', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000041');
+    const second = await sent(newcomer, 3, withThree, 'secreto dos', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000042');
+
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBeNull();
+    expect(fetches).toBe(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings.join('\n')).not.toContain('secreto');
+
+    fail = false;
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('secreto dos');
+    expect(fetches).toBe(2);
+  });
+
+  it('P2 (R20): room.rotated drops a cached non-member answer, so the members are fetched again', async () => {
+    const server = createFakeServer();
+    const zenApi = server.apiFor(2);
+    let fetches = 0;
+    const zenClient = createCryptoService({
+      ...zenApi,
+      listMembers: async (roomId: string) => {
+        fetches += 1;
+        return zenApi.listMembers(roomId);
+      },
+    });
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const newcomer = createCryptoService(server.apiFor(3));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    await newcomer.ensureSession(3);
+    const first = await sent(newcomer, 3, withThree, 'a', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000051');
+    const second = await sent(newcomer, 3, withThree, 'b', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000052');
+
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBeNull();
+    server.members.push(3);
+    await zenClient.pruneOldEpochs(room.id, 2);
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('b');
+    expect(fetches).toBe(2);
+  });
+
+  it('P3 (F1, R17): a record that differs in any binding field is never shown, and a failed decrypt leaves it stored as it is', async () => {
+    const server = createFakeServer();
+    const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const base = {
+      createdAt: '2026-01-01T00:00:00.000Z',
+      id,
+      idempotencyKey: 'f0000000-0000-4000-8000-000000000001',
+      roomId: room.id,
+      senderId: 1,
+      text: 'viejo',
+    };
+    const view: MessageView = {
+      authTag: '',
+      chainIndex: 0,
+      ciphertext: 'AAAA',
+      createdAt: base.createdAt,
+      id,
+      idempotencyKey: base.idempotencyKey,
+      iv: '',
+      keyEpoch: 1,
+      roomId: room.id,
+      senderId: 1,
+      signature: '',
+    };
+    const mismatches = [
+      { senderId: 9 },
+      { roomId: '22222222-2222-4222-8222-222222222222' },
+      { createdAt: '2026-01-01T00:00:00Z' },
+      { idempotencyKey: 'f0000000-0000-4000-8000-000000000009' },
+      { createdAt: undefined },
+      { senderId: undefined },
+    ];
+    for (const mismatch of mismatches) {
+      const stale = { ...base, ...mismatch };
+      const idb = createFakeIndexedDb({
+        'komwasai-plaintexts-2': { stores: { plaintexts: { keyPath: 'id', records: [stale] } }, version: 1 },
+      });
+      const zenClient = createCryptoService(server.apiFor(2), idb.factory);
+      // eslint-disable-next-line no-await-in-loop -- each case runs against its own store
+      await zenClient.ensureSession(2);
+
+      expect(zenClient.getCachedPlaintext(view)).toBeNull();
+      // eslint-disable-next-line no-await-in-loop -- each case runs against its own store
+      expect(await zenClient.decryptMessage(view, 2, room.memberIds)).toBeNull();
+      expect(zenClient.getCachedPlaintext(view)).toBeNull();
+      expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([structuredClone(stale)]);
+    }
+  });
+
+  it('P4 (F1): a stored record that matches the message is served and never replaced by a decrypt', async () => {
+    const server = createFakeServer();
+    const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
+    const idempotencyKey = 'f0000000-0000-4000-8000-000000000002';
+    const kept = {
+      createdAt: '2026-01-01T00:00:00.000Z',
+      id,
+      idempotencyKey,
+      roomId: room.id,
+      senderId: 1,
+      text: 'guardado',
+    };
+    const idb = createFakeIndexedDb({
+      'komwasai-plaintexts-2': { stores: { plaintexts: { keyPath: 'id', records: [kept] } }, version: 1 },
+    });
+    const zenClient = createCryptoService(server.apiFor(2), idb.factory);
+    const edgeClient = createCryptoService(server.apiFor(1));
+    await zenClient.ensureSession(2);
+    await edgeClient.ensureSession(1);
+    const payload = await edgeClient.encryptForRoom(room, 1, 'real', idempotencyKey);
+    const message: MessageView = { ...payload, createdAt: kept.createdAt, id, senderId: 1 };
+
+    expect(await zenClient.decryptMessage(message, 2, room.memberIds)).toBe('guardado');
+    expect(zenClient.getCachedPlaintext(message)).toBe('guardado');
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([kept]);
+  });
+});
+
+/** A ChatCryptoService without IndexedDB whose warnings land in `warnings`. */
+function createLoggedCryptoService(api: FakeMessagingApi, warnings: string[]): ChatCryptoService {
+  const injector = Injector.create({
+    providers: [
+      { provide: MessagingApiService, useValue: api },
+      { provide: INDEXED_DB, useValue: null },
+      { provide: MESSAGING_LOGGER, useValue: { warn: (message: string) => warnings.push(message) } },
+    ],
+  });
+  return runInInjectionContext(injector, () => new ChatCryptoService());
+}
+
+describe('ChatCryptoService bounds the members refetch (S9 R25)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+  const withThree: RoomSummary = { ...room, keyEpoch: 2, memberIds: [1, 2, 3] };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('counts the sender as a non-member once the refetch takes MEMBER_REFETCH_TIMEOUT_MS, without stalling the queue', async () => {
+    const server = createFakeServer();
+    const warnings: string[] = [];
+    const called = Promise.withResolvers<null>();
+    const zenClient = createLoggedCryptoService(
+      {
+        ...server.apiFor(2),
+        listMembers: async () => {
+          called.resolve(null);
+          // The members endpoint never answers.
+          return Promise.withResolvers<never>().promise;
+        },
+      },
+      warnings,
+    );
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const newcomer = createCryptoService(server.apiFor(3));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    await newcomer.ensureSession(3);
+    server.members.push(3);
+    const fromNewcomer = await sent(newcomer, 3, withThree, 'lento', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000071');
+    const fromEdge = await sent(edgeClient, 1, room, 'detrás', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000072');
+
+    vi.useFakeTimers();
+    const settled: Array<readonly [string, null | string]> = [];
+    const slow = zenClient.decryptMessage(fromNewcomer, 2, room.memberIds).then((text) => settled.push(['slow', text]));
+    const next = zenClient.decryptMessage(fromEdge, 2, room.memberIds).then((text) => settled.push(['next', text]));
+    await called.promise;
+    await vi.advanceTimersByTimeAsync(MEMBER_REFETCH_TIMEOUT_MS - 1);
+    expect(settled).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+
+    const deadline = new Promise<'stalled'>((resolve) => {
+      setTimeout(() => {
+        resolve('stalled');
+      }, 1000);
+    });
+    expect(await Promise.race([Promise.all([slow, next]).then(() => 'done' as const), deadline])).toBe('done');
+    expect(settled).toEqual([
+      ['slow', null],
+      ['next', 'detrás'],
+    ]);
+    expect(warnings).toEqual([`Could not fetch the members of room ${room.id}`]);
+  });
+
+  it('retries a failed refetch once, then not again for the room epoch until MEMBER_REFETCH_RETRY_MS passed', async () => {
+    const server = createFakeServer();
+    const warnings: string[] = [];
+    let fetches = 0;
+    const zenClient = createLoggedCryptoService(
+      {
+        ...server.apiFor(2),
+        listMembers: async () => {
+          fetches += 1;
+          throw new Error('members unavailable');
+        },
+      },
+      warnings,
+    );
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const newcomer = createCryptoService(server.apiFor(3));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    await newcomer.ensureSession(3);
+    server.members.push(3);
+    const batch: MessageView[] = [];
+    for (const index of [1, 2, 3, 4]) {
+      // eslint-disable-next-line no-await-in-loop -- the sender's ratchet is sequential
+      batch.push(await sent(newcomer, 3, withThree, `n${index}`, `aaaaaaaa-aaaa-4aaa-8aaa-00000000008${index}`));
+    }
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+
+    const fetchesAfter: number[] = [];
+    for (const message of batch.slice(0, 3)) {
+      // eslint-disable-next-line no-await-in-loop -- decryption is sequential
+      expect(await zenClient.decryptMessage(message, 2, room.memberIds)).toBeNull();
+      fetchesAfter.push(fetches);
+    }
+    expect(fetchesAfter).toEqual([1, 2, 2]);
+    expect(warnings).toHaveLength(2);
+
+    vi.setSystemTime(Date.now() + MEMBER_REFETCH_RETRY_MS);
+    expect(await zenClient.decryptMessage(batch[3], 2, room.memberIds)).toBeNull();
+    expect(fetches).toBe(3);
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+  });
+});
+
+describe('ChatCryptoService decrypt path reports an own identity key mismatch (S9 R26)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+
+  it("flags the room when the server publishes another key for this user, and clears it once the server's key matches again", async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    const first = await sent(edgeClient, 1, room, 'uno', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000091');
+    const second = await sent(edgeClient, 1, room, 'dos', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000092');
+    const ownKey = server.identities.get(2);
+
+    // Another device of user 2 replaced the published identity key.
+    await createCryptoService(server.apiFor(2)).ensureSession(2);
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBe('uno');
+    expect(zenClient.ownKeyMismatchRooms()[room.id]).toBe(true);
+
+    if (ownKey === undefined) {
+      throw new Error('user 2 published no identity key');
+    }
+    server.identities.set(2, ownKey);
+    zenClient.invalidateEnvelopes(room.id, 1);
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('dos');
+    expect(zenClient.ownKeyMismatchRooms()[room.id]).toBeUndefined();
+  });
+});
+
+describe('ChatCryptoService merges decrypt-path TOFU warnings (S9 R27)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2, 3],
+    name: 'test',
+  };
+
+  /** Zen pinned users 1 and 3 by sending; `rotate` then publish new keys from other devices. */
+  async function pinnedClients(rotate: readonly number[]): Promise<{
+    readonly frameFrom: (senderId: number, id: string) => MessageView;
+    readonly zenClient: ChatCryptoService;
+  }> {
+    const server = createFakeServer();
+    server.members.push(3);
+    const zenClient = createCryptoService(server.apiFor(2));
+    for (const userId of [1, 3]) {
+      // eslint-disable-next-line no-await-in-loop -- each client publishes in turn
+      await createCryptoService(server.apiFor(userId)).ensureSession(userId);
+    }
+    await zenClient.ensureSession(2);
+    const payload = await zenClient.encryptForRoom(room, 2, 'fijar');
+    for (const userId of rotate) {
+      // eslint-disable-next-line no-await-in-loop -- each new device publishes in turn
+      await createCryptoService(server.apiFor(userId)).ensureSession(userId);
+    }
+    zenClient.invalidateEnvelopes(room.id, 1);
+    const frameFrom = (senderId: number, id: string): MessageView => ({
+      ...payload,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      id,
+      senderId,
+    });
+    return { frameFrom, zenClient };
+  }
+
+  it('adds each changed sender to the warning without duplicates, and trusting re-pins all of them', async () => {
+    const { frameFrom, zenClient } = await pinnedClients([1, 3]);
+
+    await zenClient.decryptMessage(frameFrom(1, 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000a1'), 2, room.memberIds);
+    expect(zenClient.changedMembersByRoom()[room.id]).toEqual([1]);
+    await zenClient.decryptMessage(frameFrom(3, 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000a2'), 2, room.memberIds);
+    expect(zenClient.changedMembersByRoom()[room.id]).toEqual([1, 3]);
+    await zenClient.decryptMessage(frameFrom(1, 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000a3'), 2, room.memberIds);
+    expect(zenClient.changedMembersByRoom()[room.id]).toEqual([1, 3]);
+
+    await zenClient.trustChangedKeys(room.id, 2);
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+    await expect(zenClient.encryptForRoom({ ...room, keyEpoch: 2 }, 2, 'confiado')).resolves.toMatchObject({
+      keyEpoch: 2,
+    });
+  });
+
+  it("never clears another member's warning when an unchanged sender's message is decrypted", async () => {
+    const { frameFrom, zenClient } = await pinnedClients([1]);
+
+    await zenClient.decryptMessage(frameFrom(1, 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000b1'), 2, room.memberIds);
+    expect(zenClient.changedMembersByRoom()[room.id]).toEqual([1]);
+    await zenClient.decryptMessage(frameFrom(3, 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000b2'), 2, room.memberIds);
+    expect(zenClient.changedMembersByRoom()[room.id]).toEqual([1]);
+    await expect(zenClient.encryptForRoom({ ...room, keyEpoch: 2 }, 2, 'bloqueado')).rejects.toThrow(
+      IdentityKeyChangedError,
+    );
+
+    await zenClient.trustChangedKeys(room.id, 2);
+    await expect(zenClient.encryptForRoom({ ...room, keyEpoch: 2 }, 2, 'confiado')).resolves.toMatchObject({
+      keyEpoch: 2,
     });
   });
 });

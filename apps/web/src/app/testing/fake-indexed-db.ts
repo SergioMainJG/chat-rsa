@@ -2,7 +2,9 @@
  * In-memory IndexedDB for unit tests (jsdom has none). It covers what the chat stores use: `open`
  * with `upgradeneeded`, `databases`, `deleteDatabase`, object stores with a `keyPath` (optionally
  * auto-incremented), and `get`, `getAll`, `getAllKeys`, `put`, `add` and `delete` in transactions
- * that complete once their requests succeeded. Requests answer asynchronously, like a browser.
+ * that complete once their requests succeeded. Requests answer asynchronously, like a browser. A
+ * blocked `deleteDatabase` stays pending, and an `open` of that name waits behind it (as in a
+ * browser) until `unblockDeletes` or `failBlockedDeletes` settles it.
  */
 
 export type FakeDatabaseSeed = {
@@ -13,16 +15,26 @@ export type FakeDatabaseSeed = {
 export type FakeIndexedDb = {
   /**
    * Names whose `deleteDatabase` is blocked (another tab keeps the database open): the request
-   * fires `blocked` and never succeeds while the name is listed.
+   * fires `blocked` and stays pending until `unblockDeletes` or `failBlockedDeletes`.
    */
   readonly blockedDeletes: Set<string>;
   /** Every `deleteDatabase` call, in order. */
   readonly deleted: readonly string[];
   readonly factory: IDBFactory;
+  /**
+   * Fails every pending blocked deletion with an `error` (the database stays) and clears
+   * `blockedDeletes`; opens waiting behind them then run.
+   */
+  readonly failBlockedDeletes: () => void;
   /** Names of the databases that exist now. */
   readonly names: () => readonly string[];
   /** Records of one object store, or undefined when the database or store does not exist. */
   readonly records: (database: string, store: string) => readonly unknown[] | undefined;
+  /**
+   * The other tab closed: every pending blocked deletion succeeds (the database is gone) and
+   * `blockedDeletes` is cleared; opens waiting behind them then run.
+   */
+  readonly unblockDeletes: () => void;
 };
 
 export type FakeStoreSeed = {
@@ -66,6 +78,33 @@ export function createFakeIndexedDb(
   }
   const deleted: string[] = [];
   const blockedDeletes = new Set<string>();
+  /** Blocked deletions still pending, by database name. */
+  const pendingDeletes = new Map<string, FakeRequest[]>();
+  /** Opens waiting behind a pending deletion of their database, by name. */
+  const waitingOpens = new Map<string, Array<() => void>>();
+
+  const settlePendingDeletes = (outcome: 'error' | 'success'): void => {
+    blockedDeletes.clear();
+    const settled = [...pendingDeletes.entries()];
+    pendingDeletes.clear();
+    for (const [name, requests] of settled) {
+      if (outcome === 'success') {
+        databases.delete(name);
+      }
+      for (const request of requests) {
+        if (outcome === 'success') {
+          request.succeed(null);
+        } else {
+          request.fail(new DOMException(`Could not delete ${name}`, 'UnknownError'));
+        }
+      }
+      const opens = waitingOpens.get(name) ?? [];
+      waitingOpens.delete(name);
+      for (const open of opens) {
+        later(open);
+      }
+    }
+  };
 
   const factory = {
     cmp(): number {
@@ -80,6 +119,7 @@ export function createFakeIndexedDb(
       const request = fakeRequest();
       later(() => {
         if (blockedDeletes.has(name)) {
+          pendingDeletes.set(name, [...(pendingDeletes.get(name) ?? []), request]);
           request.dispatchEvent(new Event('blocked'));
           return;
         }
@@ -90,7 +130,7 @@ export function createFakeIndexedDb(
     },
     open(name: string, version?: number): IDBOpenDBRequest {
       const request = fakeRequest();
-      later(() => {
+      const run = (): void => {
         let state = databases.get(name);
         const oldVersion = state?.version ?? 0;
         const wanted = version ?? (oldVersion === 0 ? 1 : oldVersion);
@@ -111,6 +151,14 @@ export function createFakeIndexedDb(
           );
         }
         request.succeed(connection);
+      };
+      later(() => {
+        if (pendingDeletes.has(name)) {
+          // A browser runs an open only after the deletion queued before it settles.
+          waitingOpens.set(name, [...(waitingOpens.get(name) ?? []), run]);
+          return;
+        }
+        run();
       });
       return asOpenRequest(request);
     },
@@ -120,10 +168,16 @@ export function createFakeIndexedDb(
     blockedDeletes,
     deleted,
     factory,
+    failBlockedDeletes: () => {
+      settlePendingDeletes('error');
+    },
     names: () => [...databases.keys()],
     records: (database, store) => {
       const rows = databases.get(database)?.stores.get(store)?.rows;
       return rows ? [...rows.values()].map((row) => structuredClone(row)) : undefined;
+    },
+    unblockDeletes: () => {
+      settlePendingDeletes('success');
     },
   };
 }

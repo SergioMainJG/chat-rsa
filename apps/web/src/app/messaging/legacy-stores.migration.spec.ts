@@ -41,6 +41,14 @@ const unmigratableMessages = [
   { ...complete, id: '0190a000-0000-7000-8000-000000000005', roomId: undefined, text: 'hola sin sala' },
 ];
 
+/** A queued legacy message without its queue time (the second row of the legacy outbox). */
+const unmigratableOutboxRow = {
+  idempotencyKey: 'f0000000-0000-4000-8000-0000000000a2',
+  roomId: ROOM,
+  seq: 2,
+  text: 'sin fecha',
+};
+
 /** The Bun app's databases for user 2: plaintext, outbox and the (shared) key database. */
 function legacySeed(): Record<string, FakeDatabaseSeed> {
   return {
@@ -101,7 +109,7 @@ function seedWithUnmigratableRows(): Record<string, FakeDatabaseSeed> {
               roomId: ROOM,
               text: 'pendiente',
             },
-            { idempotencyKey: 'f0000000-0000-4000-8000-0000000000a2', roomId: ROOM, text: 'sin fecha' },
+            unmigratableOutboxRow,
           ],
         },
       },
@@ -219,8 +227,8 @@ describe('legacy IndexedDB stores (S9 F5)', () => {
     expect(idb.deleted).toEqual(['chat-rsa.messages.2', 'chat-rsa.outbox.2']);
     expect(idb.names()).toContain('chat-rsa.messages.2');
 
-    // The other tab closed: the next load deletes them, and never the key database.
-    idb.blockedDeletes.clear();
+    // The other tab closed: the queued deletions complete, and never touch the key database.
+    idb.unblockDeletes();
     const second = services(idb.factory);
     await second.crypto.ensureSession(2);
     await second.outbox.init(2);
@@ -289,8 +297,9 @@ describe('legacy IndexedDB stores (S9 F5)', () => {
     ]);
     expect(idb.deleted).toEqual([]);
     expect(idb.names()).toEqual(expect.arrayContaining(['chat-rsa.messages.2', 'chat-rsa.outbox.2']));
-    expect(idb.records('chat-rsa.messages.2', 'messages')).toHaveLength(7);
-    expect(idb.records('chat-rsa.outbox.2', 'items')).toHaveLength(2);
+    // Only the rows that could not be migrated stay in the kept databases (S9 R23).
+    expect(idb.records('chat-rsa.messages.2', 'messages')).toEqual(unmigratableMessages);
+    expect(idb.records('chat-rsa.outbox.2', 'items')).toEqual([unmigratableOutboxRow]);
     expect(warnings).toEqual([
       'Kept legacy IndexedDB database chat-rsa.messages.2: 5 of 7 rows could not be migrated',
       'Kept legacy IndexedDB database chat-rsa.outbox.2: 1 of 2 rows could not be migrated',
@@ -299,5 +308,97 @@ describe('legacy IndexedDB stores (S9 F5)', () => {
     for (const text of ['hola', 'sin', 'pendiente', 'fecha']) {
       expect(warnings.join('\n')).not.toContain(text);
     }
+  });
+
+  it('a second start after keeping the legacy databases never brings back a sent entry or a removed plaintext (S9 R23)', async () => {
+    const idb = createFakeIndexedDb(seedWithUnmigratableRows());
+    const first = services(idb.factory);
+    await first.crypto.ensureSession(2);
+    await first.outbox.init(2);
+    expect(first.outbox.entries()).toHaveLength(1);
+
+    // The queued message is acknowledged, and the migrated plaintext is removed from the new store.
+    await first.outbox.markSent('f0000000-0000-4000-8000-0000000000a1');
+    const plaintexts = await new Promise<IDBDatabase>((resolve) => {
+      const request = idb.factory.open('komwasai-plaintexts-2', 1);
+      request.addEventListener('success', () => {
+        resolve(request.result);
+      });
+    });
+    const removal = plaintexts.transaction('plaintexts', 'readwrite');
+    removal.objectStore('plaintexts').delete(complete.id);
+    await new Promise((resolve) => {
+      removal.addEventListener('complete', resolve);
+    });
+    expect(idb.records('komwasai-outbox-2', 'outbox')).toEqual([]);
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([migratedLegacyFormat]);
+
+    const warnings: string[] = [];
+    const second = services(idb.factory, warnings);
+    await second.crypto.ensureSession(2);
+    await second.outbox.init(2);
+
+    expect(second.outbox.entries()).toEqual([]);
+    expect(idb.records('komwasai-outbox-2', 'outbox')).toEqual([]);
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([migratedLegacyFormat]);
+    expect(second.crypto.searchLocalPlaintexts('hola')).toEqual([migratedLegacyFormat]);
+    expect(idb.records('chat-rsa.messages.2', 'messages')).toEqual(unmigratableMessages);
+    expect(idb.records('chat-rsa.outbox.2', 'items')).toEqual([unmigratableOutboxRow]);
+    expect(idb.deleted).toEqual([]);
+    expect(warnings).toEqual([
+      'Kept legacy IndexedDB database chat-rsa.messages.2: 5 of 5 rows could not be migrated',
+      'Kept legacy IndexedDB database chat-rsa.outbox.2: 1 of 1 rows could not be migrated',
+    ]);
+  });
+
+  it('a later start in the same tab does not wait behind a blocked deletion, and logs a late deletion error (S9 R24)', async () => {
+    const idb = createFakeIndexedDb(legacySeed());
+    idb.blockedDeletes.add('chat-rsa.messages.2');
+    idb.blockedDeletes.add('chat-rsa.outbox.2');
+    const warnings: string[] = [];
+    const { crypto, outbox } = services(idb.factory, warnings);
+    await crypto.ensureSession(2);
+    await outbox.init(2);
+    expect(idb.deleted).toEqual(['chat-rsa.messages.2', 'chat-rsa.outbox.2']);
+
+    // Sign out and in again in the same tab while both deletions are still pending.
+    crypto.reset();
+    outbox.reset();
+    const deadline = new Promise<'stalled'>((resolve) => {
+      setTimeout(() => {
+        resolve('stalled');
+      }, 1000);
+    });
+    const again = Promise.all([crypto.ensureSession(2), outbox.init(2)]).then(() => 'ready' as const);
+    expect(await Promise.race([again, deadline])).toBe('ready');
+    expect(crypto.searchLocalPlaintexts('hola')).toEqual([migratedLegacyFormat, complete]);
+    expect(outbox.entries()).toHaveLength(1);
+    expect(warnings).toEqual([]);
+
+    // The pending deletions fail late: each is logged, without content.
+    idb.failBlockedDeletes();
+    await vi.waitFor(() => {
+      expect(warnings).toEqual([
+        'Could not delete legacy IndexedDB database chat-rsa.messages.2',
+        'Could not delete legacy IndexedDB database chat-rsa.outbox.2',
+      ]);
+    });
+  });
+
+  it('retries the deletion on the next start after a late deletion error (S9 R24)', async () => {
+    const idb = createFakeIndexedDb(legacySeed());
+    idb.blockedDeletes.add('chat-rsa.messages.2');
+    const warnings: string[] = [];
+    const { crypto } = services(idb.factory, warnings);
+    await crypto.ensureSession(2);
+    idb.failBlockedDeletes();
+    await vi.waitFor(() => {
+      expect(warnings).toEqual(['Could not delete legacy IndexedDB database chat-rsa.messages.2']);
+    });
+
+    crypto.reset();
+    await crypto.ensureSession(2);
+    expect(idb.deleted).toEqual(['chat-rsa.messages.2', 'chat-rsa.messages.2']);
+    expect(idb.names()).not.toContain('chat-rsa.messages.2');
   });
 });

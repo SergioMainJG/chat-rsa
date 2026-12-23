@@ -34,6 +34,22 @@ export type StoredPlaintextRecord = {
 
 const PLAINTEXT_STORE_NAME = 'plaintexts';
 
+/**
+ * A room epoch's members refetch (S9 R20, R25): in flight (or answered, `null` when it failed), or
+ * failed `failures` times in a row, the last one at `since` (epoch ms).
+ */
+type MemberRefetch =
+  | { readonly failures: number; readonly kind: 'failed'; readonly since: number }
+  | { readonly kind: 'loading'; members: Promise<null | ReadonlySet<number>> };
+
+/** How long the R20 members refetch may take before the sender counts as a non-member (S9 R25). */
+export const MEMBER_REFETCH_TIMEOUT_MS = 3000;
+/**
+ * After a failed members refetch, one retry is allowed; once that fails too, the room epoch is not
+ * fetched again for this long (S9 R25).
+ */
+export const MEMBER_REFETCH_RETRY_MS = 30_000;
+
 @Service()
 export class ChatCryptoService {
   /** Other members (by roomId) whose identity key changed since TOFU pinning (S5). */
@@ -54,10 +70,11 @@ export class ChatCryptoService {
   private readonly logger = injectMessagingLogger();
   /**
    * Room members refetched (GET /api/rooms/:id/members) per `roomId:keyEpoch` when a message's
-   * sender is not in the caller's `memberIds` (S9 R20): at most one fetch per room epoch while it
-   * is cached, dropped with the room's rosters.
+   * sender is not in the caller's `memberIds` (S9 R20): at most one successful fetch per room epoch
+   * while it is cached, and at most two failed ones per `MEMBER_REFETCH_RETRY_MS` (S9 R25); dropped
+   * with the room's rosters.
    */
-  private readonly memberRefetches = new Map<string, Promise<ReadonlySet<number>>>();
+  private readonly memberRefetches = new Map<string, MemberRefetch>();
   /**
    * Plaintexts this device encrypted, keyed by `roomId:senderId:idempotencyKey`, so the server's
    * echo of an own message resolves before it has an id (the ratchet index is already consumed).
@@ -96,12 +113,15 @@ export class ChatCryptoService {
    *
    * `memberIds` are the room's current members (`room.memberIds`). A sender outside them makes the
    * room's members be fetched again, once per room epoch, since the caller's list may predate a
-   * join (S9 R20). A sender outside both is never pinned from the server roster: an ex-member's
-   * history decrypts only with the key this device pinned while they were a member, and otherwise
-   * shows as undecryptable (as in the legacy `EpochKeeper`). A successful decrypt replaces a stored
-   * record that fails the binding, so the message is not decrypted again (S9 R17). A failed decrypt
-   * re-reads the local plaintext store once, since another tab may have consumed the ratchet index
-   * and stored the text meanwhile (F-23).
+   * join (S9 R20); a fetch that fails or takes `MEMBER_REFETCH_TIMEOUT_MS` counts the sender as a
+   * non-member and is retried at most once per `MEMBER_REFETCH_RETRY_MS` (S9 R25). For a member
+   * sender the roster's own entry is checked too, and `ownKeyMismatchRooms` is set or cleared as
+   * before T7b (F-10, S9 R26). A sender outside both is never pinned from the server roster: an
+   * ex-member's history decrypts only with the key this device pinned while they were a member, and
+   * otherwise shows as undecryptable (as in the legacy `EpochKeeper`). A successful decrypt
+   * replaces a stored record that fails the binding, so the message is not decrypted again (S9
+   * R17). A failed decrypt re-reads the local plaintext store once, since another tab may have
+   * consumed the ratchet index and stored the text meanwhile (F-23).
    */
   async decryptMessage(
     message: MessageView,
@@ -127,7 +147,9 @@ export class ChatCryptoService {
           // A member missing from the cached roster may have published keys since: refetch next time.
           this.rosterCache.delete(epochKeyOf(message.roomId, message.keyEpoch));
         }
-        await this.verifySenderIdentityKeys(session, message.roomId, sender, selfId);
+        const own =
+          message.senderId === selfId ? [] : roster.filter((member) => member.userId === selfId);
+        await this.verifySenderIdentityKeys(session, message.roomId, [...sender, ...own], selfId);
       }
 
       const result = await session.decrypt(
@@ -460,31 +482,30 @@ export class ChatCryptoService {
 
   /**
    * Whether the message's sender is a room member: in `memberIds`, or else in the room's members
-   * fetched again once per room epoch (S9 R20). A failed fetch answers false (never pins) and is
-   * retried by the next message.
+   * fetched again once per room epoch (S9 R20). A fetch that fails or does not answer within
+   * `MEMBER_REFETCH_TIMEOUT_MS` answers false (never pins, F2) and logs one warning for everyone
+   * waiting on it; the next message retries once, and after a second failure in a row the room
+   * epoch counts as non-member without fetching until `MEMBER_REFETCH_RETRY_MS` passed (S9 R25).
    */
   private async isRoomMember(message: MessageView, memberIds: readonly number[]): Promise<boolean> {
     if (memberIds.includes(message.senderId)) {
       return true;
     }
     const key = epochKeyOf(message.roomId, message.keyEpoch);
-    let loading = this.memberRefetches.get(key);
-    if (loading === undefined) {
-      loading = this.api
-        .listMembers(message.roomId)
-        .then((members) => new Set(members.map((member) => member.id)));
-      this.memberRefetches.set(key, loading);
-    }
-    try {
-      const members = await loading;
-      return members.has(message.senderId);
-    } catch {
-      if (this.memberRefetches.get(key) === loading) {
-        this.memberRefetches.delete(key);
+    const known = this.memberRefetches.get(key);
+    let loading: Promise<null | ReadonlySet<number>>;
+    if (known?.kind === 'loading') {
+      loading = known.members;
+    } else {
+      const recent = known !== undefined && Date.now() - known.since < MEMBER_REFETCH_RETRY_MS;
+      const failures = recent ? known.failures : 0;
+      if (failures >= 2) {
+        return false;
       }
-      this.logger.warn(`Could not fetch the members of room ${message.roomId}`);
-      return false;
+      loading = this.refetchMembers(key, message.roomId, failures);
     }
+    const members = await loading;
+    return members?.has(message.senderId) ?? false;
   }
 
   private async loadEnvelopeForSender(
@@ -565,6 +586,31 @@ export class ChatCryptoService {
     } catch {
       // Non-fatal: plaintext stays in memory for this session.
     }
+  }
+
+  /** Starts one bounded members fetch for `key` (see `isRoomMember`); null when it failed. */
+  private async refetchMembers(
+    key: string,
+    roomId: string,
+    failures: number,
+  ): Promise<null | ReadonlySet<number>> {
+    const entry: MemberRefetch = { kind: 'loading', members: Promise.resolve(null) };
+    entry.members = withTimeout(this.api.listMembers(roomId), MEMBER_REFETCH_TIMEOUT_MS).then(
+      (members) => new Set(members.map((member) => member.id)),
+      () => {
+        if (this.memberRefetches.get(key) === entry) {
+          this.memberRefetches.set(key, {
+            failures: failures + 1,
+            kind: 'failed',
+            since: Date.now(),
+          });
+        }
+        this.logger.warn(`Could not fetch the members of room ${roomId}`);
+        return null;
+      },
+    );
+    this.memberRefetches.set(key, entry);
+    return entry.members;
   }
 
   /**
@@ -652,8 +698,10 @@ export class ChatCryptoService {
   }
 
   /**
-   * Decrypt path: verifies (and pins on first use) only the message sender's keys. Adds a changed
-   * key to the room's warnings but never clears warnings found for other members.
+   * Decrypt path: verifies (and pins on first use) only the message sender's keys, plus the
+   * roster's own entry (never pinned). Adds a changed key to the room's warnings but never clears
+   * warnings found for other members (S9 R27). The own-key notice is set on a mismatch and cleared
+   * otherwise, as the decrypt path did before T7b (F-10, S9 R26).
    */
   private async verifySenderIdentityKeys(
     session: SenderKeySession,
@@ -664,6 +712,8 @@ export class ChatCryptoService {
     const verification = await session.verifyIdentityKeys({ members: sender, selfId });
     if (verification.ownKeyMismatch) {
       this.ownKeyMismatchRooms.update((map) => ({ ...map, [roomId]: true }));
+    } else if (this.ownKeyMismatchRooms()[roomId]) {
+      this.ownKeyMismatchRooms.update((map) => omitKey(map, roomId));
     }
     if (verification.changed.length === 0) {
       return;
@@ -757,4 +807,19 @@ async function readAllPlaintexts(db: IDBDatabase): Promise<StoredPlaintextRecord
       reject(request.error ?? new Error('Failed to read plaintexts'));
     });
   });
+}
+
+/** `work`, or a rejection once `ms` passed without an answer. */
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`No answer within ${ms} ms`));
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
