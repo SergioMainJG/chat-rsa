@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
 
 import { Test } from '@nestjs/testing';
+import { randomInt, randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { configureApp } from '../src/app.setup.js';
@@ -23,6 +24,13 @@ const PACKAGE_ARGON2_HASH =
 /** Scrypt at N=2^16, r=8, p=1: 128·N·r = 64 MiB per derivation, the legacy argon2id budget. */
 const CURRENT_SCHEME = /^\$scrypt\$ln=16,r=8,p=1\$/u;
 
+/**
+ * Unique per run (R3): `signin:<name>` and the per-IP throttler may live in Valkey, so a rerun within their refill time
+ * must not find this run's buckets already spent.
+ */
+const RUN = randomUUID().replaceAll('-', '').slice(0, 8);
+const IP_PREFIX = `198.51.${String(randomInt(0, 256))}`;
+
 describe('Auth hardening (e2e)', () => {
   let app: INestApplication<App>;
   const users = new InMemoryUsersRepository();
@@ -30,7 +38,7 @@ describe('Auth hardening (e2e)', () => {
 
   /** Every request comes from its own client IP, so the per-IP throttler never answers for the rule under test. */
   function post(path: string, body: Record<string, unknown>): request.Test {
-    const ip = `198.51.100.${String(nextIp)}`;
+    const ip = `${IP_PREFIX}.${String(nextIp)}`;
     nextIp += 1;
     return request(app.getHttpServer()).post(path).set('CF-Connecting-IP', ip).send(body);
   }
@@ -67,12 +75,12 @@ describe('Auth hardening (e2e)', () => {
     it('stores new accounts with scrypt at 64 MiB per derivation (ln=16, r=8, p=1)', async () => {
       const res = await post('/api/auth/sign-up', {
         acceptedTerms: true,
-        name: 'costly',
+        name: `costly${RUN}`,
         password: STRONG_PASSWORD,
       }).expect(201);
 
-      expect(res.body).toEqual({ user: { id: expect.any(Number), name: 'costly' } });
-      expect(await storedHash('costly')).toMatch(CURRENT_SCHEME);
+      expect(res.body).toEqual({ user: { id: expect.any(Number), name: `costly${RUN}` } });
+      expect(await storedHash(`costly${RUN}`)).toMatch(CURRENT_SCHEME);
     });
 
     it('answers 429 with Retry-After while every derivation slot and waiting place is taken, and creates nothing', async () => {
@@ -87,12 +95,15 @@ describe('Auth hardening (e2e)', () => {
       try {
         const tooMany = { error: 'Too Many Requests', message: 'Too many requests', statusCode: 429 };
 
-        const signIn = await post('/api/auth/sign-in', { name: 'costly', password: STRONG_PASSWORD }).expect(429);
+        const signIn = await post('/api/auth/sign-in', { name: `costly${RUN}`, password: STRONG_PASSWORD }).expect(429);
         expect(signIn.headers['retry-after']).toBe('1');
         expect(signIn.body).toMatchObject({ ...tooMany, path: '/api/auth/sign-in' });
 
         // The dummy derivation for an unknown name goes through the same cap.
-        const unknown = await post('/api/auth/sign-in', { name: 'nobodyatall', password: STRONG_PASSWORD }).expect(429);
+        const unknown = await post('/api/auth/sign-in', {
+          name: `nobodyatall${RUN}`,
+          password: STRONG_PASSWORD,
+        }).expect(429);
         expect(unknown.headers['retry-after']).toBe('1');
         expect(unknown.body).toMatchObject(tooMany);
 
@@ -109,21 +120,51 @@ describe('Auth hardening (e2e)', () => {
         await Promise.all(held);
       }
     });
+
+    it('R1: spends signin:<name> before the hash check, so with every slot taken the empty bucket still answers first', async () => {
+      const { MAX_CONCURRENT_DERIVATIONS, MAX_WAITING_DERIVATIONS, PasswordDerivationLimiter } =
+        await import('../src/auth/password-hasher.js');
+      const limiter = app.get(PasswordDerivationLimiter);
+      const gate = createGate();
+      const held = Array.from({ length: MAX_CONCURRENT_DERIVATIONS + MAX_WAITING_DERIVATIONS }, async () =>
+        limiter.run(async () => gate.promise),
+      );
+      const name = `ordered${RUN}`;
+
+      try {
+        // Each attempt spends a token, then finds no derivation slot. Spent after the hash check, the
+        // bucket would never be spent here and every answer would stay `Too many requests`.
+        for (let i = 0; i < 3; i += 1) {
+          // eslint-disable-next-line no-await-in-loop -- each attempt must spend its token before the next
+          const refused = await post('/api/auth/sign-in', { name, password: STRONG_PASSWORD }).expect(429);
+          expect(refused.body).toMatchObject({ message: 'Too many requests' });
+        }
+
+        const res = await post('/api/auth/sign-in', { name, password: STRONG_PASSWORD }).expect(429);
+        expect(res.body).toMatchObject({ message: 'Too many sign-in attempts', statusCode: 429 });
+        expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+      } finally {
+        gate.release();
+        await Promise.all(held);
+      }
+    });
   });
 
   describe('B2: legacy argon2id accounts', () => {
     it('refuses a wrong password with 401 and leaves the argon2 hash as it was', async () => {
-      await users.create({ name: 'legacywrong', passwordHash: BUN_ARGON2_HASH, termsVersion: '2026-01' });
+      await users.create({ name: `legacywrong${RUN}`, passwordHash: BUN_ARGON2_HASH, termsVersion: '2026-01' });
 
-      const res = await post('/api/auth/sign-in', { name: 'legacywrong', password: 'not-the-password' }).expect(401);
+      const res = await post('/api/auth/sign-in', { name: `legacywrong${RUN}`, password: 'not-the-password' }).expect(
+        401,
+      );
 
       expect(res.body).toMatchObject({ message: 'Invalid credentials', statusCode: 401 });
-      expect(await storedHash('legacywrong')).toBe(BUN_ARGON2_HASH);
+      expect(await storedHash(`legacywrong${RUN}`)).toBe(BUN_ARGON2_HASH);
     });
 
     it.each([
-      ['legacybun', BUN_ARGON2_HASH, BUN_ARGON2_PASSWORD],
-      ['legacypkg', PACKAGE_ARGON2_HASH, PACKAGE_ARGON2_PASSWORD],
+      [`legacybun${RUN}`, BUN_ARGON2_HASH, BUN_ARGON2_PASSWORD],
+      [`legacypkg${RUN}`, PACKAGE_ARGON2_HASH, PACKAGE_ARGON2_PASSWORD],
     ])('signs %s in with its argon2 hash, then stores the current scheme instead', async (name, hash, password) => {
       const created = await users.create({ name, passwordHash: hash, termsVersion: '2026-01' });
 
@@ -141,19 +182,21 @@ describe('Auth hardening (e2e)', () => {
 
   describe('A2: per-account sign-in bucket', () => {
     it('spends signin:<name> before the hash check: 429 with Retry-After once a known name is out of attempts', async () => {
-      await post('/api/auth/sign-up', { acceptedTerms: true, name: 'throttled', password: STRONG_PASSWORD }).expect(
-        201,
-      );
-      const before = await storedHash('throttled');
+      await post('/api/auth/sign-up', {
+        acceptedTerms: true,
+        name: `throttled${RUN}`,
+        password: STRONG_PASSWORD,
+      }).expect(201);
+      const before = await storedHash(`throttled${RUN}`);
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
         // Sequential on purpose: each attempt spends one token.
         // eslint-disable-next-line no-await-in-loop
-        await post('/api/auth/sign-in', { name: 'throttled', password: 'wrong-password' }).expect(401);
+        await post('/api/auth/sign-in', { name: `throttled${RUN}`, password: 'wrong-password' }).expect(401);
       }
 
       // The right password no longer matters: the bucket is checked first.
-      const res = await post('/api/auth/sign-in', { name: 'throttled', password: STRONG_PASSWORD }).expect(429);
+      const res = await post('/api/auth/sign-in', { name: `throttled${RUN}`, password: STRONG_PASSWORD }).expect(429);
 
       const retryAfter = Number(res.headers['retry-after']);
       expect(Number.isInteger(retryAfter)).toBe(true);
@@ -167,36 +210,38 @@ describe('Auth hardening (e2e)', () => {
         statusCode: 429,
       });
       expect(res.headers['set-cookie']).toBeUndefined();
-      expect(await storedHash('throttled')).toBe(before);
+      expect(await storedHash(`throttled${RUN}`)).toBe(before);
     });
 
     it('throttles an unknown name the same way, and keeps other names apart', async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         // eslint-disable-next-line no-await-in-loop
-        await post('/api/auth/sign-in', { name: 'ghost', password: STRONG_PASSWORD }).expect(401);
+        await post('/api/auth/sign-in', { name: `ghost${RUN}`, password: STRONG_PASSWORD }).expect(401);
       }
 
-      const res = await post('/api/auth/sign-in', { name: 'ghost', password: STRONG_PASSWORD }).expect(429);
+      const res = await post('/api/auth/sign-in', { name: `ghost${RUN}`, password: STRONG_PASSWORD }).expect(429);
       expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(28);
       expect(res.body).toMatchObject({ message: 'Too many sign-in attempts', statusCode: 429 });
 
-      await post('/api/auth/sign-in', { name: 'anotherghost', password: STRONG_PASSWORD }).expect(401);
-      expect(await users.findByName('ghost')).toBeNull();
+      await post('/api/auth/sign-in', { name: `anotherghost${RUN}`, password: STRONG_PASSWORD }).expect(401);
+      expect(await users.findByName(`ghost${RUN}`)).toBeNull();
     });
   });
 
   describe('existing behaviour', () => {
     it('signs a current-scheme account in with 200 and session cookies, without rewriting its hash', async () => {
-      await post('/api/auth/sign-up', { acceptedTerms: true, name: 'steady', password: STRONG_PASSWORD }).expect(201);
-      const before = await storedHash('steady');
+      await post('/api/auth/sign-up', { acceptedTerms: true, name: `steady${RUN}`, password: STRONG_PASSWORD }).expect(
+        201,
+      );
+      const before = await storedHash(`steady${RUN}`);
 
-      const res = await post('/api/auth/sign-in', { name: 'steady', password: STRONG_PASSWORD }).expect(200);
+      const res = await post('/api/auth/sign-in', { name: `steady${RUN}`, password: STRONG_PASSWORD }).expect(200);
 
-      expect(res.body).toEqual({ user: { id: expect.any(Number), name: 'steady' } });
+      expect(res.body).toEqual({ user: { id: expect.any(Number), name: `steady${RUN}` } });
       const raw: unknown = res.headers['set-cookie'];
       const cookies = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
       expect(cookies.some((c) => c.startsWith('chat_rsa_session=') && c.includes('HttpOnly'))).toBe(true);
-      expect(await storedHash('steady')).toBe(before);
+      expect(await storedHash(`steady${RUN}`)).toBe(before);
     });
   });
 });

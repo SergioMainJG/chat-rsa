@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { TooManyRequestsException } from '../common/http/too-many-requests.exception.js';
-import { PasswordStrengthService, scoredPrefix } from './password-strength.service.js';
+import {
+  MAX_PENDING_STRENGTH_CHECKS,
+  PasswordStrengthService,
+  scoredPrefix,
+  STRENGTH_CHECK_TIMEOUT_MS,
+} from './password-strength.service.js';
 
 /** Never answers `hang…`; otherwise answers the received lengths as the score (password + first input). */
 const FIXTURE_WORKER = `
@@ -43,6 +48,10 @@ describe('PasswordStrengthService', () => {
     expect(await real.isStrongEnough('password123', 'alice')).toBe(false);
     expect(await real.isStrongEnough('C0rrect-H0rse-Battery-Staple!99', 'alice')).toBe(true);
     expect(await real.isStrongEnough('zephyrQuillLantern42', 'zephyrQuillLantern42')).toBe(false);
+  });
+
+  it('defaults to the legacy F-09 limits: 64 waiting checks and a 5 s timeout (R2)', () => {
+    expect([MAX_PENDING_STRENGTH_CHECKS, STRENGTH_CHECK_TIMEOUT_MS]).toEqual([64, 5000]);
   });
 
   it('cuts to 32 code points, never splitting a character', () => {
