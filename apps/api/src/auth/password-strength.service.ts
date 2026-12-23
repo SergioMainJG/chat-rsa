@@ -1,5 +1,4 @@
-import type { OnApplicationShutdown } from '@nestjs/common';
-
+import { Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -46,6 +45,7 @@ type Pending = {
  * fails closed (500) and creates nothing. The worker stops on application shutdown.
  */
 export class PasswordStrengthService implements OnApplicationShutdown {
+  readonly #logger = new Logger(PasswordStrengthService.name);
   readonly #maxPending: number;
   #nextId = 0;
   readonly #pending = new Map<number, Pending>();
@@ -97,9 +97,11 @@ export class PasswordStrengthService implements OnApplicationShutdown {
       }
     });
     // Events of a worker already replaced must not fail the checks of its successor.
-    worker.on('error', () => {
+    worker.on('error', (error: Error) => {
+      // R15: the original error is logged and kept as the cause of every failed check.
+      this.#logger.error('Password strength worker failed', error.stack ?? error.message);
       if (this.#worker === worker) {
-        this.#fail(new Error('Password strength worker failed'));
+        this.#fail(new Error('Password strength worker failed', { cause: error }));
       }
     });
     worker.on('exit', () => {

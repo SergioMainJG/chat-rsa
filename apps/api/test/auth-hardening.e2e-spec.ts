@@ -134,21 +134,22 @@ describe('Auth hardening (e2e)', () => {
       const { MAX_CONCURRENT_DERIVATIONS, MAX_WAITING_DERIVATIONS, PasswordDerivationLimiter } =
         await import('../src/auth/password-hasher.js');
       const limiter = app.get(PasswordDerivationLimiter);
+      const name = `ordered${RUN}`;
+
+      // Empty the bucket while derivation slots are free: each wrong attempt spends a token (R13 gives
+      // a token back only on the capacity 429, so these must not hit it).
+      for (let i = 0; i < 3; i += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each attempt must spend its token before the next
+        await post('/api/auth/sign-in', { name, password: STRONG_PASSWORD }).expect(401);
+      }
+
       const gate = createGate();
       const held = Array.from({ length: MAX_CONCURRENT_DERIVATIONS + MAX_WAITING_DERIVATIONS }, async () =>
         limiter.run(async () => gate.promise),
       );
-      const name = `ordered${RUN}`;
-
       try {
-        // Each attempt spends a token, then finds no derivation slot. Spent after the hash check, the
-        // bucket would never be spent here and every answer would stay `Too many requests`.
-        for (let i = 0; i < 3; i += 1) {
-          // eslint-disable-next-line no-await-in-loop -- each attempt must spend its token before the next
-          const refused = await post('/api/auth/sign-in', { name, password: STRONG_PASSWORD }).expect(429);
-          expect(refused.body).toMatchObject({ message: 'Too many requests' });
-        }
-
+        // Every slot is taken. Spent after the hash check, the bucket would not answer first and this
+        // attempt would get `Too many requests` from the derivation limiter instead.
         const res = await post('/api/auth/sign-in', { name, password: STRONG_PASSWORD }).expect(429);
         expect(res.body).toMatchObject({ message: 'Too many sign-in attempts', statusCode: 429 });
         expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(1);

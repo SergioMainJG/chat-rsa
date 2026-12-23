@@ -1,9 +1,16 @@
 import type { Cache } from '@nestjs/cache-manager';
 
 import { KeyvValkey } from '@keyv/valkey';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { type ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 
-import type { ValkeyClient } from './rate-limiter.js';
+import {
+  boundedValkeyCommand,
+  RateLimiterUnavailableError,
+  VALKEY_COMMAND_TIMEOUT_MS,
+  type ValkeyClient,
+  type ValkeyRateLimiterOptions,
+} from './rate-limiter.js';
 
 type ThrottlerStorageRecord = Awaited<ReturnType<ThrottlerStorage['increment']>>;
 
@@ -35,9 +42,23 @@ end
 return { hits, remaining, 0, 0 }
 `;
 
-/** `@nestjs/throttler` counters shared by every instance through Valkey. */
+/**
+ * `@nestjs/throttler` counters shared by every instance through Valkey. Every command is bounded
+ * like the rate limiter's (`VALKEY_COMMAND_TIMEOUT_MS`, R14), and a timeout, an error or an
+ * unexpected reply fails closed (owner decision: no in-memory fallback): it is logged with the
+ * `th:` prefix only and the request answers 503 `Service temporarily unavailable`, the same answer
+ * sign-in gives when its own bucket cannot be read, before any handler runs (so no session).
+ */
 export class ValkeyThrottlerStorage implements ThrottlerStorage {
-  constructor(private readonly client: ValkeyClient) {}
+  private readonly commandTimeoutMs: number;
+  private readonly logger = new Logger(ValkeyThrottlerStorage.name);
+
+  constructor(
+    private readonly client: ValkeyClient,
+    { commandTimeoutMs = VALKEY_COMMAND_TIMEOUT_MS }: ValkeyRateLimiterOptions = {},
+  ) {
+    this.commandTimeoutMs = commandTimeoutMs;
+  }
 
   async increment(
     key: string,
@@ -47,26 +68,32 @@ export class ValkeyThrottlerStorage implements ThrottlerStorage {
     throttlerName: string,
   ): Promise<ThrottlerStorageRecord> {
     const counter = `${THROTTLE_KEY_PREFIX}${key}:${throttlerName}`;
-    const reply: unknown = await this.client.eval(
-      INCREMENT_SCRIPT,
-      2,
-      counter,
-      `${counter}:blocked`,
-      String(ttl),
-      String(limit),
-      String(blockDuration),
-    );
-    if (!Array.isArray(reply) || reply.length !== 4) {
-      throw new Error('Unexpected throttler reply from Valkey');
+    try {
+      return await boundedValkeyCommand(
+        {
+          label: `Throttler increment on ${THROTTLE_KEY_PREFIX}`,
+          logger: this.logger,
+          timeoutMs: this.commandTimeoutMs,
+        },
+        async () =>
+          recordOf(
+            await this.client.eval(
+              INCREMENT_SCRIPT,
+              2,
+              counter,
+              `${counter}:blocked`,
+              String(ttl),
+              String(limit),
+              String(blockDuration),
+            ),
+          ),
+      );
+    } catch (error: unknown) {
+      if (error instanceof RateLimiterUnavailableError) {
+        throw new ServiceUnavailableException('Service temporarily unavailable', { cause: error });
+      }
+      throw error;
     }
-    const values: readonly unknown[] = reply;
-    const [hits = 0, remainingMs = 0, blocked = 0, blockedMs = 0] = values.map(Number);
-    return {
-      isBlocked: blocked === 1,
-      timeToBlockExpire: Math.ceil(blockedMs / 1000),
-      timeToExpire: Math.ceil(remainingMs / 1000),
-      totalHits: hits,
-    };
   }
 }
 
@@ -79,4 +106,18 @@ export function createThrottlerStorage(cache: Cache): ThrottlerStorage {
     }
   }
   return new ThrottlerStorageService();
+}
+
+function recordOf(reply: unknown): ThrottlerStorageRecord {
+  if (!Array.isArray(reply) || reply.length !== 4) {
+    throw new Error('Unexpected throttler reply from Valkey');
+  }
+  const values: readonly unknown[] = reply;
+  const [hits = 0, remainingMs = 0, blocked = 0, blockedMs = 0] = values.map(Number);
+  return {
+    isBlocked: blocked === 1,
+    timeToBlockExpire: Math.ceil(blockedMs / 1000),
+    timeToExpire: Math.ceil(remainingMs / 1000),
+    totalHits: hits,
+  };
 }

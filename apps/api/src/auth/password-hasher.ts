@@ -1,4 +1,5 @@
 import { PasswordHasher } from '@nestjs/authentication';
+import { Logger } from '@nestjs/common';
 import { verify as verifyArgon2 } from '@node-rs/argon2';
 
 import { TooManyRequestsException } from '../common/http/too-many-requests.exception.js';
@@ -90,6 +91,7 @@ export class PasswordDerivationLimiter {
  */
 export class BoundedPasswordHasher {
   readonly #inner: PasswordHasher;
+  readonly #logger = new Logger(BoundedPasswordHasher.name);
 
   constructor(
     private readonly limiter: PasswordDerivationLimiter,
@@ -127,6 +129,10 @@ export class BoundedPasswordHasher {
         return this.#verifyArgon2(password, encoded);
       }
       if (encoded && !scryptFitsBudget(encoded)) {
+        // R15: only the reason, never the hash or the password.
+        this.#logger.warn(
+          'Stored scrypt hash refused: its parameters need more than 64 MiB per derivation',
+        );
         await this.#inner.verify(password, null);
         return false;
       }
@@ -139,14 +145,12 @@ export class BoundedPasswordHasher {
     const memoryKiB = Number(limits?.['memory']);
     const passes = Number(limits?.['passes']);
     const lanes = Number(limits?.['lanes']);
-    if (
-      !limits ||
-      memoryKiB * 1024 > MAX_DERIVATION_MEMORY_BYTES ||
-      passes > MAX_ARGON2_PASSES ||
-      lanes > MAX_ARGON2_LANES ||
-      password.length === 0 ||
-      password.length > MAX_PASSWORD_LENGTH
-    ) {
+    const refusal = argon2Refusal(limits, memoryKiB, passes, lanes);
+    if (refusal) {
+      // R15: only the reason, never the hash or the password.
+      this.#logger.warn(`Stored argon2 hash refused: ${refusal}`);
+    }
+    if (refusal || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
       // Not a hash the legacy app made: same work as an unknown user, then refuse.
       await this.#inner.verify(password, null);
       return false;
@@ -158,6 +162,28 @@ export class BoundedPasswordHasher {
       return false;
     }
   }
+}
+
+/** Why a stored argon2 hash's header is not one the legacy app made, or `null` when it is. */
+function argon2Refusal(
+  limits: Record<string, string | undefined> | undefined,
+  memoryKiB: number,
+  passes: number,
+  lanes: number,
+): null | string {
+  if (!limits) {
+    return 'not an argon2id v19 hash with readable parameters';
+  }
+  if (memoryKiB * 1024 > MAX_DERIVATION_MEMORY_BYTES) {
+    return 'its memory cost needs more than 64 MiB per derivation';
+  }
+  if (passes > MAX_ARGON2_PASSES) {
+    return `more than ${String(MAX_ARGON2_PASSES)} passes`;
+  }
+  if (lanes > MAX_ARGON2_LANES) {
+    return `more than ${String(MAX_ARGON2_LANES)} lanes`;
+  }
+  return null;
 }
 
 function fitsMemoryBudget(logN: number, r: number): boolean {
