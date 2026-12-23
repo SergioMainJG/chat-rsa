@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 
 describe('API shell, security headers & i18n routing (e2e)', () => {
   let app: INestApplication<App>;
@@ -25,7 +25,7 @@ describe('API shell, security headers & i18n routing (e2e)', () => {
     const { AppModule } = await import('../src/app.module.js');
     // NestFactory, not Test.createTestingModule: ServeStaticModule picks its loader from the HTTP
     // adapter while providers are created, and a compiled testing module has no adapter yet.
-    app = configureApp(await NestFactory.create<INestApplication<App>>(AppModule, { logger: false }));
+    app = configureApp(await NestFactory.create<INestApplication<App>>(AppModule, { ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 

@@ -5,9 +5,10 @@ import { KeyvValkey } from '@keyv/valkey';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 // The T7a verifier's Valkey probe (L13): the per-account bucket lives in Valkey under `rl:`.
 // Needs a reachable Valkey (the pod's on 6380, or CI's service); skipped without VALKEY_URL.
@@ -25,11 +26,11 @@ describe.skipIf(!VALKEY_URL)('A2 sign-in bucket in Valkey (e2e, S9)', () => {
     process.env.RATE_LIMIT_SIGNIN_REFILL = '0.5';
     process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
     const { AppModule } = await import('../src/app.module.js');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(new InMemoryUsersRepository())
       .compile();
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 

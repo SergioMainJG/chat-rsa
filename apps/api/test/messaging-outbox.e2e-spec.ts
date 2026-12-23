@@ -7,8 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import request from 'supertest';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { applyDatabaseSchema } from '../src/database/apply-schema.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 import { sendPayload } from './support/socket-client.js';
 
 /** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
@@ -70,6 +71,7 @@ describe.skipIf(!reachable)('Message + outbox entry in one transaction (e2e, Pos
       .send(body);
   }
 
+  // PostgreSQL setup (schema, app, sign-ups) runs alongside every other e2e file: up to 60 s.
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.AUTH_PASSWORD_LOG_N = '10';
@@ -77,8 +79,8 @@ describe.skipIf(!reachable)('Message + outbox entry in one transaction (e2e, Pos
     await applyDatabaseSchema(DATABASE_URL);
     db = new Pool({ connectionString: DATABASE_URL, max: 2 });
     const { AppModule } = await import('../src/app.module.js');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] })).compile();
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
 
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
@@ -93,7 +95,7 @@ describe.skipIf(!reachable)('Message + outbox entry in one transaction (e2e, Pos
       .expect(201);
     roomId = String(room.body.id);
     keyEpoch = Number(room.body.keyEpoch);
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await app.close();

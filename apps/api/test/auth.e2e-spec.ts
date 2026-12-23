@@ -7,8 +7,9 @@ import request from 'supertest';
 
 import type { UserRow } from '../src/database/schema.js';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { type CreateUserInput, USERS_REPOSITORY, type UsersRepository } from '../src/auth/users.repository.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
 
 /** The default `APP_ORIGINS` entry for `PORT` 3000: cookie-authenticated unsafe requests need it (S9 B8). */
 const ORIGIN = 'http://localhost:3000';
@@ -80,14 +81,12 @@ describe('Auth lifecycle (e2e)', () => {
     process.env.AUTH_PASSWORD_LOG_N = '10';
     const { AppModule } = await import('../src/app.module.js');
 
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(new InMemoryUsersRepository())
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.init();
   });
 

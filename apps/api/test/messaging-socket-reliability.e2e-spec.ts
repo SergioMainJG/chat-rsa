@@ -5,18 +5,21 @@ import type { App } from 'supertest/types.js';
 
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { decodeJwt, SignJWT } from 'jose';
 import { randomInt, randomUUID } from 'node:crypto';
+import request from 'supertest';
 
 import type { UserRow } from '../src/database/schema.js';
 
-import { configureApp } from '../src/app.setup.js';
+import { APP_OPTIONS, configureApp } from '../src/app.setup.js';
 import { SessionTokenService } from '../src/auth/session-token.service.js';
 import { USERS_REPOSITORY } from '../src/auth/users.repository.js';
 import { InMemoryRateLimiter, RATE_LIMITER } from '../src/common/rate-limit/rate-limiter.js';
 import { MESSAGING_REPOSITORY } from '../src/messaging/messaging.repository.js';
 import { InMemoryMessagingRepository } from './support/in-memory-messaging.repository.js';
 import { InMemoryUsersRepository } from './support/in-memory-users.repository.js';
-import { connectSocket, countEvents, nextEvent, quietFor } from './support/socket-client.js';
+import { isolateThrottler } from './support/isolated-throttler.js';
+import { connectSocket, countEvents, nextError, nextEvent, quietFor } from './support/socket-client.js';
 
 type Outcome = 'none' | 'ready' | `connect_error:${string}` | `error:${string}:${string}`;
 
@@ -82,6 +85,12 @@ async function outcomeOf(socket: Socket, timeoutMs = 3000): Promise<Outcome> {
   });
 }
 
+/** The `exp` of `token` as `auth.refreshed` and `ready` announce it. */
+function expiryOf(token: string): string {
+  const { exp } = decodeJwt(token);
+  return new Date((exp ?? 0) * 1000).toISOString();
+}
+
 describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
   let app: INestApplication<App>;
   let baseUrl: string;
@@ -100,6 +109,28 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
     return { token, user };
   }
 
+  /** A token of `user`'s session `sessionId` that expires `seconds` from now. */
+  async function shortToken(user: PublicUser, sessionId: string, seconds: number): Promise<string> {
+    const secret = new TextEncoder().encode(app.get(ConfigService).get<string>('JWT_SECRET') ?? '');
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT({ name: user.name, sid: sessionId, sst: now })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(String(user.id))
+      .setIssuedAt(now)
+      .setExpirationTime(now + seconds)
+      .sign(secret);
+  }
+
+  /** A socket of a session that expires in 4 s, ready. */
+  async function shortSession(): Promise<{ sessionId: string; socket: Socket; token: string; user: PublicUser }> {
+    const { user } = await newUser();
+    const sessionId = randomUUID();
+    const token = await shortToken(user, sessionId, 4);
+    const socket = connect(token);
+    await nextEvent(socket, 'ready');
+    return { sessionId, socket, token, user };
+  }
+
   function connect(token: null | string, headers: Record<string, string> = {}): Socket {
     const socket = connectSocket(baseUrl, token, headers);
     open.push(socket);
@@ -112,7 +143,7 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
     delete process.env.TRUSTED_PROXY_IPS;
     const { AppModule } = await import('../src/app.module.js');
 
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await isolateThrottler(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(USERS_REPOSITORY)
       .useValue(users)
       .overrideProvider(MESSAGING_REPOSITORY)
@@ -121,7 +152,7 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
       .useValue(limiter)
       .compile();
 
-    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ logger: false }));
+    app = configureApp(moduleRef.createNestApplication<INestApplication<App>>({ ...APP_OPTIONS, logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
   });
@@ -196,6 +227,79 @@ describe('Socket.IO reliability (e2e, S9 R4–R7, R9)', () => {
     const socket = connect(token);
 
     expect(await outcomeOf(socket)).toBe('connect_error:internal');
+  });
+
+  describe('session refresh on sockets (legacy renewSession and auth.refresh, owner decision A)', () => {
+    it('an HTTP refresh pushes auth.refreshed with the new expiry, and the socket outlives the old one', async () => {
+      const { socket, token } = await shortSession();
+      const pushed = nextEvent<{ expiresAt: string }>(socket, 'auth.refreshed');
+
+      const res = await request(app.getHttpServer())
+        .post('/api/auth/refresh')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const cookies: unknown = res.headers['set-cookie'];
+      const session = (Array.isArray(cookies) ? cookies.map(String) : []).find((c) =>
+        c.startsWith('chat_rsa_session='),
+      );
+      const renewed = (session ?? '').split(';')[0]?.slice('chat_rsa_session='.length) ?? '';
+
+      expect(await pushed).toEqual({ expiresAt: expiryOf(renewed) });
+      const errors = countEvents(socket, 'error');
+      // Past the first token's expiry: the old timer would have ended the socket by now.
+      await quietFor(Date.parse(expiryOf(token)) - Date.now() + 500);
+      expect(errors()).toBe(0);
+      expect(socket.connected).toBe(true);
+    });
+
+    it('an auth.refresh event with a fresh token of the session answers auth.refreshed and moves the expiry', async () => {
+      const { sessionId, socket, token, user } = await shortSession();
+      const fresh = await app.get(SessionTokenService).issueToken(user, {
+        sessionId,
+        sessionStartedAt: Math.floor(Date.now() / 1000),
+      });
+      const answered = nextEvent<{ expiresAt: string }>(socket, 'auth.refreshed');
+
+      socket.emit('auth.refresh', { token: fresh.token });
+
+      expect(await answered).toEqual({ expiresAt: expiryOf(fresh.token) });
+      const errors = countEvents(socket, 'error');
+      // Past the first token's expiry: the old timer would have ended the socket by now.
+      await quietFor(Date.parse(expiryOf(token)) - Date.now() + 500);
+      expect(errors()).toBe(0);
+      expect(socket.connected).toBe(true);
+    });
+
+    it.each([
+      ['a token of another session', 'other'],
+      ['a revoked token of the session', 'revoked'],
+      ['no token', 'missing'],
+    ] as const)('an auth.refresh event with %s gets auth_failed and a disconnect', async (_label, kind) => {
+      const { token, user } = await newUser();
+      const sessionId = String(decodeJwt(token)['sid']);
+      const socket = connect(token);
+      await nextEvent(socket, 'ready');
+      const tokens = app.get(SessionTokenService);
+      let payload: Record<string, unknown> = {};
+      if (kind === 'other') {
+        const other = await tokens.issueToken(user);
+        payload = { token: other.token };
+      } else if (kind === 'revoked') {
+        const fresh = await tokens.issueToken(user, { sessionId, sessionStartedAt: Math.floor(Date.now() / 1000) });
+        // Revoked in the store only (another instance signed it out): this socket was not told.
+        await tokens.revoke(sessionId);
+        payload = { token: fresh.token };
+      }
+      const refreshed = countEvents(socket, 'auth.refreshed');
+      const refused = nextError(socket, 'auth_failed');
+      const disconnected = nextEvent<string>(socket, 'disconnect');
+
+      socket.emit('auth.refresh', payload);
+
+      expect(await refused).toEqual({ code: 'auth_failed', message: 'Token refresh rejected', ref: null });
+      expect(await disconnected).toBe('io server disconnect');
+      expect(refreshed()).toBe(0);
+    });
   });
 
   it('R9: a revocation store failure after registration disconnects with internal, never ready', async () => {
