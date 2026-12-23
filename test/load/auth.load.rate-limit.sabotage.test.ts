@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 
-import { loadConfig } from '../../src/backend/shared/config/env.config.ts';
 import { type Sabotage, startFakeAuthServer } from './support/fake-auth-server.ts';
 import {
   crossed,
@@ -10,6 +9,7 @@ import {
   runK6Against,
   THRESHOLD_FAILED,
 } from './support/k6-probe.test-support.ts';
+import { loadConfig } from './support/legacy/backend/shared/config/env.config.ts';
 
 // BUG-CRITICAL-03 (load run 2), part 2: the real server puts sign-in and sign-up behind an IP token
 // bucket. The fake models it with the server's own default policy, and the `stress` profile proves

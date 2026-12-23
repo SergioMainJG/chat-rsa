@@ -1,5 +1,5 @@
 # Build context includes workspace manifests, packages/contracts, apps/api, and apps/web;
-# everything else (secrets, build outputs, caches, legacy src/, tests) stays out.
+# everything else (secrets, build outputs, caches, tests) stays out.
 .git/
 .github/
 # Any env file at any depth (S9 B12); only the committed, secret-free example may enter.
@@ -19,7 +19,6 @@ reports/
 bugs/
 odd/
 docs/
-src/
 public/
 test/
 scripts/

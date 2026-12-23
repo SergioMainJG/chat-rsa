@@ -106,7 +106,7 @@ Database schema initialization (`sql/index.sql`) runs automatically on startup a
 | `bun run pod:logs`   | Follow logs for all containers in the pod                                      |
 | `bun run pod:down`   | Remove the pod and its containers                                              |
 
-Note: `bun --hot` reloads TypeScript changes automatically, but edited `.html` files require restarting `bun run dev`.
+Note: `bun run dev` runs `nest start --watch` for `apps/api`; rebuild the web app (`bun run build:web`) to see Angular changes served by the API.
 
 ### Verification and Testing
 
@@ -124,9 +124,10 @@ Individual commands:
 | `bun fmt --check`           | Check formatting without modifying files                                 | No                 |
 | `bun lint --max-warnings 0` | Lint source files (zero warnings allowed)                                | No                 |
 | `bun run typecheck`         | Run TypeScript (`tsc --noEmit`)                                          | No                 |
-| `bun run test:unit`         | Run unit tests (`src/**/*.test.ts`)                                      | No                 |
+| `bun run verify:api`        | `apps/api`: typecheck, Vitest unit and e2e on Node                       | No                 |
+| `bun run verify:web`        | `apps/web`: typecheck, Vitest through `ng test`                          | No                 |
+| `bun run test:playwright`   | Browser tests (with AXE) against the built API                           | No                 |
 | `bun run test:integration`  | Run integration tests (`test/integration/`)                              | Yes                |
-| `bun run test:e2e`          | Run end-to-end tests (`test/e2e/`) against a real server on port `0`     | Yes                |
 | `bun run test:load`         | Run the k6 suites via Podman against a running server (see Load Testing) | Yes                |
 | `bun run test:load:probes`  | Run k6 sabotage probes against fake servers                              | No                 |
 
@@ -136,11 +137,11 @@ Run a single test file or case:
 bun test path/to/file.test.ts -t "test name"
 ```
 
-`bun test` loads `.env` too. If your `.env` points `DATABASE_URL` or `VALKEY_URL` at remote services, override them so integration and e2e tests use the local pod:
+`bun test` loads `.env` too. If your `.env` points `DATABASE_URL` or `VALKEY_URL` at remote services, override them so integration tests use the local pod:
 
 ```sh
 DATABASE_URL=postgres://chat:chat@localhost:5433/chat VALKEY_URL=redis://localhost:6380 \
-  DATABASE_URL_UNPOOLED= AXIOM_TOKEN= AXIOM_DATASET= bun run test:e2e
+  DATABASE_URL_UNPOOLED= AXIOM_TOKEN= AXIOM_DATASET= bun run test:integration
 ```
 
 ### Load Testing
@@ -154,10 +155,10 @@ Runs the k6 scripts in `test/load/` from the pinned `grafana/k6` image against `
 ### Production
 
 ```sh
-NODE_ENV=production bun run start
+bun run build && bun run start
 ```
 
-The server runs from source, locally and in the `Containerfile` image: there is no server bundle. In production (`NODE_ENV=production`), `src/backend/main.ts` bundles all HTML pages once at startup with security headers, precompressed brotli/gzip responses, and ETag revalidation.
+`bun run build` builds Angular into `apps/api/public` and NestJS into `apps/api/dist`; `bun run start` runs `node apps/api/dist/main.js` with `NODE_ENV=production`.
 
 Build the container image (Postgres and Valkey are not included):
 
@@ -165,13 +166,13 @@ Build the container image (Postgres and Valkey are not included):
 podman build --platform linux/amd64 -t chat-rsa .
 ```
 
-It runs as the unprivileged `bun` user on `oven/bun:<BUN_VERSION>-alpine` (build arg, default `1.4.4`) with `NODE_ENV=production` and `PORT=3000`. Pass `JWT_SECRET`, `DATABASE_URL`, `VALKEY_URL`, and `APP_ORIGINS` with the public URL first.
+It runs `node apps/api/dist/main.js` as the unprivileged `node` user on `node:26-alpine` with `NODE_ENV=production` and `PORT=3000`. Pass `JWT_SECRET`, `DATABASE_URL`, `VALKEY_URL`, and `APP_ORIGINS` with the public URL first.
 
 ### Continuous Integration
 
 `.github/workflows/ci.yml` runs on pushes to `main`, on `v*` tags, and on pull requests:
 
-1. `quality`: formatting check (`bun fmt --check`), linting (`bun lint --max-warnings 0`), type checking (`bun run typecheck`), and unit tests (`bun run test:unit`).
-2. `integration`: runs after `quality` passes, executing integration and end-to-end tests against PostgreSQL and Valkey service containers.
+1. `quality`: formatting check (`bun fmt --check`), linting (`bun lint --max-warnings 0`), type checking (`bun run typecheck`), then `verify:api`, `verify:web`, the builds and Playwright.
+2. `integration`: runs after `quality` passes, executing the `apps/api` e2e suite and `test:integration` against PostgreSQL and Valkey service containers.
 3. `image` (pull requests only): builds the `Containerfile` and smoke-tests it with `.github/scripts/image-smoke.sh`.
 4. `publish` (pushes only, after `integration`): builds the image, pushes it to `ghcr.io/<owner>/<repo>` by digest, smoke-tests that digest, and only then tags it (`main`, `latest`, and `sha-<short>` from `main`; `1.2.3`, `1.2`, and `sha-<short>` from a `v1.2.3` tag).

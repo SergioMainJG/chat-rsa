@@ -1,4 +1,4 @@
-// The shared error format's status titles, as src/backend/shared/http/http.error-response.ts
+// The shared error format's status titles, as legacy/backend/shared/http/http.error-response.ts
 // renders them. Lives in test/load because the k6 container only mounts this directory;
 // test/load/auth.load.error-shape.sabotage.test.ts pins it to the server's real output.
 

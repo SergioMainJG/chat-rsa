@@ -1,13 +1,13 @@
 import type { ReservedSQL } from 'bun';
 
-import type { Room } from '../../src/backend/messaging/domain/messaging.room.entity.ts';
-import type { RoomId } from '../../src/backend/messaging/domain/messaging.value-objects.ts';
+import type { Room } from '../load/support/legacy/backend/messaging/domain/messaging.room.entity.ts';
+import type { RoomId } from '../load/support/legacy/backend/messaging/domain/messaging.value-objects.ts';
 
-import { PostgresRoomRepository } from '../../src/backend/messaging/infrastructure/messaging.rooms.postgresql.ts';
-import { loadConfig } from '../../src/backend/shared/config/env.config.ts';
-import { createPostgresClient } from '../../src/backend/shared/database/postgres.config.ts';
-import { UserId } from '../../src/backend/user/domain/user.value-objects.ts';
-import { applyUserSchema } from '../../src/backend/user/infrastructure/user.schema.ts';
+import { PostgresRoomRepository } from '../load/support/legacy/backend/messaging/infrastructure/messaging.rooms.postgresql.ts';
+import { loadConfig } from '../load/support/legacy/backend/shared/config/env.config.ts';
+import { createPostgresClient } from '../load/support/legacy/backend/shared/database/postgres.config.ts';
+import { UserId } from '../load/support/legacy/backend/user/domain/user.value-objects.ts';
+import { applyUserSchema } from '../load/support/legacy/backend/user/infrastructure/user.schema.ts';
 
 export type IsolatedDatabase = {
   readonly close: () => Promise<void>;

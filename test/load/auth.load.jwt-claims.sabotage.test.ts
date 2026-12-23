@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 
-import { JoseTokenVerifier } from '../../src/backend/user/infrastructure/user.security.jose.ts';
 import { sessionTokenOf } from '../support/session-cookie.test-support.ts';
 import { FAKE_JWT_SECRET, type Sabotage, startFakeAuthServer } from './support/fake-auth-server.ts';
 import {
@@ -10,6 +9,7 @@ import {
   runK6Against,
   THRESHOLD_FAILED,
 } from './support/k6-probe.test-support.ts';
+import { JoseTokenVerifier } from './support/legacy/backend/user/infrastructure/user.security.jose.ts';
 
 // BUG-CRITICAL-04 (load run 2) and BUG-LOAD-RUN3-CRIT-03: the auth suite must reject a token whose
 // claims the messaging endpoints would refuse (`sub`, `exp`, `name`, `sid`, `sst`, HS256), and the honest fake must issue tokens the

@@ -480,10 +480,9 @@ rules = {
   "import/no-default-export" = "off",
 }
 
-# The composition root and the dev scripts are the only places allowed to write to the console;
-# everything else reports through the injected Logger port.
+# The dev scripts are the only places allowed to write to the console.
 [[lint.overrides]]
-files = ["src/backend/main.ts", "scripts/**"]
+files = ["scripts/**"]
 rules = {
   "no-console" = "off",
 }

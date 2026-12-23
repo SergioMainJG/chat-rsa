@@ -1,10 +1,13 @@
 import { RedisClient } from 'bun';
 import { afterAll, describe, expect, test } from 'bun:test';
 
-import { loadConfig } from '../../src/backend/shared/config/env.config.ts';
-import { RATE_LIMIT_KEY_PREFIX, ValkeyRateLimiter } from '../../src/backend/shared/rate-limit/rate-limit.valkey.ts';
 import { newRunId } from '../load/k6-runner.ts';
 import { LOOPBACK_ADDRESSES, resetRateLimits } from '../load/load.cleanup.ts';
+import { loadConfig } from '../load/support/legacy/backend/shared/config/env.config.ts';
+import {
+  RATE_LIMIT_KEY_PREFIX,
+  ValkeyRateLimiter,
+} from '../load/support/legacy/backend/shared/rate-limit/rate-limit.valkey.ts';
 
 // BUG-CRITICAL-03 (load run 2), part 1: consecutive load runs from localhost exhausted the shared IP
 // bucket and failed with 429. Between runs, the load script resets exactly the loopback IP buckets

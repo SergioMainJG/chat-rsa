@@ -2,21 +2,17 @@
 // mirrors the real contract, so a probe that fails against a sabotage proves k6 caught that defect.
 import { decodeJwt, SignJWT } from 'jose';
 
-import type { SessionRef, TokenClaims } from '../../../src/backend/user/domain/user.security.ts';
+import type { SessionRef, TokenClaims } from './legacy/backend/user/domain/user.security.ts';
 
-import { loadConfig } from '../../../src/backend/shared/config/env.config.ts';
-import { InMemoryRateLimiter } from '../../../src/backend/shared/rate-limit/rate-limit.in-memory.ts';
-import { User } from '../../../src/backend/user/domain/user.entity.ts';
-import {
-  PasswordHash,
-  UserId,
-  UserName,
-} from '../../../src/backend/user/domain/user.value-objects.ts';
+import { STATUS_TEXT } from './error-format.ts';
+import { loadConfig } from './legacy/backend/shared/config/env.config.ts';
+import { InMemoryRateLimiter } from './legacy/backend/shared/rate-limit/rate-limit.in-memory.ts';
+import { User } from './legacy/backend/user/domain/user.entity.ts';
+import { PasswordHash, UserId, UserName } from './legacy/backend/user/domain/user.value-objects.ts';
 import {
   JoseTokenIssuer,
   JoseTokenVerifier,
-} from '../../../src/backend/user/infrastructure/user.security.jose.ts';
-import { STATUS_TEXT } from './error-format.ts';
+} from './legacy/backend/user/infrastructure/user.security.jose.ts';
 
 export const SABOTAGES = [
   'honest',
