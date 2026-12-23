@@ -242,4 +242,26 @@ describe('MessagingSocketService reconnection (legacy backoff)', () => {
     expect(service.connectionState()).toBe('unauthorized');
     service.disconnect();
   });
+
+  it('opens a fresh socket when connect() is called again after an unauthorized stop (review R3-003)', () => {
+    const { options, service, socket } = connectedService(0.5);
+    socket.receive('error', { code: 'auth_failed', message: 'Session revoked', ref: null });
+    expect(service.connectionState()).toBe('unauthorized');
+
+    service.connect();
+
+    expect(options).toHaveLength(2);
+    expect(service.connectionState()).toBe('connecting');
+    service.disconnect();
+  });
+
+  it('keeps a single socket when connect() is called again while it is still usable', () => {
+    const { options, service, socket } = connectedService(0.5);
+    socket.receive('ready', { expiresAt: 'x', roomIds: [], userId: 2 });
+
+    service.connect();
+
+    expect(options).toHaveLength(1);
+    service.disconnect();
+  });
 });

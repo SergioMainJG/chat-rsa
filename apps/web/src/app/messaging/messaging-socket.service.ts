@@ -77,7 +77,12 @@ export class MessagingSocketService {
 
   connect(): void {
     if (this.socket) {
-      return;
+      if (this.connectionState() !== 'unauthorized') {
+        return;
+      }
+      // An unauthorized stop keeps the dead socket; a new session (sign-in again, pageshow) needs a
+      // fresh one, so tear it down first.
+      this.disconnect();
     }
     this.connectionState.set('connecting');
     const socket = this.openSocket({
