@@ -937,6 +937,42 @@ describe('ChatCryptoService decrypt path reports an own identity key mismatch (S
     expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('dos');
     expect(zenClient.ownKeyMismatchRooms()[room.id]).toBeUndefined();
   });
+
+  /** Zen (user 2) sees another device's key for itself; the server then lists no key for user 2. */
+  async function flaggedThenOwnKeyMissing(): Promise<{
+    readonly second: MessageView;
+    readonly zenClient: ChatCryptoService;
+  }> {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    const zenClient = createCryptoService(server.apiFor(2));
+    await edgeClient.ensureSession(1);
+    await zenClient.ensureSession(2);
+    const first = await sent(edgeClient, 1, room, 'uno', 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000c1');
+    const second = await sent(edgeClient, 1, room, 'dos', 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000c2');
+    await createCryptoService(server.apiFor(2)).ensureSession(2);
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBe('uno');
+    expect(zenClient.ownKeyMismatchRooms()[room.id]).toBe(true);
+
+    server.identities.delete(2);
+    zenClient.invalidateEnvelopes(room.id, 1);
+    return { second, zenClient };
+  }
+
+  it('keeps the notice when the roster used to decrypt has no entry for this user, since no own key was checked', async () => {
+    const { second, zenClient } = await flaggedThenOwnKeyMissing();
+
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('dos');
+    expect(zenClient.ownKeyMismatchRooms()[room.id]).toBe(true);
+  });
+
+  it("keeps the notice when this user's own message is decrypted without its own key in the roster", async () => {
+    const { second, zenClient } = await flaggedThenOwnKeyMissing();
+    const own: MessageView = { ...second, id: 'aaaaaaaa-aaaa-4aaa-8aaa-0000000000c3', senderId: 2 };
+
+    await zenClient.decryptMessage(own, 2, room.memberIds);
+    expect(zenClient.ownKeyMismatchRooms()[room.id]).toBe(true);
+  });
 });
 
 describe('ChatCryptoService merges decrypt-path TOFU warnings (S9 R27)', () => {

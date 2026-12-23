@@ -12,14 +12,16 @@ import { requestResult, transactionDone } from './indexed-db';
  * of its binding or its queue time is missing or unreadable), the rows that can are copied, the
  * legacy database is kept and a warning without content is logged (S9 R19); the rows already copied
  * are then deleted from it, so only the unmigratable rows stay and a later start never brings back
- * an entry that was sent or a plaintext that was removed meanwhile (S9 R23). A failure before the
- * copy commits leaves the legacy database for the next start; a second run after a deletion finds
- * nothing left and does nothing. A deletion another tab blocks (the Bun app still open) is not
- * waited for: the copies are in place and the browser finishes the deletion once that tab closes.
- * While it is pending, a later start in the same tab skips that database instead of opening it,
- * since a browser would queue the open behind the deletion; a deletion that fails late is logged
- * and the next start tries again (S9 R24). The key database `chat-rsa.keys.<userId>` (v4) is shared
- * with the Angular app and is never touched here.
+ * an entry that was sent or a plaintext that was removed meanwhile (S9 R23). That deletion is best
+ * effort: when it fails, a warning without content is logged, the database is still reported as
+ * kept and the next start deletes those rows again. A failure before the copy commits leaves the
+ * legacy database for the next start; a second run after a deletion finds nothing left and does
+ * nothing. A deletion another tab blocks (the Bun app still open) is not waited for: the copies are
+ * in place and the browser finishes the deletion once that tab closes. While it is pending, a later
+ * start in the same tab skips that database instead of opening it, since a browser would queue the
+ * open behind the deletion; a deletion that fails late is logged and the next start tries again (S9
+ * R24). The key database `chat-rsa.keys.<userId>` (v4) is shared with the Angular app and is never
+ * touched here.
  */
 
 export const LEGACY_MESSAGE_DATABASE = 'chat-rsa.messages';
@@ -96,6 +98,20 @@ async function databaseExists(factory: IDBFactory, name: string): Promise<boolea
   return listed.some((info) => info.name === name);
 }
 
+async function deleteRows(
+  database: IDBDatabase,
+  storeName: string,
+  keys: readonly IDBValidKey[],
+): Promise<void> {
+  const tx = database.transaction(storeName, 'readwrite');
+  const done = transactionDone(tx);
+  const store = tx.objectStore(storeName);
+  for (const key of keys) {
+    store.delete(key);
+  }
+  await done;
+}
+
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
@@ -155,13 +171,12 @@ async function migrate<T>(
       kept = true;
       const migratedKeys = parsed.filter(({ record }) => record !== null).map(({ key }) => key);
       if (migratedKeys.length > 0) {
-        const tx = legacy.transaction(legacyStore, 'readwrite');
-        const done = transactionDone(tx);
-        const store = tx.objectStore(legacyStore);
-        for (const key of migratedKeys) {
-          store.delete(key);
-        }
-        await done;
+        await deleteRows(legacy, legacyStore, migratedKeys).catch(() => {
+          // The copies are in place, and the next start deletes these rows again.
+          into.logger.warn(
+            `Could not remove migrated rows from legacy IndexedDB database ${legacyName}`,
+          );
+        });
       }
       into.logger.warn(
         `Kept legacy IndexedDB database ${legacyName}: ${unmigrated} of ${rows.length} rows could not be migrated`,

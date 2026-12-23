@@ -700,8 +700,10 @@ export class ChatCryptoService {
   /**
    * Decrypt path: verifies (and pins on first use) only the message sender's keys, plus the
    * roster's own entry (never pinned). Adds a changed key to the room's warnings but never clears
-   * warnings found for other members (S9 R27). The own-key notice is set on a mismatch and cleared
-   * otherwise, as the decrypt path did before T7b (F-10, S9 R26).
+   * warnings found for other members (S9 R27). The own-key notice is set on a mismatch, as the
+   * decrypt path did before T7b (F-10, S9 R26), and cleared only when the roster's own entry, with
+   * both keys, was compared with the local identity and matched: a roster without that entry checks
+   * nothing, so it never clears a notice another check set.
    */
   private async verifySenderIdentityKeys(
     session: SenderKeySession,
@@ -710,9 +712,12 @@ export class ChatCryptoService {
     selfId: number,
   ): Promise<void> {
     const verification = await session.verifyIdentityKeys({ members: sender, selfId });
+    const ownChecked =
+      verification.ownKeyReady &&
+      sender.some((member) => member.userId === selfId && member.signingPublicKeyBase64 !== null);
     if (verification.ownKeyMismatch) {
       this.ownKeyMismatchRooms.update((map) => ({ ...map, [roomId]: true }));
-    } else if (this.ownKeyMismatchRooms()[roomId]) {
+    } else if (ownChecked && this.ownKeyMismatchRooms()[roomId]) {
       this.ownKeyMismatchRooms.update((map) => omitKey(map, roomId));
     }
     if (verification.changed.length === 0) {

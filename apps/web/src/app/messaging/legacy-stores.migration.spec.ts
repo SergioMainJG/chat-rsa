@@ -351,6 +351,47 @@ describe('legacy IndexedDB stores (S9 F5)', () => {
     ]);
   });
 
+  it('still logs the kept databases when pruning the migrated legacy rows fails, and prunes them on the next start (S9 R23)', async () => {
+    const idb = createFakeIndexedDb(seedWithUnmigratableRows());
+    const legacyMessages = idb.records('chat-rsa.messages.2', 'messages');
+    const legacyOutbox = idb.records('chat-rsa.outbox.2', 'items');
+    idb.failedWrites.add('chat-rsa.messages.2');
+    idb.failedWrites.add('chat-rsa.outbox.2');
+    const warnings: string[] = [];
+    const first = services(idb.factory, warnings);
+
+    await first.crypto.ensureSession(2);
+    await first.outbox.init(2);
+
+    expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([complete, migratedLegacyFormat]);
+    expect(first.outbox.entries()).toHaveLength(1);
+    expect(idb.records('chat-rsa.messages.2', 'messages')).toEqual(legacyMessages);
+    expect(idb.records('chat-rsa.outbox.2', 'items')).toEqual(legacyOutbox);
+    expect(idb.deleted).toEqual([]);
+    expect(warnings).toEqual([
+      'Could not remove migrated rows from legacy IndexedDB database chat-rsa.messages.2',
+      'Kept legacy IndexedDB database chat-rsa.messages.2: 5 of 7 rows could not be migrated',
+      'Could not remove migrated rows from legacy IndexedDB database chat-rsa.outbox.2',
+      'Kept legacy IndexedDB database chat-rsa.outbox.2: 1 of 2 rows could not be migrated',
+    ]);
+    for (const text of ['hola', 'sin', 'pendiente', 'fecha']) {
+      expect(warnings.join('\n')).not.toContain(text);
+    }
+
+    idb.failedWrites.clear();
+    const again: string[] = [];
+    const second = services(idb.factory, again);
+    await second.crypto.ensureSession(2);
+    await second.outbox.init(2);
+
+    expect(idb.records('chat-rsa.messages.2', 'messages')).toEqual(unmigratableMessages);
+    expect(idb.records('chat-rsa.outbox.2', 'items')).toEqual([unmigratableOutboxRow]);
+    expect(again).toEqual([
+      'Kept legacy IndexedDB database chat-rsa.messages.2: 5 of 7 rows could not be migrated',
+      'Kept legacy IndexedDB database chat-rsa.outbox.2: 1 of 2 rows could not be migrated',
+    ]);
+  });
+
   it('a later start in the same tab does not wait behind a blocked deletion, and logs a late deletion error (S9 R24)', async () => {
     const idb = createFakeIndexedDb(legacySeed());
     idb.blockedDeletes.add('chat-rsa.messages.2');
