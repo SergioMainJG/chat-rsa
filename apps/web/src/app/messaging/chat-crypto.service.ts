@@ -21,6 +21,7 @@ import { type EpochMember, SenderKeySession } from './crypto/messaging.crypto.se
 import { injectIndexedDb, requestResult } from './indexed-db';
 import { migrateLegacyMessages } from './legacy-stores.migration';
 import { MessagingApiService } from './messaging-api.service';
+import { injectMessagingLogger } from './messaging-logger';
 
 export type StoredPlaintextRecord = {
   readonly createdAt?: string;
@@ -50,6 +51,13 @@ export class ChatCryptoService {
   private decryptQueue: Promise<unknown> = Promise.resolve();
   private readonly envelopesCache = new Map<string, SenderKeyEnvelopeView[]>();
   private readonly indexedDb = injectIndexedDb();
+  private readonly logger = injectMessagingLogger();
+  /**
+   * Room members refetched (GET /api/rooms/:id/members) per `roomId:keyEpoch` when a message's
+   * sender is not in the caller's `memberIds` (S9 R20): at most one fetch per room epoch while it
+   * is cached, dropped with the room's rosters.
+   */
+  private readonly memberRefetches = new Map<string, Promise<ReadonlySet<number>>>();
   /**
    * Plaintexts this device encrypted, keyed by `roomId:senderId:idempotencyKey`, so the server's
    * echo of an own message resolves before it has an id (the ratchet index is already consumed).
@@ -86,11 +94,14 @@ export class ChatCryptoService {
    * refetches envelopes on cache miss, records key-conflict notices, and persists plaintexts in
    * user-scoped IndexedDB.
    *
-   * `memberIds` are the room's current members (`room.memberIds`). A sender outside them is never
-   * pinned from the server roster: an ex-member's history decrypts only with the key this device
-   * pinned while they were a member, and otherwise shows as undecryptable (as in the legacy
-   * `EpochKeeper`). A failed decrypt re-reads the local plaintext store once, since another tab may
-   * have consumed the ratchet index and stored the text meanwhile (F-23).
+   * `memberIds` are the room's current members (`room.memberIds`). A sender outside them makes the
+   * room's members be fetched again, once per room epoch, since the caller's list may predate a
+   * join (S9 R20). A sender outside both is never pinned from the server roster: an ex-member's
+   * history decrypts only with the key this device pinned while they were a member, and otherwise
+   * shows as undecryptable (as in the legacy `EpochKeeper`). A successful decrypt replaces a stored
+   * record that fails the binding, so the message is not decrypted again (S9 R17). A failed decrypt
+   * re-reads the local plaintext store once, since another tab may have consumed the ratchet index
+   * and stored the text meanwhile (F-23).
    */
   async decryptMessage(
     message: MessageView,
@@ -109,7 +120,7 @@ export class ChatCryptoService {
       }
 
       const session = await this.ensureSession(selfId);
-      if (memberIds.includes(message.senderId)) {
+      if (await this.isRoomMember(message, memberIds)) {
         const roster = await this.loadEpochMembers(message.roomId, message.keyEpoch);
         const sender = roster.filter((member) => member.userId === message.senderId);
         if (sender.length === 0) {
@@ -331,6 +342,7 @@ export class ChatCryptoService {
     this.envelopesCache.clear();
     this.pendingEnvelopeUploads.clear();
     this.pendingTrustMembers.clear();
+    this.memberRefetches.clear();
     this.outgoingPlaintexts.clear();
     this.plaintextRecords.clear();
     this.preparedEpochs.clear();
@@ -439,6 +451,40 @@ export class ChatCryptoService {
         this.rosterCache.delete(key);
       }
     }
+    for (const key of this.memberRefetches.keys()) {
+      if (key.startsWith(`${roomId}:`)) {
+        this.memberRefetches.delete(key);
+      }
+    }
+  }
+
+  /**
+   * Whether the message's sender is a room member: in `memberIds`, or else in the room's members
+   * fetched again once per room epoch (S9 R20). A failed fetch answers false (never pins) and is
+   * retried by the next message.
+   */
+  private async isRoomMember(message: MessageView, memberIds: readonly number[]): Promise<boolean> {
+    if (memberIds.includes(message.senderId)) {
+      return true;
+    }
+    const key = epochKeyOf(message.roomId, message.keyEpoch);
+    let loading = this.memberRefetches.get(key);
+    if (loading === undefined) {
+      loading = this.api
+        .listMembers(message.roomId)
+        .then((members) => new Set(members.map((member) => member.id)));
+      this.memberRefetches.set(key, loading);
+    }
+    try {
+      const members = await loading;
+      return members.has(message.senderId);
+    } catch {
+      if (this.memberRefetches.get(key) === loading) {
+        this.memberRefetches.delete(key);
+      }
+      this.logger.warn(`Could not fetch the members of room ${message.roomId}`);
+      return false;
+    }
   }
 
   private async loadEnvelopeForSender(
@@ -488,7 +534,9 @@ export class ChatCryptoService {
     try {
       const db = await openPlaintextDb(factory, userId);
       this.plaintextDb = db;
-      await migrateLegacyMessages(factory, userId, db, PLAINTEXT_STORE_NAME).catch(() => null);
+      await migrateLegacyMessages(factory, userId, db, PLAINTEXT_STORE_NAME, this.logger).catch(
+        () => null,
+      );
       const rows = await readAllPlaintexts(db);
       for (const row of rows) {
         this.plaintextRecords.set(row.id, row);
@@ -537,7 +585,8 @@ export class ChatCryptoService {
       if (!isStoredPlaintext(stored) || !matchesStoredRecord(stored, message)) {
         return null;
       }
-      if (!this.plaintextRecords.has(stored.id)) {
+      const current = this.plaintextRecords.get(stored.id);
+      if (current === undefined || !matchesStoredRecord(current, message)) {
         this.plaintextRecords.set(stored.id, stored);
       }
       return stored.text;
@@ -555,11 +604,14 @@ export class ChatCryptoService {
   }
 
   /**
-   * Stores a plaintext in memory under its id, bound to the whole message, never replacing a record
-   * already stored there. Returns the new record, or null when one was already present.
+   * Stores a plaintext in memory under its id, bound to the whole message. A record already stored
+   * there is kept when it matches the message (F-22) and replaced when it does not, since the
+   * caller holds the text of a verified decrypt or of this device's own send (S9 R17). Returns the
+   * new record, or null when a matching one was already present.
    */
   private storePlaintext(message: MessageView, text: string): null | StoredPlaintextRecord {
-    if (this.plaintextRecords.has(message.id)) {
+    const existing = this.plaintextRecords.get(message.id);
+    if (existing !== undefined && matchesStoredRecord(existing, message)) {
       return null;
     }
     const record: StoredPlaintextRecord = {

@@ -4,6 +4,7 @@ import { Service, signal } from '@angular/core';
 
 import { injectIndexedDb } from './indexed-db';
 import { migrateLegacyOutbox } from './legacy-stores.migration';
+import { injectMessagingLogger } from './messaging-logger';
 
 export type OutboxEntry = {
   readonly createdAt: string;
@@ -29,6 +30,7 @@ export class ChatOutboxService {
   private activeUserId: null | number = null;
   private db: IDBDatabase | null = null;
   private readonly indexedDb = injectIndexedDb();
+  private readonly logger = injectMessagingLogger();
 
   async attachPayload(idempotencyKey: string, payload: MessageSendPayload): Promise<void> {
     let updated: OutboxEntry | undefined;
@@ -88,8 +90,11 @@ export class ChatOutboxService {
     try {
       const db = await openOutboxDb(factory, userId);
       this.db = db;
-      // S9 F5: queued messages of the Bun app (`chat-rsa.outbox.<userId>`) move in, then it is deleted.
-      await migrateLegacyOutbox(factory, userId, db, OUTBOX_STORE_NAME).catch(() => null);
+      // S9 F5: queued messages of the Bun app (`chat-rsa.outbox.<userId>`) move in, then it is
+      // deleted unless a row could not move (S9 R19).
+      await migrateLegacyOutbox(factory, userId, db, OUTBOX_STORE_NAME, this.logger).catch(
+        () => null,
+      );
       const loaded = await readAllOutboxEntries(db);
       this.entries.set(loaded.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)));
     } catch {

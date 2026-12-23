@@ -9,7 +9,7 @@ import { MessagingApiService } from './messaging-api.service';
 
 type FakeMessagingApi = Pick<
   MessagingApiService,
-  'listIdentityKeys' | 'listSenderKeys' | 'publishIdentityKey' | 'uploadSenderKeys'
+  'listIdentityKeys' | 'listMembers' | 'listSenderKeys' | 'publishIdentityKey' | 'uploadSenderKeys'
 >;
 
 function createCryptoService(api: FakeMessagingApi, indexedDb: IDBFactory | null = null): ChatCryptoService {
@@ -31,12 +31,16 @@ function createFakeServer(): {
   apiFor: (userId: number) => FakeMessagingApi;
   envelopes: SenderKeyEnvelopeView[];
   identities: Map<number, IdentityKeyView>;
+  /** The room's current members, as `GET /api/rooms/:id/members` answers them. */
+  members: number[];
 } {
   const identities = new Map<number, IdentityKeyView>();
   const envelopes: SenderKeyEnvelopeView[] = [];
+  const members = [1, 2];
 
   const apiFor = (userId: number): FakeMessagingApi => ({
     listIdentityKeys: async () => [...identities.values()],
+    listMembers: async () => members.map((id) => ({ id, name: `user${id}` })),
     listSenderKeys: async (roomId: string, keyEpoch?: number) =>
       envelopes.filter(
         (env) =>
@@ -67,7 +71,7 @@ function createFakeServer(): {
     },
   });
 
-  return { apiFor, envelopes, identities };
+  return { apiFor, envelopes, identities, members };
 }
 
 describe('ChatCryptoService two-browser E2EE exchange', () => {
@@ -456,7 +460,73 @@ describe('ChatCryptoService decrypt path pins room members only (T7b advisory)',
     const second = await sent(edgeClient, 1, room, 'después', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2');
     expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBe('antes');
     // User 1 left: the room's members no longer include them, but their pinned key still verifies.
+    server.members.splice(0, server.members.length, 2, 3);
     expect(await zenClient.decryptMessage(second, 2, [2, 3])).toBe('después');
+  });
+});
+
+/** Zen (counting member fetches), Edge and user 3, all with published identities (S9 R20). */
+async function r20Clients(): Promise<{
+  readonly memberFetches: () => number;
+  readonly newcomer: ChatCryptoService;
+  readonly server: ReturnType<typeof createFakeServer>;
+  readonly zenClient: ChatCryptoService;
+}> {
+  const server = createFakeServer();
+  const zenApi = server.apiFor(2);
+  let fetches = 0;
+  const zenClient = createCryptoService({
+    ...zenApi,
+    listMembers: async (roomId: string) => {
+      fetches += 1;
+      return zenApi.listMembers(roomId);
+    },
+  });
+  const edgeClient = createCryptoService(server.apiFor(1));
+  const newcomer = createCryptoService(server.apiFor(3));
+  await edgeClient.ensureSession(1);
+  await zenClient.ensureSession(2);
+  await newcomer.ensureSession(3);
+  return { memberFetches: () => fetches, newcomer, server, zenClient };
+}
+
+describe('ChatCryptoService refetches the room members for an unknown sender (S9 R20)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+  const withThree: RoomSummary = { ...room, keyEpoch: 2, memberIds: [1, 2, 3] };
+
+  it('pins and decrypts a sender who joined after the cached memberIds, with one refetch per room epoch', async () => {
+    const { memberFetches, newcomer, server, zenClient } = await r20Clients();
+    // User 3 joined (epoch 2), but this client still holds the room's old memberIds.
+    server.members.push(3);
+    const first = await sent(newcomer, 3, withThree, 'recién llegado', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000031');
+    const second = await sent(newcomer, 3, withThree, 'otra vez', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000032');
+
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBe('recién llegado');
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBe('otra vez');
+    expect(memberFetches()).toBe(1);
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
+  });
+
+  it('still never pins nor decrypts a sender the refetched members do not list (F2), and refetches once', async () => {
+    const { memberFetches, newcomer, server, zenClient } = await r20Clients();
+    // User 3 is in the key roster and encrypts for an epoch that lists them, but the room never added them.
+    const first = await sent(newcomer, 3, withThree, 'intruso', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000033');
+    const second = await sent(newcomer, 3, withThree, 'intruso 2', 'aaaaaaaa-aaaa-4aaa-8aaa-000000000034');
+
+    expect(await zenClient.decryptMessage(first, 2, room.memberIds)).toBeNull();
+    expect(await zenClient.decryptMessage(second, 2, room.memberIds)).toBeNull();
+    expect(memberFetches()).toBe(1);
+
+    // Had user 3 been pinned, a room that really adds them would now refuse their rotated key.
+    const newDevice = createCryptoService(server.apiFor(3));
+    await newDevice.ensureSession(3);
+    await expect(zenClient.encryptForRoom(withThree, 2, 'ahora sí')).resolves.toMatchObject({ keyEpoch: 2 });
+    expect(zenClient.changedMembersByRoom()[room.id]).toBeUndefined();
   });
 });
 
@@ -491,5 +561,68 @@ describe('ChatCryptoService re-reads the local store after a failed decrypt (F-2
     expect(await secondTab.decryptMessage(message, 2, room.memberIds)).toBe('de otra pestaña');
     expect(secondTab.getCachedPlaintext(message)).toBe('de otra pestaña');
     expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toHaveLength(1);
+  });
+});
+
+describe('ChatCryptoService repairs a stored plaintext that fails the F1 binding (S9 R17)', () => {
+  const room: RoomSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    keyEpoch: 1,
+    memberIds: [1, 2],
+    name: 'test',
+  };
+
+  it('replaces the mismatching record after a successful decrypt and then serves it from the cache', async () => {
+    const server = createFakeServer();
+    const edgeClient = createCryptoService(server.apiFor(1));
+    await edgeClient.ensureSession(1);
+    const zenApi = server.apiFor(2);
+    let envelopeFetches = 0;
+    const zenApiCounting: FakeMessagingApi = {
+      ...zenApi,
+      listSenderKeys: async (roomId: string, keyEpoch?: number) => {
+        envelopeFetches += 1;
+        return zenApi.listSenderKeys(roomId, keyEpoch);
+      },
+    };
+    const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const idempotencyKey = 'f0000000-0000-4000-8000-000000000001';
+    // A record under the message id whose createdAt does not match the API's (F1 fails).
+    const stale = {
+      createdAt: '2026-01-01T00:00:00Z',
+      id,
+      idempotencyKey,
+      roomId: room.id,
+      senderId: 1,
+      text: 'texto viejo',
+    };
+    const idb = createFakeIndexedDb({
+      'komwasai-plaintexts-2': { stores: { plaintexts: { keyPath: 'id', records: [stale] } }, version: 1 },
+    });
+    const zenClient = createCryptoService(zenApiCounting, idb.factory);
+    await zenClient.ensureSession(2);
+    const payload = await edgeClient.encryptForRoom(room, 1, 'texto real', idempotencyKey);
+    const message: MessageView = { ...payload, createdAt: '2026-01-01T00:00:00.000Z', id, senderId: 1 };
+
+    // F1: the mismatching record is never shown.
+    expect(zenClient.getCachedPlaintext(message)).toBeNull();
+    expect(await zenClient.decryptMessage(message, 2, room.memberIds)).toBe('texto real');
+    expect(envelopeFetches).toBe(1);
+
+    const repaired = {
+      createdAt: message.createdAt,
+      id: message.id,
+      idempotencyKey: message.idempotencyKey,
+      roomId: room.id,
+      senderId: 1,
+      text: 'texto real',
+    };
+    expect(zenClient.getCachedPlaintext(message)).toBe('texto real');
+    expect(zenClient.searchLocalPlaintexts('texto')).toEqual([repaired]);
+    expect(await zenClient.decryptMessage({ ...message }, 2, room.memberIds)).toBe('texto real');
+    expect(envelopeFetches).toBe(1);
+    await vi.waitFor(() => {
+      expect(idb.records('komwasai-plaintexts-2', 'plaintexts')).toEqual([repaired]);
+    });
   });
 });
